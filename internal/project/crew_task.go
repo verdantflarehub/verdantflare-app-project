@@ -50,14 +50,15 @@ type CrewSubmission struct {
 	Verdict   string     `json:"verdict,omitempty"`
 }
 type CrewState struct {
-	Assignment  CrewAssignment `json:"assignment"`
-	Generation  string         `json:"generation"`
-	Phase       string         `json:"phase"`
-	Started     time.Time      `json:"started_at,omitempty"`
-	RemainingMS int64          `json:"remaining_ms"`
-	Candidate   string         `json:"candidate_event_id,omitempty"`
-	QC          string         `json:"qc_event_id,omitempty"`
-	Selected    string         `json:"selected_event_id,omitempty"`
+	Assignment           CrewAssignment `json:"assignment"`
+	Generation           string         `json:"generation"`
+	Phase                string         `json:"phase"`
+	Started              time.Time      `json:"started_at,omitempty"`
+	RemainingMS          int64          `json:"remaining_ms"`
+	ActiveAtCheckpointMS *int64         `json:"active_ms_at_checkpoint,omitempty"`
+	Candidate            string         `json:"candidate_event_id,omitempty"`
+	QC                   string         `json:"qc_event_id,omitempty"`
+	Selected             string         `json:"selected_event_id,omitempty"`
 }
 type crewRun struct {
 	Collector string    `json:"collector_id"`
@@ -76,6 +77,51 @@ func (st CrewState) remaining(now time.Time) int64 {
 	}
 	return st.RemainingMS
 }
+
+// ActiveAtCheckpointMS and RemainingMS refer to the start of the current
+// working interval, or the point at which the clock last stopped.
+func (st CrewState) activeMS(now time.Time) int64 {
+	return *st.ActiveAtCheckpointMS + st.RemainingMS - st.remaining(now)
+}
+
+func (st *CrewState) checkpoint(now time.Time) {
+	active := st.activeMS(now)
+	st.ActiveAtCheckpointMS = &active
+	st.RemainingMS = st.remaining(now)
+	st.Started = time.Time{}
+}
+
+// Older states stored only the balance for their current assignment. Recover
+// completed generations from their immutable transition timestamps. The old
+// cancel operation ended an interval under a fresh generation ID.
+func restoreCrewClock(ctx context.Context, tx pgx.Tx, key []any, st *CrewState) error {
+	const query = `WITH transitions AS (
+		SELECT generation, action, created_at, payload,
+		       lead(created_at) OVER (ORDER BY created_at,event_id) AS next_at
+		FROM studio.project_crew_events
+		WHERE organization_id=$1 AND project_id=$2 AND task_id=$3
+		  AND action IN ('dispatch','reassign','claim','resume','pause','select','cancel')
+	), prior_generations AS (
+		SELECT generation,
+		       max((payload->'assignment'->>'execution_seconds')::bigint) * 1000 AS budget,
+		       sum(floor(1000 * extract(epoch FROM next_at-created_at)))
+		           FILTER (WHERE action IN ('claim','resume')) AS worked
+		FROM transitions WHERE generation <> $4 GROUP BY generation
+	) SELECT coalesce(sum(least(budget,coalesce(worked,0)))
+	                  FILTER (WHERE budget IS NOT NULL),0)::bigint FROM prior_generations`
+	var active int64
+	if err := tx.QueryRow(ctx, query, append(key, st.Generation)...).Scan(&active); err != nil {
+		return err
+	}
+	if st.Phase != "cancelled" {
+		active += st.Assignment.Budget*1000 - st.RemainingMS
+	}
+	// Keep Started fixed. Re-reading a running legacy state must yield the same deadline.
+	st.ActiveAtCheckpointMS = &active
+	st.RemainingMS = max(0, st.Assignment.Budget*1000-active)
+	return nil
+}
+
 func crewRefs(files []CrewFile, m Manifest) bool {
 	versions := make(map[string]string, len(m.Files))
 	for _, f := range m.Files {
@@ -148,6 +194,11 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		return nil, ErrInvalid
 	}
 	r.LeaseToken = "" // Never persist credentials or echo them in receipts.
+	if !fresh && st.ActiveAtCheckpointMS == nil {
+		if err := restoreCrewClock(ctx, tx, key, &st); err != nil {
+			return nil, err
+		}
+	}
 	if r.Action == "status" {
 		if fresh || !crewDirector(role) && (role != "reader" || p.SubjectID != st.Assignment.Worker) {
 			return nil, ErrForbidden
@@ -168,7 +219,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		if e = rows.Err(); e != nil {
 			return nil, e
 		}
-		return map[string]any{"state": st, "remaining_ms": st.remaining(now), "timed_out": st.Phase == "working" && st.remaining(now) == 0, "events": events}, nil
+		return map[string]any{"state": st, "active_ms": st.activeMS(now), "remaining_ms": st.remaining(now), "timed_out": (st.Phase == "working" || st.Phase == "assigned" || st.Phase == "waiting_human") && st.remaining(now) == 0, "events": events}, nil
 	}
 	hash := coordination.Fingerprint(r)
 	var prev crewReceipt
@@ -227,20 +278,25 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			}
 			seen[f.FileID] = true
 		}
-		st = CrewState{Assignment: *a, Generation: newID(), Phase: "assigned", RemainingMS: a.Budget * 1000}
+		var active int64
+		if !fresh {
+			active = st.activeMS(now)
+		}
+		st = CrewState{Assignment: *a, Generation: newID(), Phase: "assigned", ActiveAtCheckpointMS: &active, RemainingMS: max(0, a.Budget*1000-active)}
 	case "cancel", "resume", "select":
 		if !crewDirector(role) {
 			return nil, ErrForbidden
 		}
 		switch r.Action {
 		case "cancel":
+			st.checkpoint(now)
 			st.Generation = newID()
 			st.Phase = "cancelled"
 			st.Candidate = ""
 			st.QC = ""
 			st.Selected = ""
 		case "resume":
-			if st.Phase != "waiting_human" {
+			if st.Phase != "waiting_human" || st.RemainingMS == 0 {
 				return nil, ErrConflict
 			}
 			st.Started = now
@@ -264,7 +320,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				return nil, ErrConflict
 			}
 			st.Selected = st.Candidate
-			st.RemainingMS = st.remaining(now)
+			st.checkpoint(now)
 			st.Phase = "selected"
 		}
 	case "claim", "submit", "pause":
@@ -273,7 +329,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		}
 		switch r.Action {
 		case "claim":
-			if st.Phase != "assigned" {
+			if st.Phase != "assigned" || st.RemainingMS == 0 {
 				return nil, ErrConflict
 			}
 			st.Started = now
@@ -283,7 +339,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				return nil, ErrConflict
 			}
 			if r.Action == "pause" {
-				st.RemainingMS = st.remaining(now)
+				st.checkpoint(now)
 				st.Phase = "waiting_human"
 				break
 			}

@@ -166,4 +166,102 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	if err = db.QueryRow(ctx, "SELECT count(*) FROM studio.project_crew_events WHERE task_id=$1 AND action='recover'", base.TaskID).Scan(&count); err != nil || count != 2 {
 		t.Fatal("callback count", count, err)
 	}
+
+	t.Run("same task budget survives shrinking, extending and cancellation", func(t *testing.T) {
+		base = CrewRequest{ProjectID: projectID, TaskID: newID()}
+		status := func() map[string]any {
+			r := base
+			r.Action = "status"
+			result, err := svc.CrewTask(ctx, owner, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return result.(map[string]any)
+		}
+		setBudget := func(action string, total int64, lease string) {
+			assignment.Budget = total
+			assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(lease)))
+			r := req(action)
+			r.Assignment = &assignment
+			base.Generation = call(owner, r, nil).Generation
+		}
+		setBudget("dispatch", 10, nextToken)
+		call(replacement, req("claim"), nil)
+		time.Sleep(1100 * time.Millisecond)
+		call(replacement, req("pause"), nil)
+		used := status()["active_ms"].(int64)
+		if used < 1000 || used >= 10000 {
+			t.Fatalf("paused clock counted %d ms", used)
+		}
+
+		nextToken = strings.Repeat("3", 64)
+		setBudget("reassign", 1, nextToken)
+		limited := status()
+		if limited["remaining_ms"] != int64(0) || limited["active_ms"] != used || limited["timed_out"] != true {
+			t.Fatalf("shrinking lost work or granted time: %v ms used, %v ms left", limited["active_ms"], limited["remaining_ms"])
+		}
+		call(replacement, req("claim"), ErrConflict)
+
+		nextToken = strings.Repeat("4", 64)
+		setBudget("reassign", 10, nextToken)
+		if got := status()["remaining_ms"]; got != 10000-used {
+			t.Fatalf("extended balance %v, already used %d", got, used)
+		}
+		call(replacement, req("claim"), nil)
+		time.Sleep(20 * time.Millisecond)
+		base.Generation = call(owner, req("cancel"), nil).Generation
+		cancelled := status()
+		total := cancelled["active_ms"].(int64)
+		if total <= used || cancelled["remaining_ms"] != 10000-total {
+			t.Fatalf("last working interval missing at cancellation: %d -> %d", used, total)
+		}
+		if got := status()["active_ms"]; got != total {
+			t.Fatalf("cancelled clock kept running: %v", got)
+		}
+
+		// Exercise an old cancelled state: prior intervals exist only in the
+		// event table. Its discarded pre-cancellation balance is untrustworthy.
+		if _, err := db.Exec(ctx, "UPDATE studio.project_crew_tasks SET state=state-'active_ms_at_checkpoint' WHERE task_id=$1", base.TaskID); err != nil {
+			t.Fatal(err)
+		}
+		recovered := status()["active_ms"].(int64)
+		if recovered < 1000 || recovered >= 10000 {
+			t.Fatalf("legacy history recovered %d ms", recovered)
+		}
+		nextToken = strings.Repeat("5", 64)
+		setBudget("reassign", 12, nextToken)
+		if status()["remaining_ms"] != 12000-recovered {
+			t.Fatal("legacy time disappeared after reassignment")
+		}
+
+		// A legacy worker started with this whole generation's fresh budget.
+		// Reading its old record repeatedly must always derive the same deadline.
+		nextToken = strings.Repeat("6", 64)
+		budget := recovered/1000 + 1
+		setBudget("reassign", budget, nextToken)
+		call(replacement, req("claim"), nil)
+		if _, err := db.Exec(ctx, `UPDATE studio.project_crew_tasks
+			SET state=jsonb_set(state-'active_ms_at_checkpoint','{remaining_ms}',to_jsonb($2::bigint))
+			WHERE task_id=$1`, base.TaskID, budget*1000); err != nil {
+			t.Fatal(err)
+		}
+		legacyBalance := status()["remaining_ms"].(int64)
+		time.Sleep(time.Duration(legacyBalance+30) * time.Millisecond)
+		firstExpired := status()
+		svc, err = NewService(ctx, db, svc.content, svc.assets, svc.coord)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(25 * time.Millisecond)
+		reopened := status()
+		if firstExpired["active_ms"] != budget*1000 || reopened["active_ms"] != firstExpired["active_ms"] || reopened["remaining_ms"] != int64(0) {
+			t.Fatalf("legacy expired clock changed on reload: first=%v reopened=%v", firstExpired["active_ms"], reopened["active_ms"])
+		}
+		nextToken = strings.Repeat("7", 64)
+		setBudget("reassign", budget+2, nextToken)
+		if got := status()["remaining_ms"]; got != int64(2000) {
+			t.Fatalf("legacy overtime charged on extension: %v ms left", got)
+		}
+
+	})
 }
