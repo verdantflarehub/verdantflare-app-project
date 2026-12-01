@@ -76,6 +76,18 @@ func (s *Service) HTTPHandler(serviceToken string, _ ...string) (http.Handler, e
 		}
 		var result any
 		switch r.URL.Path {
+		case "/internal/v1/project/crew_task_opinions":
+			var req CrewTaskOpinionsRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.CrewTaskOpinions(r.Context(), p, req)
+		case "/internal/v1/project/crew_task_list":
+			var req CrewTaskListRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.CrewTaskList(r.Context(), p, req)
 		case "/internal/v1/project/crew_task":
 			var req CrewRequest
 			if !decode(&req) {

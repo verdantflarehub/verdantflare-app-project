@@ -6,6 +6,7 @@ import CreativeVideoEditor from './CreativeVideoEditor.vue'
 import CreativePlanningEditor from './CreativePlanningEditor.vue'
 import CreativeEditEditor from './CreativeEditEditor.vue'
 import CreativeDeliveryEditor from './CreativeDeliveryEditor.vue'
+import CreativeCraftConsultation from './CreativeCraftConsultation.vue'
 import type { ProjectReader } from '../../platform/project-reader'
 
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
@@ -45,7 +46,7 @@ const emit = defineEmits<{ saved: [revision: string] }>()
 
     <template v-else-if="tab === 'shots'">
       <CreativePlanningEditor :reader="reader" view="shots" @saved="emit('saved', $event)" />
-      <div v-if="!work.shots.length" class="empty">尚未登记镜头。</div><div v-else class="columns"><section><h2>镜头列表</h2><div v-for="shot in work.shots" :key="shot.key" class="line"><RouterLink :to="link({ shot: shot.key })">{{ shot.key }}</RouterLink><span>{{ shot.planned_frames }} 帧 · {{ shot.take_keys.length }} 个候选</span></div></section><section v-if="selectedShot"><h2>{{ selectedShot.key }} · 镜头详情</h2><ProjectMedia v-if="selectedShot.storyboard_file_id" :reader="reader" :file-id="selectedShot.storyboard_file_id" kind="image" label="分镜" /><p v-else class="muted">尚无分镜画面。</p><div v-for="take in work.takes.filter(t => t.shot_key === selectedShot?.key)" :key="take.key" class="take"><strong>{{ take.key }} · {{ take.status }}</strong><ProjectMedia v-if="take.file_id" :reader="reader" :file-id="take.file_id" kind="video" label="镜头候选" /></div></section></div>
+      <div v-if="!work.shots.length" class="empty">尚未登记镜头。</div><div v-else class="columns"><section><h2>镜头列表</h2><div v-for="shot in work.shots" :key="shot.key" class="line"><RouterLink :to="link({ shot: shot.key })">{{ shot.key }}</RouterLink><span>{{ shot.planned_frames }} 帧 · {{ shot.take_keys.length }} 个候选</span></div></section><section v-if="selectedShot"><h2>{{ selectedShot.key }} · 镜头详情</h2><ProjectMedia v-if="selectedShot.storyboard_file_id" :reader="reader" :file-id="selectedShot.storyboard_file_id" kind="image" label="分镜" /><p v-else class="muted">尚无分镜画面。</p><div v-for="take in work.takes.filter(t => t.shot_key === selectedShot?.key)" :key="take.key" class="take"><strong>{{ take.key }} · {{ take.status }}</strong><ProjectMedia v-if="take.file_id" :reader="reader" :file-id="take.file_id" kind="video" label="镜头候选" /></div><CreativeCraftConsultation :reader="reader" :shot-key="selectedShot.key" /></section></div>
     </template>
 
     <template v-else-if="tab === 'edit'">

@@ -80,3 +80,13 @@ test('a different installation app cannot bind this consumer', () => {
   f.sdk.context.get = () => ({ userId: 'user', organizationId: 'org', stationId: 'station', projectId: null, appId: 'foreign', installationId: 'foreign', contextRevision: 'v1' })
   assert.throws(() => createReadClient(f.sdk, domain), /身份/)
 })
+
+test('craft consultation reads use Project routes while the page cannot dispatch or submit', async () => {
+  const f = fixture(), client = createReadClient(f.sdk, domain)
+  await client.call('project.crew_task_list', { project_id: 'project-a', limit: 50 })
+  await client.call('project.crew_task_opinions', { project_id: 'project-a', task_id: 'task-a' })
+  assert.deepEqual(f.requests.map(request => request.path), ['/api/v1/project/crew_task_list', '/api/v1/project/crew_task_opinions'])
+  await assert.rejects(client.call('project.crew_task', { project_id: 'project-a', task_id: 'task-a', action: 'status' }), /不支持/)
+  assert.equal(f.requests.length, 2)
+  client.dispose()
+})

@@ -1262,6 +1262,14 @@
             "brief": {
               "type": "string"
             },
+            "target_kind": {
+              "enum": ["shot", "scene", "edit"]
+            },
+            "target_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
             "inputs": {
               "type": "array",
               "items": {
@@ -1411,6 +1419,45 @@
         "task_id",
         "action"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project.crew_task_list",
+    "description": "List authorized craft consultation summaries for one project without exposing worker leases or collector identities.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "cursor": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": ["project_id"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project.crew_task_opinions",
+    "description": "Read authorized craft opinion history for one project task without exposing task leases or worker identities.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": {"type": "string", "format": "uuid"},
+        "task_id": {"type": "string", "format": "uuid"},
+        "cursor": {"type": "string", "format": "uuid"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+      },
+      "required": ["project_id", "task_id"],
       "additionalProperties": false
     }
   }

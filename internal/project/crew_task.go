@@ -19,15 +19,17 @@ type CrewFile struct {
 	Purpose   string `json:"purpose,omitempty"`
 }
 type CrewAssignment struct {
-	LeaseSHA  string     `json:"lease_sha256"`
-	Worker    string     `json:"worker_id"`
-	Collector string     `json:"collector_id"`
-	Revision  string     `json:"input_revision_id"`
-	Kind      string     `json:"kind"`
-	Brief     string     `json:"brief"`
-	Inputs    []CrewFile `json:"inputs"`
-	Human     bool       `json:"human_required"`
-	Budget    int64      `json:"execution_seconds"`
+	LeaseSHA   string     `json:"lease_sha256"`
+	Worker     string     `json:"worker_id"`
+	Collector  string     `json:"collector_id"`
+	Revision   string     `json:"input_revision_id"`
+	Kind       string     `json:"kind"`
+	Brief      string     `json:"brief"`
+	TargetKind string     `json:"target_kind,omitempty"`
+	TargetKey  string     `json:"target_key,omitempty"`
+	Inputs     []CrewFile `json:"inputs"`
+	Human      bool       `json:"human_required"`
+	Budget     int64      `json:"execution_seconds"`
 }
 type CrewRequest struct {
 	LeaseToken string          `json:"lease_token,omitempty"`
@@ -250,7 +252,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			return nil, ErrConflict
 		}
 		a := r.Assignment
-		if a == nil || !validCrewDigest(a.LeaseSHA) || r.Submission != nil || !ValidID(a.Worker) || !ValidID(a.Collector) || a.Collector == a.Worker || a.Revision != head || a.Kind != "crew" && a.Kind != "craft" || a.Brief == "" || len(a.Brief) > 16000 || a.Budget < 1 || a.Budget > 604800 || len(a.Inputs) > 128 {
+		if a == nil || !validCrewDigest(a.LeaseSHA) || r.Submission != nil || !ValidID(a.Worker) || !ValidID(a.Collector) || a.Collector == a.Worker || a.Revision != head || a.Kind != "crew" && a.Kind != "craft" || a.Brief == "" || len(a.Brief) > 16000 || a.Budget < 1 || a.Budget > 604800 || len(a.Inputs) > 128 || len(a.TargetKey) > 80 || (a.TargetKind == "") != (a.TargetKey == "") || a.TargetKind != "" && a.TargetKind != "shot" && a.TargetKind != "scene" && a.TargetKind != "edit" {
 			return nil, ErrInvalid
 		}
 		if !fresh {
