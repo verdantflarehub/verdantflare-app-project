@@ -6,6 +6,7 @@ import ProjectMedia from '../ProjectMedia.vue'
 import ProjectAttachment from '../ProjectAttachment.vue'
 import ProjectPrompt from '../ProjectPrompt.vue'
 import ProjectEditDialog from '../ProjectEditDialog.vue'
+import CreativeCraftConsultation from '../creative/CreativeCraftConsultation.vue'
 import { useRouter } from 'vue-router'
 
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
@@ -78,6 +79,7 @@ function castLink(cast: Cast) {
           <div class="outputs"><ProjectMedia v-for="(id, i) in board.result_file_ids" :key="`${id}:${i}`" :reader="reader" :file-id="id" kind="video" :label="`${board.title} ${i + 1}`" /><ProjectMedia v-if="!board.result_file_ids.length" :reader="reader" kind="video" :label="board.title" /></div>
         </section>
         <section v-if="board.file_ids.length" class="panel"><h2>相关文件</h2><ProjectAttachment v-for="id in board.file_ids" :key="`${board.key}:${id}`" :reader="reader" :file-id="id" /></section>
+        <section class="panel"><CreativeCraftConsultation :key="board.key" :reader="reader" :shot-key="board.key" /></section>
       </article>
     </template>
     <template v-else-if="tab === 'cast'">

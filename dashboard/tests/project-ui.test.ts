@@ -8,7 +8,7 @@ import { renderer } from './vue-render.ts'
 
 const id = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`
 export function videoReader(empty = false) {
-  return { project: { project_id: id(1), revision_id: id(2), manifest: { name: '短视频页面测试' } }, content: { overview: '人物舞蹈与换装', video: {
+  return { projectID: id(1), project: { project_id: id(1), revision_id: id(2), can_write: true, manifest: { name: '短视频页面测试' } }, content: { overview: '人物舞蹈与换装', video: {
     output_file_id: null, duration_seconds: 15, aspect: '9:16',
     storyboards: empty ? [] : [{ key: 'a', title: '第一段', overview: '动作说明', duration_seconds: 5, fields: [], reference_file_ids: [], result_file_ids: [], file_ids: [], prompt: '保持人物一致', image_file_id: null }],
     cast: empty ? [] : [{ key: 'hero', name: '主角甲', role: 'lead', project_id: id(3), revision_id: id(4), portrait_file_id: null }, { key: 'partner', name: '配角乙', role: 'support', project_id: null, revision_id: null, portrait_file_id: null }],
@@ -36,6 +36,9 @@ test('video overview and standalone detail render the approved hierarchy with ho
   assert(detail.indexOf('提示词') < detail.indexOf('结果视频'))
   assert.doesNotMatch(detail, /<details[^>]*\bopen\b|business-tabs/)
   assert.match(detail, /<dt[^>]*>时长<\/dt>/)
+  assert.match(detail, /工艺咨询/)
+  assert.match(detail, /复制提问上下文/)
+  assert.match(detail, /本镜意见/)
   assert.match(await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' }, '/projects?item=missing'), /没有这项故事板/)
 })
 
