@@ -179,6 +179,8 @@ for (const domain of ['project', 'world'] as const) {
     const mutable = domain === 'project' ? { ...fixed, content_revision_id: 'latest' } : { ...fixed, asset_version_id: 'latest' }
     assert.throws(() => reviewViewerTarget(mutable as ReviewLocator, manifest, 'C1'), /INVALID_RESPONSE/)
     assert.throws(() => reviewViewerTarget(fixed, { ...manifest, package_id: '../other' }, 'C1'), /INVALID_RESPONSE/)
+    assert.deepEqual(reviewViewerTarget(fixed, { ...manifest, schema_version: '1.1' }, 'C1'), reviewViewerTarget(fixed, manifest, 'C1'))
+    assert.deepEqual(reviewViewerTarget(fixed, { ...manifest, schema_version: '1.2' }, 'C1'), reviewViewerTarget(fixed, manifest, 'C1'))
     assert.throws(() => reviewViewerTarget(fixed, { ...manifest, schema_version: '2.0' }, 'C1'), /INVALID_RESPONSE/)
   })
   test(`${domain}: explicitly requested viewer cameras cannot fall back when absent or ambiguous`, () => {
