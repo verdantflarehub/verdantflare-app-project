@@ -12,6 +12,7 @@ import DramaMaterialDetail from './DramaMaterialDetail.vue'
 import DramaShotDetail from './DramaShotDetail.vue'
 import DramaDeliveryView from './DramaDeliveryView.vue'
 import DramaProductionView from './DramaProductionView.vue'
+import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
 import { dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
 
 const props = defineProps<{ reader: ProjectReader; tab: string; hideCrumb?: boolean }>()
@@ -374,6 +375,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
             >
               <div v-if="tab === 'materials'" class="media-thumb">
                 <ProjectMedia v-if="materialPreview(g).fileId" :reader="reader" :file-id="materialPreview(g).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
+                <DramaCharacterSourceCard v-else-if="g.kind === 'character' && g.character_source" :source="g.character_source" :can-edit="false" compact />
                 <span v-else class="material-empty-icon">{{ ({ character: '人', wardrobe: '衣', prop: '物', location: '景', sound: '♪', music: '♫' } as Record<string, string>)[g.kind] }}</span>
                 <div v-if="g.kind === 'location'" class="location-card-badges" data-testid="location-card-badges">
                   <span class="loc-badge source" :class="{ world: Boolean(g.asset_id) }" data-testid="location-source-badge">

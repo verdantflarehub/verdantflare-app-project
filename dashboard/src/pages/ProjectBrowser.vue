@@ -24,8 +24,10 @@ import CreateProjectPage from './CreateProjectPage.vue'
 import ProjectEditDialog from '../components/ProjectEditDialog.vue'
 import ProjectLifecycleDialog from '../components/ProjectLifecycleDialog.vue'
 import { hasProjectEditRecovery } from '../platform/project-edit'
-import { sourceReturnCategory } from '../platform/project-source'
+import { dramaCharacterReturnRoute, sourceReturnCategory } from '../platform/project-source'
 import { dramaBreadcrumb, dramaBrowserTarget, dramaHref, parseDramaPath } from '../platform/drama-route.ts'
+import CharacterAssignDramaDialog from '../components/CharacterAssignDramaDialog.vue'
+import CharacterReviewDialog from '../components/CharacterReviewDialog.vue'
 
 const props = defineProps<{ testReader?: ProjectReader }>()
 const route = useRoute(), router = useRouter()
@@ -201,7 +203,24 @@ const shown = computed(() => filtered.value.slice(0, visibleCount.value))
 const displayTime = (time?: string) => time && Number.isFinite(Date.parse(time)) ? new Date(time).toLocaleString('zh-CN') : '更新时间未知'
 const resultKind = computed(() => ['extensions', 'works'].includes(activeTab.value?.key || '') ? 'image' : ['songs', 'voice'].includes(activeTab.value?.key || '') ? 'audio' : 'video')
 const fromProject = computed(() => isProjectID(query('from')) && isProjectID(query('fromRevision')) ? { id: query('from'), revision: query('fromRevision'), name: query('fromName') || '创意视频' } : null)
-const fromSourceReference = computed(() => /^project:(cast|music|production):[^\u0000-\u001f\u007f]+$/.test(query('fromReference')) ? query('fromReference') : undefined)
+const fromSourceReference = computed(() => /^project:(cast|character|music|production):[^\u0000-\u001f\u007f]+$/.test(query('fromReference')) ? query('fromReference') : undefined)
+const fromDramaReturn = computed(() => dramaCharacterReturnRoute(route.query.fromDrama))
+const assigningToDrama = ref(false)
+const reviewingCharacter = ref(false)
+watch(() => [projectID.value, query('revision')], () => {
+  assigningToDrama.value = false
+  reviewingCharacter.value = false
+})
+function characterAssigned(target: { dramaProjectId: string; dramaRevisionId: string; characterKey: string }) {
+  assigningToDrama.value = false
+  listCache.clear()
+  void router.push({ path: `/ai_short_drama/${target.dramaProjectId}/materials/character/${target.characterKey}`, query: { revision: target.dramaRevisionId } })
+}
+function characterReviewed(revision: string) {
+  reviewingCharacter.value = false
+  listCache.clear()
+  void router.replace(link({ revision }))
+}
 const value = (text?: string | null) => text?.trim() ? text : '未填写'
 const duration = (seconds?: number | null) => seconds == null ? '时长未填写' : `${seconds} 秒`
 function link(change: Record<string, string | undefined>) {
@@ -389,7 +408,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <div class="heading-left"><h1>{{ projectID ? (objectTitle || project?.manifest.name || '项目') : listCategory.label }}</h1><p v-if="drama" class="tabular-nums">{{ dramaSubtitle }}</p><p v-else-if="image && content?.overview" class="image-overview">{{ content.overview }}</p><p v-else-if="!projectID">{{ listCategory.description }}</p></div>
         <details v-if="project?.manifest.category === 'image'" class="image-management" @click="closeImageMenu" @keydown.esc="closeImageMenu"><summary>项目操作</summary><div class="image-management-menu"><button v-if="project.can_write && !historical" @click="editCurrent('rename')">重命名</button><button v-if="project.can_write && !historical" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project.can_delete && !historical" @click="deleteCurrent">删除项目</button></div></details>
         <details v-else-if="drama && projectID && dramaLocation?.tab === 'overview'" class="image-management"><summary>更多</summary><div class="image-management-menu"><button v-if="project?.can_write && !historical" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write && !historical" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project?.can_delete && !historical" @click="deleteCurrent">删除项目</button></div></details>
-        <div v-else-if="!drama || !projectID" class="reference-row"><button v-if="project?.can_delete && !historical" class="btn" @click="deleteCurrent">删除项目</button><button v-if="!projectID" class="btn primary" @click="creating = true">＋ 新建项目</button><button v-if="project?.can_write && !historical" class="btn" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write && !historical" class="btn" @click="editCurrent('cover')">修改封面</button><RouterLink v-if="project" class="btn" :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button class="btn" :disabled="loading || listLoading" @click="retry">刷新</button></div>
+        <div v-else-if="!drama || !projectID" class="reference-row"><button v-if="character && projectID" class="btn primary" data-testid="assign-character-to-drama" @click="assigningToDrama = true">用于短剧人物</button><button v-if="character && project?.can_write && !historical" class="btn" data-testid="open-character-review" @click="reviewingCharacter = true">补录审定依据</button><button v-if="project?.can_delete && !historical" class="btn" @click="deleteCurrent">删除项目</button><button v-if="!projectID" class="btn primary" @click="creating = true">＋ 新建项目</button><button v-if="project?.can_write && !historical" class="btn" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write && !historical" class="btn" @click="editCurrent('cover')">修改封面</button><RouterLink v-if="project" class="btn" :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button class="btn" :disabled="loading || listLoading" @click="retry">刷新</button></div>
       </header>
 
       <div v-if="project && editRecovery" class="revision-notice"><p>有一项原保存结果待确认，可在此固定修订继续查询和恢复。</p><button class="btn" :disabled="editLoading" @click="editCurrent('rename')">查询或恢复原保存</button></div>
@@ -418,6 +437,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <section v-if="project.manifest.asset_refs?.length" class="panel"><h2>数字世界引用</h2><div class="reference-row"><button v-for="ref in project.manifest.asset_refs" :key="`${ref.asset_id}:${ref.asset_version_id}:${ref.purpose}`" class="btn" @click="openWorld(ref)">{{ ref.purpose }} · 查看固定版本</button></div></section>
         <section v-if="historical" class="revision-notice" role="status"><div><strong>正在查看历史版本</strong><p>图片、制作版本及选用状态均为当时记录，后续同步的素材不会出现在此版本中。</p></div><RouterLink class="btn" :to="link({ revision: undefined, state: undefined, version: undefined, compare: undefined })">查看最新版本</RouterLink></section>
         <RouterLink v-if="musicReturnRoute(route.query.fromMusic)" class="btn" :to="musicReturnRoute(route.query.fromMusic)!">返回来源作品</RouterLink>
+        <RouterLink v-if="fromDramaReturn" class="btn" data-testid="return-to-drama-character" :to="fromDramaReturn">← 返回原短剧人物</RouterLink>
         <nav v-if="!objectDetail || image" class="business-tabs" aria-label="项目业务"><RouterLink v-for="tab in tabs" :key="tab.key" :class="{ active: activeTab?.key === tab.key }" :aria-current="activeTab?.key === tab.key ? 'page' : undefined" :to="menuLink(tab.key)">{{ tab.label }}</RouterLink></nav>
         <ProjectShared v-if="shared" :reader="reader" :tab="activeTab!.key" />
         <CreativeVideoEditor v-else-if="!reader.content && project.manifest.category === 'creative_video'" :reader="reader" @saved="creativeSaved" />
@@ -440,6 +460,25 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
             <section class="panel"><h2>基本信息</h2><div class="character-basic"><div><ProjectMedia :reader="reader" :file-id="character.portrait_file_id" kind="image" label="半身照" /><ProjectPrompt :text="character.portrait_prompt" /></div><div><dl class="fields"><dt>姓名</dt><dd>{{ value(character.name) }}</dd><dt>概述</dt><dd>{{ value(content.overview) }}</dd><template v-for="(field, i) in character.fields" :key="i"><dt>{{ field.label }}</dt><dd>{{ value(field.value) }}</dd></template></dl></div></div></section>
             <section class="panel"><h2>角色设定图</h2><ProjectMedia :reader="reader" :file-id="character.sheet_file_id" kind="image" label="角色设定图" /><ProjectPrompt :text="character.sheet_prompt" /></section>
             <CharacterReferences :reader="reader" :groups="character.reference_groups || []" />
+            <section v-if="character.reference_reviews?.length" class="panel" data-testid="character-reference-reviews">
+              <h2>已审定参考记录</h2>
+              <dl v-for="rev in character.reference_reviews" :key="rev.key" class="fields">
+                <dt>审定记录</dt><dd>{{ rev.key }} · 审定人 {{ rev.approved_by }} · {{ displayTime(rev.approved_at) }}</dd>
+                <dt>覆盖参考</dt><dd class="tabular-nums">{{ rev.files.length }} 张 · <RouterLink :to="link({ tab: 'files', file: rev.basis_file_id })">查看审定依据</RouterLink></dd>
+              </dl>
+            </section>
+            <section v-if="character.import_sources?.length" class="panel" data-testid="character-import-sources">
+              <h2>短剧导入出处</h2>
+              <dl v-for="imp in character.import_sources" :key="imp.key" class="fields">
+                <dt>来源短剧</dt>
+                <dd>
+                  <RouterLink :to="{ path: `/ai_short_drama/${imp.source_project_id}/materials/character/${imp.source_character_key}`, query: { revision: imp.source_revision_id } }">
+                    项目 {{ imp.source_project_id }} · 人物 {{ imp.source_character_key }} · 固定修订 {{ imp.source_revision_id }}
+                  </RouterLink>
+                </dd>
+                <dt>导入文件</dt><dd class="tabular-nums">{{ imp.files.length }} 张 · {{ displayTime(imp.imported_at) }}</dd>
+              </dl>
+            </section>
           </template>
           <template v-else-if="music && activeTab?.key === 'voice'">
             <section class="panel"><h2>基本信息</h2><dl class="fields"><dt>姓名</dt><dd>{{ value(music.voice.name || music.artist) }}</dd><dt>专辑</dt><dd>{{ value(music.name) }}</dd><dt>概述</dt><dd>{{ value(music.voice.description || content.overview) }}</dd></dl></section>
@@ -454,6 +493,8 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         </div>
       </template>
       <ProjectEditDialog v-if="editingReader" :reader="editingReader" :mode="editingMode" @close="closeEdit" @saved="savedEdit" />
+      <CharacterAssignDramaDialog v-if="assigningToDrama && reader && character" :key="`${project?.project_id}:${project?.revision_id}`" :character-reader="reader" @close="assigningToDrama = false" @assigned="characterAssigned" />
+      <CharacterReviewDialog v-if="reviewingCharacter && reader && character" :key="`${project?.project_id}:${project?.revision_id}`" :reader="reader" @close="reviewingCharacter = false" @reviewed="characterReviewed" />
       <dialog ref="createDialog" class="create-dialog" @cancel.prevent="creating = false"><template v-if="creating"><button class="btn dialog-close" @click="creating = false">关闭</button><CreateProjectPage :modal="true" :initial-category="filter" @close="creating = false" /></template></dialog>
     </div>
   </main>

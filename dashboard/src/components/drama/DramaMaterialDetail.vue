@@ -23,6 +23,9 @@ import DramaVersions from './DramaVersions.vue'
 import DramaTips from './DramaTips.vue'
 import DramaPublication from './DramaPublication.vue'
 import ProjectEditDialog from '../ProjectEditDialog.vue'
+import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
+import DramaCharacterPickerDialog from './DramaCharacterPickerDialog.vue'
+import DramaCharacterBootstrapDialog from './DramaCharacterBootstrapDialog.vue'
 
 const props = defineProps<{
   reader: ProjectReader
@@ -147,10 +150,13 @@ const project = computed(() => props.reader.project!)
 const drama = computed(() => projectContentView(project.value, props.reader.content)!.ai_short_drama!)
 const material = computed(() => drama.value.globals.find(g => g.key === props.q('material')))
 const editingMusicSource = ref(false)
+const pickingCharacterSource = ref(false)
+const bootstrappingCharacter = ref(false)
 const musicSource = computed(() => projectSources(props.reader.content).find(s => s.category === 'music' && s.item === material.value?.key))
 const canEditMusic = computed(() => project.value.can_write === true && project.value.revision_id === project.value.head_revision_id)
-watch(() => [props.reader, material.value?.key], () => { editingMusicSource.value = false })
+watch(() => [props.reader, material.value?.key], () => { editingMusicSource.value = false; pickingCharacterSource.value = false; bootstrappingCharacter.value = false })
 function musicSaved(revision: string) { editingMusicSource.value = false; void router.replace(props.link({ revision })) }
+function characterSourceSaved(revision: string) { pickingCharacterSource.value = false; bootstrappingCharacter.value = false; void router.replace(props.link({ revision })) }
 
 const state = computed(() => {
   const owner = material.value
@@ -990,6 +996,32 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             <button v-if="canEditMusic" type="button" class="btn" @click="editingMusicSource = true">关联配乐来源</button>
             <ProjectEditDialog v-if="editingMusicSource" :reader="reader" mode="music-source" :item-key="material.key" @close="editingMusicSource = false" @saved="musicSaved" />
           </section>
+
+          <template v-if="material.kind === 'character'">
+            <DramaCharacterSourceCard
+              :source="material.character_source"
+              :drama-revision="project.revision_id"
+              :can-edit="canEditMusic"
+              @pick="pickingCharacterSource = true"
+              @bootstrap="bootstrappingCharacter = true"
+            />
+            <DramaCharacterPickerDialog
+              v-if="pickingCharacterSource"
+              :key="`pick:${project.project_id}:${project.revision_id}:${material.key}`"
+              :reader="reader"
+              :material="material"
+              @close="pickingCharacterSource = false"
+              @saved="characterSourceSaved"
+            />
+            <DramaCharacterBootstrapDialog
+              v-if="bootstrappingCharacter"
+              :key="`boot:${project.project_id}:${project.revision_id}:${material.key}`"
+              :reader="reader"
+              :material="material"
+              @close="bootstrappingCharacter = false"
+              @bound="characterSourceSaved"
+            />
+          </template>
 
           <DramaPublication v-if="tab === 'materials'" :reader="reader" :candidates="candidates" />
 

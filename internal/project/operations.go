@@ -186,6 +186,16 @@ type TextWrite struct {
 	MIME    string      `json:"mime"`
 	Content *ContentRef `json:"content_ref,omitempty"`
 }
+type BinaryWrite struct {
+	WriteID    string
+	FileID     string
+	Data       []byte
+	MIME       string
+	SourceKind string
+}
+type binaryArtifact interface {
+	WriteBytes(context.Context, Principal, string, BinaryWrite) (ContentVersion, error)
+}
 type Artifact interface {
 	Write(context.Context, Principal, string, TextWrite) (ContentVersion, error)
 	WriteAssetManifest(context.Context, Principal, string, string, TextWrite) (ContentVersion, error)
@@ -222,4 +232,6 @@ type preparePlan struct {
 	Authorization   coordination.Plan       `json:"authorization,omitempty"`
 	Operation       *coordination.Operation `json:"operation,omitempty"`
 	Review          *reviewPlan             `json:"set_review,omitempty"`
+	CharacterReview *characterReviewPlan    `json:"character_review,omitempty"`
+	CharacterImport *characterImportPlan    `json:"character_import,omitempty"`
 }

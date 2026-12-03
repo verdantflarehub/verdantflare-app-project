@@ -95,6 +95,15 @@ func TestDashboardCreateRejectsInvalidInputBeforeBusinessIO(t *testing.T) {
 			}
 		})
 	}
+	for _, path := range []string{"/api/v1/project/character_import", "/api/v1/project/character_review"} {
+		r := dashboardRequest(`{"unknown":1}`)
+		r.URL.Path = path
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("dashboard route %s did not validate input: %d", path, w.Code)
+		}
+	}
 	for _, path := range []string{"/api/v1/project/commit", "/api/v1/project/create_status", "/api/v1/project/member_change", "/api/v1/project/create/other"} {
 		r := dashboardRequest(`{}`)
 		r.URL.Path = path

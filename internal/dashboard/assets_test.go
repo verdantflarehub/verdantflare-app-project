@@ -81,6 +81,7 @@ func TestPackageAcceptsReviewPolicyAndRejectsUnrecognizedPolicies(t *testing.T) 
 	}{
 		{"project-dashboard-v1", true},
 		{"project-set-review-v1", true},
+		{"project-character-bridge-v1", true},
 		{"world-set-review-v1", false},
 		{"project-set-review-v2", false},
 		{"project-set-review-v1-extra", false},

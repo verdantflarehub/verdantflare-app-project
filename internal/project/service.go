@@ -361,6 +361,12 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 	if head != c.Expected {
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
 	}
+	if e = s.executeCharacterImport(ctx, p, &c); e != nil {
+		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
+			return s.terminal(ctx, p, c, "failed", e)
+		}
+		return Result{}, e
+	}
 	for i, w := range c.Plan.Writes {
 		if w.Content != nil {
 			continue
@@ -391,7 +397,7 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 		}
 		return Result{}, e
 	}
-	refs, e := s.checkContents(ctx, p, c.Plan.Manifest, c.Expected)
+	refs, e := s.checkContentsWithPlan(ctx, p, c.Plan.Manifest, c.Expected, c.Plan)
 	if e != nil {
 		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) {
 			return s.terminal(ctx, p, c, "failed", e)
@@ -432,7 +438,7 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 	return s.publish(ctx, p, c)
 }
 func errorCode(code string) error {
-	for _, e := range []error{ErrInvalid, ErrNotFound, ErrForbidden, ErrConflict, ErrNotReady, ErrReviewConflict, ErrTargetMismatch, ErrReviewScope, ErrLegacyTarget} {
+	for _, e := range []error{ErrInvalid, ErrNotFound, ErrForbidden, ErrConflict, ErrNotReady, ErrTooLarge, ErrReviewConflict, ErrTargetMismatch, ErrReviewScope, ErrLegacyTarget} {
 		if code == e.Error() {
 			return e
 		}
@@ -461,6 +467,9 @@ func uniqueRefs(refs []ContentRef) []ContentRef {
 	return out
 }
 func (s *Service) checkContents(ctx context.Context, p Principal, m Manifest, base string) ([]ContentRef, error) {
+	return s.checkContentsWithPlan(ctx, p, m, base, preparePlan{})
+}
+func (s *Service) checkContentsWithPlan(ctx context.Context, p Principal, m Manifest, base string, plan preparePlan) ([]ContentRef, error) {
 	refs := []ContentRef{}
 	var dramaData []byte
 	previous := map[ContentRef]bool{}
@@ -519,6 +528,9 @@ func (s *Service) checkContents(ctx context.Context, p Principal, m Manifest, ba
 		return nil, err
 	}
 	if err := s.checkCreativeRevision(ctx, p, m, base, dramaData); err != nil {
+		return nil, err
+	}
+	if err := s.checkCharacterRevision(ctx, p, m, base, dramaData, plan); err != nil {
 		return nil, err
 	}
 	for _, a := range m.AssetRefs {

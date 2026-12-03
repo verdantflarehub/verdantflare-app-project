@@ -213,6 +213,18 @@ func (s *Service) HTTPHandler(serviceToken string, _ ...string) (http.Handler, e
 				return
 			}
 			result, err = s.UseAsset(r.Context(), p, req)
+		case "/internal/v1/project/character_import":
+			var req CharacterImportRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.CharacterImport(r.Context(), p, req)
+		case "/internal/v1/project/character_review":
+			var req CharacterReviewRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.CharacterReview(r.Context(), p, req)
 		default:
 			err = ErrNotFound
 		}

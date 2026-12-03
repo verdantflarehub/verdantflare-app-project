@@ -122,14 +122,21 @@ func (c *Client) json(ctx context.Context, p project.Principal, method, path str
 	return nil
 }
 func (c *Client) Write(ctx context.Context, p project.Principal, projectID string, w project.TextWrite) (project.ContentVersion, error) {
-	return c.write(ctx, p, project.Source{Kind: "user_edit", ProjectID: projectID}, w)
+	return c.writeBytes(ctx, p, project.Source{Kind: "user_edit", ProjectID: projectID}, w.WriteID, []byte(w.Text), w.MIME)
+}
+func (c *Client) WriteBytes(ctx context.Context, p project.Principal, projectID string, w project.BinaryWrite) (project.ContentVersion, error) {
+	kind := w.SourceKind
+	if kind == "" {
+		kind = "user_edit"
+	}
+	return c.writeBytes(ctx, p, project.Source{Kind: kind, ProjectID: projectID}, w.WriteID, w.Data, w.MIME)
 }
 func (c *Client) WriteAssetManifest(ctx context.Context, p project.Principal, assetID, versionID string, w project.TextWrite) (project.ContentVersion, error) {
-	return c.write(ctx, p, project.Source{Kind: "asset_manifest", AssetID: assetID, AssetVersionID: versionID}, w)
+	return c.writeBytes(ctx, p, project.Source{Kind: "asset_manifest", AssetID: assetID, AssetVersionID: versionID}, w.WriteID, []byte(w.Text), w.MIME)
 }
-func (c *Client) write(ctx context.Context, p project.Principal, source project.Source, w project.TextWrite) (project.ContentVersion, error) {
+func (c *Client) writeBytes(ctx context.Context, p project.Principal, source project.Source, writeID string, data []byte, mimeType string) (project.ContentVersion, error) {
 	var v project.ContentVersion
-	sum := sha256.Sum256([]byte(w.Text))
+	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	req := struct {
 		WriteID string         `json:"write_id"`
@@ -137,7 +144,7 @@ func (c *Client) write(ctx context.Context, p project.Principal, source project.
 		SHA256  string         `json:"sha256"`
 		Size    int            `json:"size"`
 		MIME    string         `json:"mime"`
-	}{w.WriteID, source, hash, len(w.Text), w.MIME}
+	}{writeID, source, hash, len(data), mimeType}
 	var upload struct {
 		UploadID    string `json:"upload_id"`
 		VersionID   string `json:"version_id"`
@@ -152,7 +159,7 @@ func (c *Client) write(ctx context.Context, p project.Principal, source project.
 		return v, project.ErrDependency
 	}
 	if upload.State == "prepared" {
-		r, e := c.request(ctx, p, "PUT", upload.ContentPath, []byte(w.Text))
+		r, e := c.request(ctx, p, "PUT", upload.ContentPath, data)
 		if e != nil {
 			return v, e
 		}
@@ -166,7 +173,7 @@ func (c *Client) write(ctx context.Context, p project.Principal, source project.
 	if e != nil {
 		return v, e
 	}
-	if !validVersion(v, p) || v.ArtifactID != upload.ArtifactID || v.VersionID != upload.VersionID || v.SHA256 != hash || v.Size != int64(len(w.Text)) || v.MIME != w.MIME || v.Source != req.Source {
+	if !validVersion(v, p) || v.ArtifactID != upload.ArtifactID || v.VersionID != upload.VersionID || v.SHA256 != hash || v.Size != int64(len(data)) || v.MIME != mimeType || v.Source != req.Source {
 		return project.ContentVersion{}, project.ErrDependency
 	}
 	return v, nil

@@ -35,6 +35,7 @@ function businessValues(content: ProjectContent | null): BusinessValue[] {
   if (drama) {
     for (const g of drama.globals) {
       if (g.music_source) out.push({ key: 'global/' + g.key + '/music-source', label: '配乐来源 · ' + g.name, value: g.music_source })
+      if (g.character_source) out.push({ key: 'global/' + g.key + '/character-source', label: '角色来源 · ' + g.name, value: g.character_source })
       if (g.asset_id) out.push({ key: 'global/' + g.key + '/source', label: '资料来源 · ' + g.name, value: { asset_id: g.asset_id, asset_version_id: g.asset_version_id } })
       if (g.selected_versions.length) out.push({ key: 'global/' + g.key + '/selected', label: '资料选用 · ' + g.name, value: g.selected_versions })
     }

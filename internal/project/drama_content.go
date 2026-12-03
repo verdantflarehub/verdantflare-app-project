@@ -197,6 +197,9 @@ func decodeDramaContent(data []byte, m Manifest) (contentObject, error) {
 		return nil, err
 	}
 	for k, g := range globals {
+		if g["character_source"] != nil && g["kind"] != "character" {
+			return nil, contentError("globals/"+k+"/character_source", "character_source only allowed on character")
+		}
 		if err = checkVersions(g, "globals/"+k, "global"); err != nil {
 			return nil, err
 		}
@@ -424,8 +427,8 @@ func checkCurrentFiles(value any, files map[string]File, path string) error {
 	switch node := value.(type) {
 	case map[string]any:
 		for k, v := range node {
-			// These snapshots have their own fixed source revision, checked by World.
-			if k == "registration_request" || k == "registration_status" {
+			// These snapshots and cross-project character sources are checked against their own fixed revisions.
+			if k == "registration_request" || k == "registration_status" || k == "character_source" {
 				continue
 			}
 			if (k == "file_id" || strings.HasSuffix(k, "_file_id")) && v != nil {
@@ -753,18 +756,22 @@ func (s *Service) checkDramaRevision(ctx context.Context, p Principal, m Manifes
 			return e
 		}
 	}
+	var prior contentObject
 	if base != "" {
 		old, _, e := revision(ctx, s.db, p.OrganizationID, m.ProjectID, base)
 		if e != nil {
 			return e
 		}
-		prior, e := s.readDramaRevision(ctx, p, old, base)
+		prior, e = s.readDramaRevision(ctx, p, old, base)
 		if e != nil {
 			return e
 		}
 		if err := checkVersionHistory(prior, current, old, m); err != nil {
 			return err
 		}
+	}
+	if err := s.checkDramaCharacterSources(ctx, p, m, prior, current); err != nil {
+		return err
 	}
 	cache := map[string]map[string]contentObject{}
 	for path, owner := range dramaOwners(current) {

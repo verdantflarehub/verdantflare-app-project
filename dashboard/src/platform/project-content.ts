@@ -55,8 +55,14 @@ export interface DramaLocationSetup {
   poster_file_id: string | null
   review: DramaReview
 }
+export interface DramaCharacterSource { project_id: string; revision_id: string; reference_file_ids: string[] }
+export interface CharacterReferenceReviewFile { file_id: string; content_ref: ContentRef; sha256: string }
+export interface CharacterReferenceReview { key: string; approved_by: string; approved_at: string; basis_file_id: string; files: CharacterReferenceReviewFile[] }
+export interface CharacterImportSourceFile { source_file_id: string; source_sha256: string; target_file_id: string; target_content_ref: ContentRef }
+export interface CharacterImportSource { key: string; source_project_id: string; source_revision_id: string; source_character_key: string; imported_at: string; imported_by: string; files: CharacterImportSourceFile[] }
 export interface DramaGlobal {
   music_source?: { project_id: string; revision_id: string; song_key: string } | null
+  character_source?: DramaCharacterSource | null
   key: string; kind: 'script' | 'character' | 'wardrobe' | 'prop' | 'location' | 'sound' | 'music'; name: string
   states: DramaState[]; versions: DramaVersion[]; selected_versions: DramaSelection[]; setups: DramaLocationSetup[]
   description: string | null; file_ids: string[]; reference_file_ids: string[]; review: DramaReview
@@ -119,7 +125,7 @@ export interface ProjectContent {
   schema_version: 1; kind: 'project-content'; category: Category; overview: string | null; cover_file_id: string | null
   cover_position?: CoverPosition; cover_placeholder?: boolean
   image?: ImageContent
-  character?: { name: string | null; portrait_file_id: string | null; portrait_prompt: string | null; sheet_file_id: string | null; sheet_prompt: string | null; fields: Field[]; extensions: Detail[]; reference_groups?: CharacterReferenceGroup[] }
+  character?: { name: string | null; portrait_file_id: string | null; portrait_prompt: string | null; sheet_file_id: string | null; sheet_prompt: string | null; fields: Field[]; extensions: Detail[]; reference_groups?: CharacterReferenceGroup[]; reference_reviews?: CharacterReferenceReview[]; import_sources?: CharacterImportSource[] }
   music?: { artist: string | null; name: string | null; voice: { name: string | null; description: string | null; recordings: Detail[]; models: Detail[] }; songs: Detail[]; mvs: Detail[] }
   video?: { duration_seconds: number | null; aspect: string | null; output_file_id: string | null; outputs?: Detail[]; storyboards: Detail[]; cast: Cast[] }
   ai_short_drama?: { script_file_id: string | null; aspect: string | null; globals: DramaGlobal[]; usages: DramaUsage[]; deliverables: DramaDeliverable[]; world_candidates: DramaWorldCandidate[]; continuity: DramaContinuity[]; episodes: DramaEpisode[] }
@@ -193,7 +199,61 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
     })) }
   }))
   if (body.reference_groups !== undefined && !Array.isArray(body.reference_groups)) invalid()
-  if (category === 'character') result.character = { name: text(body.name), portrait_file_id: reference(body.portrait_file_id), portrait_prompt: text(body.portrait_prompt), sheet_file_id: reference(body.sheet_file_id), sheet_prompt: text(body.sheet_prompt), fields: fields(body.fields), extensions: details(body.extensions, undefined, true), reference_groups: referenceGroups(body.reference_groups) }
+  const parseReferenceReviews = (value: unknown): CharacterReferenceReview[] => {
+    if (value === undefined) return []
+    if (!Array.isArray(value) || value.length > 1000) invalid()
+    return unique((value as unknown[]).map(item => {
+      const r = recordObject(item, ['key', 'approved_by', 'approved_at', 'basis_file_id', 'files'])
+      const k = required(r.key)
+      if (!/^[a-zA-Z0-9_-]+$/.test(k)) invalid()
+      if (typeof r.approved_at !== 'string' || !Number.isFinite(Date.parse(r.approved_at))) invalid()
+      if (!Array.isArray(r.files) || r.files.length < 1 || r.files.length > 64) invalid()
+      const entries = (r.files as unknown[]).map(entry => {
+        const f = recordObject(entry, ['file_id', 'content_ref', 'sha256'])
+        if (typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.sha256)) invalid()
+        return { file_id: recordID(f.file_id), content_ref: recordContentRef(f.content_ref), sha256: f.sha256 as string }
+      })
+      distinct(entries.map(e => e.file_id))
+      return { key: k, approved_by: recordID(r.approved_by), approved_at: r.approved_at as string, basis_file_id: reference(r.basis_file_id) || invalid(), files: entries }
+    }))
+  }
+  const parseImportSources = (value: unknown): CharacterImportSource[] => {
+    if (value === undefined) return []
+    if (!Array.isArray(value) || value.length > 1000) invalid()
+    return unique((value as unknown[]).map(item => {
+      const r = recordObject(item, ['key', 'source_project_id', 'source_revision_id', 'source_character_key', 'imported_at', 'imported_by', 'files'])
+      const k = required(r.key), srcCharKey = required(r.source_character_key)
+      if (!/^[a-zA-Z0-9_-]+$/.test(k) || !/^[a-zA-Z0-9_-]+$/.test(srcCharKey)) invalid()
+      if (typeof r.imported_at !== 'string' || !Number.isFinite(Date.parse(r.imported_at))) invalid()
+      if (!Array.isArray(r.files) || r.files.length < 1 || r.files.length > 64) invalid()
+      const entries = (r.files as unknown[]).map(entry => {
+        const f = recordObject(entry, ['source_file_id', 'source_sha256', 'target_file_id', 'target_content_ref'])
+        if (typeof f.source_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.source_sha256)) invalid()
+        const target_file_id = reference(f.target_file_id) || invalid()
+        const target_content_ref = recordContentRef(f.target_content_ref)
+        const actual = project.manifest.files.find(mf => mf.file_id === target_file_id)!.content_ref
+        if (actual.store_id !== target_content_ref.store_id || actual.artifact_id !== target_content_ref.artifact_id || actual.version_id !== target_content_ref.version_id) invalid()
+        return { source_file_id: recordID(f.source_file_id), source_sha256: f.source_sha256 as string, target_file_id, target_content_ref }
+      })
+      return {
+        key: k,
+        source_project_id: recordID(r.source_project_id),
+        source_revision_id: recordID(r.source_revision_id),
+        source_character_key: srcCharKey,
+        imported_at: r.imported_at as string,
+        imported_by: recordID(r.imported_by),
+        files: entries,
+      }
+    }))
+  }
+  if (category === 'character') result.character = {
+    name: text(body.name), portrait_file_id: reference(body.portrait_file_id), portrait_prompt: text(body.portrait_prompt),
+    sheet_file_id: reference(body.sheet_file_id), sheet_prompt: text(body.sheet_prompt),
+    fields: fields(body.fields), extensions: details(body.extensions, undefined, true),
+    reference_groups: referenceGroups(body.reference_groups),
+    reference_reviews: parseReferenceReviews(body.reference_reviews),
+    import_sources: parseImportSources(body.import_sources),
+  }
   if (category === 'music') {
     const voice = body.voice == null ? {} : object(body.voice)
     result.music = { artist: text(body.artist), name: text(body.name), voice: { name: text(voice.name), description: text(voice.description), recordings: details(voice.recordings), models: details(voice.models, 'voice') }, songs: details(body.songs, 'songs'), mvs: details(body.mvs, 'mvs') }
@@ -336,14 +396,22 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
       const g = object(item), asset = assetOf(g), review = reviewOf(g.review), selected = references(g.file_ids)
       const definition_refs = definitions(g.definition_refs), definition_review = reviewOf(g.definition_review)
       if (!['script', 'character', 'wardrobe', 'prop', 'location', 'sound', 'music'].includes(String(g.kind))) invalid()
-      if (review.state === 'approved' && !selected.length && !asset.asset_id) invalid()
-      if (definition_review.state === 'approved' && !definition_refs.length) invalid()
       let music_source: DramaGlobal['music_source'] = null
       if (g.music_source != null) {
         const s = recordObject(g.music_source, ['project_id', 'revision_id', 'song_key'])
         if (g.kind !== 'music' || !uuid.test(String(s.project_id)) || !uuid.test(String(s.revision_id))) invalid()
         music_source = { project_id: String(s.project_id), revision_id: String(s.revision_id), song_key: key(s.song_key) }
       }
+      let character_source: DramaGlobal['character_source'] = null
+      if (g.character_source != null) {
+        const s = recordObject(g.character_source, ['project_id', 'revision_id', 'reference_file_ids'])
+        if (g.kind !== 'character' || !uuid.test(String(s.project_id)) || !uuid.test(String(s.revision_id))) invalid()
+        if (!Array.isArray(s.reference_file_ids) || s.reference_file_ids.length < 1 || s.reference_file_ids.length > 64) invalid()
+        const refIDs = distinct((s.reference_file_ids as unknown[]).map(item => recordID(item)))
+        character_source = { project_id: String(s.project_id), revision_id: String(s.revision_id), reference_file_ids: refIDs }
+      }
+      if (review.state === 'approved' && !selected.length && !asset.asset_id && !character_source) invalid()
+      if (definition_review.state === 'approved' && !definition_refs.length) invalid()
       const states = statesOf(g.states), versions = versionsOf(g.versions, 'global'), selected_versions = selectionsOf(g.selected_versions, versions, 'global')
       if (versions.some(v => !states.some(s => s.key === v.state_key))) invalid()
       const setups: DramaLocationSetup[] = unique(collection(g.setups, item => {
@@ -386,7 +454,7 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
         }
       }))
       if (setups.length && g.kind !== 'location') invalid()
-      return { states, versions, selected_versions, setups, music_source, key: key(g.key), kind: g.kind as DramaGlobal['kind'], name: required(g.name), description: text(g.description), file_ids: selected, reference_file_ids: references(g.reference_file_ids), review, definition_refs, definition_review, input_global_keys: keys(g.input_global_keys), generation_record_file_ids: references(g.generation_record_file_ids), ...asset }
+      return { states, versions, selected_versions, setups, music_source, character_source, key: key(g.key), kind: g.kind as DramaGlobal['kind'], name: required(g.name), description: text(g.description), file_ids: selected, reference_file_ids: references(g.reference_file_ids), review, definition_refs, definition_review, input_global_keys: keys(g.input_global_keys), generation_record_file_ids: references(g.generation_record_file_ids), ...asset }
     }))
     const globalByKey = new Map(globals.map(g => [g.key, g]))
     if (globals.some(g => g.input_global_keys.some(k => k === g.key || !globalByKey.has(k)))) invalid()

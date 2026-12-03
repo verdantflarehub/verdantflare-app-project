@@ -40,11 +40,14 @@ onBeforeUnmount(() => { alive = false; clear(); stop() })
   <section class="panel"><h2>{{ source.name }}</h2><dl><dt>来源类型</dt><dd>{{ source.category === 'music' ? '音乐' : '角色' }}项目固定修订</dd><dt>用途</dt><dd>{{ source.purpose }}</dd><dt>来源项目</dt><dd>{{ source.project_id }}</dd><dt>固定修订</dt><dd>{{ source.revision_id }}</dd><template v-if="source.sourceItem"><dt>固定业务对象</dt><dd>{{ source.sourceItem }}</dd></template></dl>
     <ProjectMedia v-if="source.preview_file_id" :reader="reader" :file-id="source.preview_file_id" kind="image" :label="source.name" />
     <p v-if="busy" class="muted" role="status">正在核对来源固定修订…</p>
-    <div v-else-if="error" role="alert"><p>{{ error }}</p><button class="btn" @click="load">重试来源读取</button></div>
-    <template v-else-if="sourceReader?.project"><p>当前权限：已读取此固定修订。</p><p>{{ sourceReader.project.manifest.name }}</p><p class="muted">{{ sourceReader.content?.overview || '来源未填写概述。' }}</p><RouterLink class="btn" :to="target">打开来源详情</RouterLink></template>
+    <div v-else-if="error" role="alert"><p>来源不可访问</p><p class="muted">{{ error }}</p><button class="btn" @click="load">重试来源读取</button></div>
+    <template v-else-if="sourceReader?.project">
+      <ProjectMedia v-if="!source.preview_file_id && source.sourceReferenceFileIds?.length" :reader="sourceReader" :file-id="source.sourceReferenceFileIds[0]" kind="image" :label="source.name" />
+      <p>当前权限：已读取此固定修订。</p><p>{{ sourceReader.project.manifest.name }}</p><p class="muted">{{ sourceReader.content?.overview || '来源未填写概述。' }}</p><RouterLink class="btn" :to="target">打开来源详情</RouterLink>
+    </template>
     <h3>许可与适配</h3><p class="muted">项目读取权限不代表素材已获使用许可。此关系未登记使用范围与期限，请核对来源说明。</p>
   </section>
-  <section class="panel"><h2>本项目使用位置</h2><RouterLink class="btn" :to="{ path: route.path, query: { ...route.query, reference: undefined, tab: source.ownerGroup || (source.category === 'music' ? 'music' : 'cast'), version: source.ownerVersion, item: source.ownerGroup || source.category !== 'music' ? source.item : undefined, material: source.ownerGroup ? undefined : source.category === 'music' ? source.item : undefined } }">{{ source.purpose }} · {{ source.name }}</RouterLink></section>
+  <section class="panel"><h2>本项目使用位置</h2><RouterLink class="btn" :to="{ path: route.path, query: { ...route.query, reference: undefined, tab: source.ownerGroup || (source.category === 'music' ? 'music' : source.key.startsWith('project:character:') ? 'character' : 'cast'), version: source.ownerVersion, item: source.ownerGroup || (source.category !== 'music' && !source.key.startsWith('project:character:')) ? source.item : undefined, material: source.ownerGroup ? undefined : (source.category === 'music' || source.key.startsWith('project:character:')) ? source.item : undefined } }">{{ source.purpose }} · {{ source.name }}</RouterLink></section>
 </template>
 
 <style scoped>

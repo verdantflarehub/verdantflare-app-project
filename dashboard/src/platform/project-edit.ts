@@ -116,11 +116,11 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       return response.data as unknown as Record<string, unknown>
     } finally { controllers.delete(controller) }
   }
-  async function begin(revision: string, changes: EditChanges) {
+  async function begin(revision: string, changes: EditChanges, explicitCommitId?: string) {
     live(); if (record || read() || working || hidden) fail('请先确认原保存结果。')
     working = true
     try {
-      const request = orderedEdit({ project_id: projectID, expected_revision_id: revision, commit_id: commitID(), changes })
+      const request = orderedEdit({ project_id: projectID, expected_revision_id: revision, commit_id: explicitCommitId || commitID(), changes })
       const next = { request, requestHash: await editHash(request) }
       live(); if (hidden || read()) fail('请先确认原保存结果。')
       const raw = JSON.stringify(next)

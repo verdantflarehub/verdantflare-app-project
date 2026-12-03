@@ -119,11 +119,11 @@ export function createProjectCreator(sdk: AppSDK, storage: RecoveryStorage) {
       return response.data
     } finally { requests.delete(controller) }
   }
-  async function begin(input: CreateInput): Promise<void> {
+  async function begin(input: CreateInput, explicitCommitId?: string): Promise<void> {
     live(); if (hidden || working || record || readRecord()) throw new CreateError('PENDING_CREATE')
     working = true
     try {
-      const request = parseRequest({ commit_id: commitID(), name: input.name.trim(), category: input.category, entry_path: input.entry_path.trim(), entry_text: input.entry_text })
+      const request = parseRequest({ commit_id: explicitCommitId || commitID(), name: input.name.trim(), category: input.category, entry_path: input.entry_path.trim(), entry_text: input.entry_text })
       const requestHash = await createRequestHash(request)
       live(); if (hidden || readRecord()) throw new CreateError('PENDING_CREATE')
       save({ schemaVersion: 1, request, requestHash }); state = 'unknown'
