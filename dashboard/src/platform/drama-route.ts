@@ -3,9 +3,9 @@ const keyPattern = /^[A-Za-z0-9_-]+$/
 const kinds = new Set(['character', 'wardrobe', 'prop', 'location', 'sound', 'music'])
 const scriptKinds = new Set(['character', 'location', 'wardrobe', 'prop', 'continuity', 'sound', 'music'])
 const shared = new Set(['files', 'revisions', 'runs', 'references'])
-const queryKeys = ['revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted'] as const
+const queryKeys = ['revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference'] as const
 
-export interface DramaQuery { revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string }
+export interface DramaQuery { revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string }
 export interface DramaView {
   projectId?: string
   review?: boolean
@@ -166,6 +166,7 @@ export function dramaBrowserTarget(currentPath: string, change: Record<string, s
 export function dramaHref(view: DramaView): string {
   const params = new URLSearchParams()
   for (const key of queryKeys) if (view.query[key] && (view.review || !['state','target'].includes(key))) params.set(key, view.query[key]!)
+  if (view.tab !== 'references') params.delete('reference')
   const search = params.toString()
   return dramaPath(view) + (search ? '?' + search : '')
 }

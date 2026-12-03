@@ -10,6 +10,14 @@ test('fixed review path is canonical before host echo and keeps state outside th
   assert.equal(parseDramaPath(path)?.review,true)
   assert.equal(parseDramaPath(path)?.state,'day')
 })
+test('short-drama music source selection survives legacy links and host route canonicalization', () => {
+  const reference = 'project:music:music_control'
+  const fixed = `/ai_short_drama/${a}/references?revision=${b}&reference=${encodeURIComponent(reference)}`
+  const legacy = `/projects?category=ai_short_drama&project=${a}&tab=references&revision=${b}&reference=${reference}`
+  assert.equal(canonicalRoute('project', legacy), fixed)
+  assert.equal(canonicalRoute('project', fixed), fixed)
+  assert.equal(canonicalRoute('project', fixed.replace('/references?', '/materials/music?')), `/ai_short_drama/${a}/materials/music?revision=${b}`)
+})
 test('legacy bookmarks preserve the fixed revision, filters and app route', () => {
   const path = `/projects?project=${a}&revision=${b}&category=video&q=summer&tab=cast&item=lead`
   assert.deepEqual(legacyStudioTarget(path), { appId: 'project', path })
