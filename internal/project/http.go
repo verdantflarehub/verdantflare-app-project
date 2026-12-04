@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/verdantflarehub/verdantflare-app-project/internal/strictjson"
@@ -28,8 +29,16 @@ type StatusRequest struct {
 // HTTPHandler exposes only the internal service protocol, not a public identity
 // boundary. The Gateway must supply principals from a verified session.
 func (s *Service) HTTPHandler(serviceToken string, _ ...string) (http.Handler, error) {
+	return s.HTTPHandlerWithCallers(serviceToken, nil)
+}
+
+func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCaller) (http.Handler, error) {
 	if len(serviceToken) < 32 || strings.ContainsAny(serviceToken, " \r\n\t") {
 		return nil, ErrInvalid
+	}
+	compiledCallers, err := compileScopedCallers(serviceToken, callers)
+	if err != nil {
+		return nil, err
 	}
 	expected := sha256.Sum256([]byte("Bearer " + serviceToken))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,14 +46,23 @@ func (s *Service) HTTPHandler(serviceToken string, _ ...string) (http.Handler, e
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		p := Principal{OrganizationID: r.Header.Get("X-Organization-Id"), SubjectID: r.Header.Get("X-User-Id"), RequestID: r.Header.Get("X-Request-Id")}
-		actual := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+		authHeader := r.Header.Get("Authorization")
+		actual := sha256.Sum256([]byte(authHeader))
 		for _, header := range []string{"Authorization", "X-Organization-Id", "X-User-Id", "X-Request-Id"} {
 			if len(r.Header.Values(header)) != 1 {
 				httpError(w, p, ErrForbidden)
 				return
 			}
 		}
-		if !p.Valid() || subtle.ConstantTimeCompare(actual[:], expected[:]) != 1 {
+		primaryOK := subtle.ConstantTimeCompare(actual[:], expected[:]) == 1
+		if !primaryOK {
+			matched, routeAllowed := matchScopedCaller(authHeader, r.Method, r.URL.Path, compiledCallers, time.Now().UTC())
+			if !matched || !routeAllowed {
+				httpError(w, p, ErrForbidden)
+				return
+			}
+		}
+		if !p.Valid() {
 			httpError(w, p, ErrForbidden)
 			return
 		}

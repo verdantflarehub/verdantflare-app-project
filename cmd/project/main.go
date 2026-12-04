@@ -110,7 +110,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	internal, err := svc.HTTPHandler(serviceToken)
+	var scopedCallers []project.ScopedCaller
+	if wmCaller, callerErr := project.ParseWorldMCPCallerFromEnv(os.Getenv, serviceToken, time.Now().UTC()); callerErr != nil {
+		return callerErr
+	} else if wmCaller != nil {
+		scopedCallers = append(scopedCallers, *wmCaller)
+	}
+	internal, err := svc.HTTPHandlerWithCallers(serviceToken, scopedCallers)
 	if err != nil {
 		return err
 	}
