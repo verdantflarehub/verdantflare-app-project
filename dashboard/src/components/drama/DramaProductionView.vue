@@ -29,7 +29,6 @@ function openSetReview(g: DramaGlobal) {
 const project = computed(() => props.reader.project!)
 const drama = computed(() => projectContentView(project.value, props.reader.content)!.ai_short_drama!)
 const episode = computed(() => props.q('episode') ? drama.value.episodes.find(e => e.key === props.q('episode')) : drama.value.episodes[0])
-const episodeShots = computed(() => episode.value?.scenes.flatMap(s => s.shots) || [])
 const activeScene = computed(() => props.q('scene') ? episode.value?.scenes.find(s => s.key === props.q('scene')) : undefined)
 const scopedScenes = computed(() => props.q('scene') ? (activeScene.value ? [activeScene.value] : []) : (episode.value?.scenes || []))
 const scopedShots = computed(() => scopedScenes.value.flatMap(s => s.shots))
@@ -208,7 +207,7 @@ function onGridKeydown(e: KeyboardEvent) {
         :value="q('scene') || ''"
         @change="router.replace(link({ episode: episode?.key, scene: ($event.target as HTMLSelectElement).value || undefined, shot: undefined }))"
       >
-        <option value="">全部场次 ({{ episodeShots.length }})</option>
+        <option value="">全部场次 ({{ episode?.scenes.length ?? 0 }})</option>
         <option v-for="s in episode?.scenes" :key="s.key" :value="s.key">{{ s.title }} ({{ s.shots.length }})</option>
       </select>
 
@@ -295,7 +294,7 @@ function onGridKeydown(e: KeyboardEvent) {
             >
               <div class="shot-head">
                 <h3>{{ sh.title }}</h3>
-                <span v-if="sh.segments.length" class="shot-segment-count tabular-nums">{{ sh.segments.length }} 段</span>
+                <span v-if="sh.segments.length" class="shot-segment-count tabular-nums">{{ sh.segments.length }} 个分镜</span>
               </div>
               <p class="shot-summary">{{ shotSummary(sh.overview, drama) }}</p>
             </RouterLink>

@@ -113,6 +113,7 @@ function usageMaterial(u: DramaUsage) {
           <DramaProse :text="shot.overview || '镜头说明尚未填写。'" :drama="drama" />
           <p class="muted">{{ shot.duration_seconds == null ? '剧本时长未填写' : `剧本预算 ${shot.duration_seconds} 秒` }}</p>
           <DramaDocument v-for="(r, i) in shot.definition_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :title="`剧本与连续性依据 ${i + 1}`" />
+          <h3 v-if="shot.segments.length">镜内分镜</h3>
           <div v-for="s in [...shot.segments].sort((a, b) => a.order - b.order)" :key="s.key" class="row">{{ s.order }} · {{ s.label }}</div>
         </section>
 

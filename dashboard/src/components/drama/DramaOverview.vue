@@ -12,6 +12,7 @@ const props = defineProps<{
 const project = computed(() => props.reader.project!)
 const drama = computed(() => projectContentView(project.value, props.reader.content)!.ai_short_drama!)
 const allShots = computed(() => drama.value.episodes.flatMap(e => e.scenes.flatMap(s => s.shots)))
+const sceneCount = computed(() => drama.value.episodes.reduce((n, episode) => n + episode.scenes.length, 0))
 const shotCount = computed(() => allShots.value.length)
 const budget = computed(() => allShots.value.reduce((n, s) => n + (s.duration_seconds || 0), 0))
 const coverTitle = computed(() => project.value.manifest.name.split('·'))
@@ -71,7 +72,7 @@ function definitionVersion(kind: string) {
       <p class="muted">先确认故事、人物与配套设定，再据此准备素材。</p>
       <dl>
         <dt>篇幅</dt>
-        <dd>{{ drama.episodes.length }} 集 · {{ shotCount }} 镜</dd>
+        <dd>{{ drama.episodes.length }} 集 · {{ sceneCount }} 场 · {{ shotCount }} 镜</dd>
         <dt>画面预算</dt>
         <dd>{{ budget ? `${Math.floor(budget / 60)} 分 ${budget % 60} 秒` : '尚未填写' }}</dd>
         <dt>剧本</dt>
