@@ -41,8 +41,10 @@ test('search, count and ordering use later pages; cancellation and cyclic cursor
   await assert.rejects(collectProjects('music', async () => { active = false; return { items: [] } }, () => active), /查询已取消/)
   await assert.rejects(collectProjects('music', async () => ({ items: all }), () => true), /返回内容不正确/)
 })
-test('business menus preserve old links while exposing exactly ten drama and four shared menus', () => {
-  assert.equal(projectMenus('ai_short_drama').length, 14)
+test('business menus preserve old links while exposing ten drama and three shared menus without revisions', () => {
+  assert.equal(projectMenus('ai_short_drama').length, 13)
+  assert.equal(projectMenus('ai_short_drama').some(menu => menu.key === 'revisions'), false)
+  assert.equal(projectMenus('character').some(menu => menu.key === 'revisions'), false)
   assert.equal(businessKey('ai_short_drama', 'overview'), 'script')
   assert.equal(businessKey('ai_short_drama', 'materials', 'prop'), 'prop')
   assert.equal(businessKey('ai_short_drama', 'script', 'continuity'), 'continuity')
@@ -139,9 +141,9 @@ test('revision history follows real parents, rejects foreign or malformed identi
 })
 
 
-test('image projects retain identity and expose works, materials and shared management', async () => {
+test('image projects retain identity and expose works, materials and shared management without revisions', async () => {
   assert.equal(projectCategories.find(c => c.key === 'image')?.label, '图像创作')
-  assert.deepEqual(projectMenus('image').map(m => m.key), ['works', 'image_materials', 'files', 'revisions', 'runs', 'references'])
+  assert.deepEqual(projectMenus('image').map(m => m.key), ['works', 'image_materials', 'files', 'runs', 'references'])
   assert.equal(businessKey('image', ''), 'works')
   const item = { project_id: id(1), head_revision_id: id(2), category: 'image', name: '静水' }
   assert.deepEqual(await collectProjects('image', async args => { assert.equal(args.category, 'image'); return { items: [item] } }, () => true), [item])

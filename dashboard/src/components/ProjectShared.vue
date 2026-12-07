@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ProjectReader, readerError, type ProjectOpen } from '../platform/project-reader'
-import { callTool } from '../platform/mcp'
-import { readProjectHistory } from '../platform/project-revisions'
+import { ProjectReader, readerError } from '../platform/project-reader'
 import { useHost } from '../platform/host'
 import { nativeRunTarget, worldTarget } from '../platform/route-links'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectCandidateDetail from './ProjectCandidateDetail.vue'
 import ProjectSourceDetail from './ProjectSourceDetail.vue'
-import ProjectRevisionDetail from './ProjectRevisionDetail.vue'
 import { projectSources } from '../platform/project-source'
 import DramaDocument from './drama/DramaDocument.vue'
 
@@ -22,9 +19,7 @@ const files = computed(() => project.value.manifest.files.filter(f => f.path.toL
 const file = computed(() => project.value.manifest.files.find(f => f.file_id === q('file')))
 const fileInfo = ref<{ mime: string; size: number; sha256: string }>(), fileBusy = ref(false)
 let fileGeneration = 0
-const revisions = ref<ProjectOpen[]>([]), busy = ref(false), error = ref('')
-const currentRevision = computed(() => revisions.value.find(r => r.revision_id === q('fixed')))
-const parentRevision = computed(() => revisions.value.find(r => r.revision_id === currentRevision.value?.parent_revision_id))
+const error = ref('')
 const runs = computed(() => project.value.manifest.run_refs || [])
 const run = computed(() => runs.value.find(r => `${r.service_id}:${r.run_id}` === q('run')))
 const nativeRun = computed(() => run.value ? nativeRunTarget(run.value.service_id, run.value.run_id) : null)
@@ -45,18 +40,6 @@ function link(change: Record<string, string | undefined>) { return { path: route
 function kind(path: string): 'file' | 'image' | 'audio' | 'video' {
   return /\.(png|jpe?g|webp|gif)$/i.test(path) ? 'image' : /\.(mp3|wav|flac|ogg|m4a)$/i.test(path) ? 'audio' : /\.(mp4|webm)$/i.test(path) ? 'video' : 'file'
 }
-const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN') : '时间未知'
-async function history() {
-  const token = ++generation
-  revisions.value = []; error.value = ''; busy.value = true
-  const owner = project.value
-  try {
-    await readProjectHistory(owner.project_id, owner.head_revision_id || owner.revision_id,
-      revision => callTool<ProjectOpen>('project.open', { project_id: owner.project_id, revision_id: revision }),
-      () => alive && !hidden && token === generation, item => revisions.value.push(item))
-  } catch (cause) { if (alive && token === generation) error.value = readerError(cause) }
-  finally { if (alive && token === generation) busy.value = false }
-}
 async function openWorld() {
   if (!reference.value) return
   error.value = ''
@@ -71,11 +54,11 @@ async function openRun() {
   catch { if (alive) error.value = '无法打开原任务，请确认原服务入口可用且当前身份有权访问；原任务 ID 已保留。' }
   finally { if (alive) openingRun.value = false }
 }
-watch(() => [props.reader, props.tab], () => { generation++; error.value = ''; if (props.tab === 'revisions') void history() }, { immediate: true })
+watch(() => [props.reader, props.tab], () => { generation++; error.value = '' }, { immediate: true })
 const stop = appSDK.lifecycle.subscribe(event => {
-  if (event === 'hidden') { hidden = true; generation++; fileGeneration++; busy.value = false; fileBusy.value = false }
-  if (event === 'active') { hidden = false; activeEpoch.value++; if (props.tab === 'revisions') void history() }
-  if (event === 'dispose') { alive = false; generation++; fileGeneration++; revisions.value = []; fileInfo.value = undefined }
+  if (event === 'hidden') { hidden = true; generation++; fileGeneration++; fileBusy.value = false }
+  if (event === 'active') { hidden = false; activeEpoch.value++ }
+  if (event === 'dispose') { alive = false; generation++; fileGeneration++; fileInfo.value = undefined }
 })
 const isImeComposing = ref(false)
 function onFindKeydown(e: KeyboardEvent) { if (e.isComposing || e.keyCode === 229) return }
@@ -92,16 +75,10 @@ onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
 
 <template>
   <div class="shared-page">
-    <p v-if="error" class="empty error" role="alert">{{ error }}<button v-if="tab === 'revisions'" class="btn" @click="history">重试</button></p>
+    <p v-if="error" class="empty error" role="alert">{{ error }}</p>
     <template v-if="tab === 'files'">
       <template v-if="q('file')"><section v-if="file" class="panel"><h2>{{ file.path }}</h2><p class="muted">{{ file.role || '未登记用途' }} · 固定内容版本 {{ file.content_ref.version_id }}</p><p v-if="fileBusy" class="muted" role="status">正在读取文件信息…</p><dl v-if="fileInfo"><dt>格式</dt><dd>{{ fileInfo.mime }}</dd><dt>大小</dt><dd class="tabular-nums">{{ fileInfo.size.toLocaleString('zh-CN') }} 字节</dd><dt>SHA-256</dt><dd class="tabular-nums">{{ fileInfo.sha256 }}</dd></dl><DramaDocument v-if="fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" :title="file.path" initially-expanded /><ProjectMedia v-else :reader="reader" :file-id="file.file_id" :kind="kind(file.path)" :label="file.path" /><ProjectMedia v-if="kind(file.path) !== 'file' || fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" kind="file" label="下载原文件" /></section><p v-else class="empty">文件不在当前项目修订中。</p></template>
       <template v-else><header><h2>文件</h2><input type="search" :value="q('find')" placeholder="搜索文件路径" aria-label="搜索文件路径" @compositionstart="isImeComposing = true" @compositionend="onFindCompositionEnd($event, $router)" @keydown="onFindKeydown" @input="onFindInput($event, $router)"><select aria-label="按文件扩展类型筛选" :value="q('fileType')" @change="$router.replace(link({ fileType: ($event.target as HTMLSelectElement).value || undefined }))"><option value="">全部类型</option><option value="document">文档</option><option value="image">图片</option><option value="audio">音频</option><option value="video">视频</option><option value="file">其他文件</option></select></header><div class="rows"><RouterLink v-for="f in files" :key="f.file_id" class="asset-card" :to="link({ file: f.file_id })"><strong>{{ f.path }}</strong><small>{{ f.role || '未登记用途' }}</small></RouterLink></div><p v-if="!files.length" class="empty">暂无匹配文件。</p></template>
-    </template>
-    <template v-else-if="tab === 'revisions'">
-      <p v-if="busy" class="muted" role="status">正在读取固定修订…</p>
-      <ProjectRevisionDetail v-if="q('fixed') && currentRevision" :revision="currentRevision" :parent="parentRevision" :history-busy="busy" />
-      <p v-else-if="q('fixed') && !busy" class="empty">当前目录未找到此修订。</p>
-      <div v-else class="rows"><RouterLink v-for="r in revisions" :key="r.revision_id" class="revision-item" :to="link({ fixed: r.revision_id })"><strong class="tabular-nums">{{ time(r.created_at) }}{{ r.revision_id === project.head_revision_id ? ' · 最新修订' : '' }}</strong><small class="tabular-nums">{{ r.revision_id }}</small></RouterLink></div>
     </template>
     <template v-else-if="tab === 'runs'">
       <div class="mcp-status-strip"><span class="mcp-pill">MCP Token 即调用授权</span><span class="muted tabular-nums">关联运行 {{ runs.length }} 项</span></div>

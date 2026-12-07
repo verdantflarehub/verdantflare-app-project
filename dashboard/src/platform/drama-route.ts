@@ -2,7 +2,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const keyPattern = /^[A-Za-z0-9_-]+$/
 const kinds = new Set(['character', 'wardrobe', 'prop', 'location', 'sound', 'music'])
 const scriptKinds = new Set(['character', 'location', 'wardrobe', 'prop', 'continuity', 'sound', 'music'])
-const shared = new Set(['files', 'revisions', 'runs', 'references'])
+const shared = new Set(['files', 'runs', 'references'])
 const queryKeys = ['revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference'] as const
 
 export interface DramaQuery { revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string }
@@ -165,7 +165,7 @@ export function dramaBrowserTarget(currentPath: string, change: Record<string, s
 
 export function dramaHref(view: DramaView): string {
   const params = new URLSearchParams()
-  for (const key of queryKeys) if (view.query[key] && (view.review || !['state','target'].includes(key))) params.set(key, view.query[key]!)
+  for (const key of queryKeys) if ((key !== 'revision' || view.review) && view.query[key] && (view.review || !['state','target'].includes(key))) params.set(key, view.query[key]!)
   if (view.tab !== 'references') params.delete('reference')
   const search = params.toString()
   return dramaPath(view) + (search ? '?' + search : '')
@@ -201,14 +201,14 @@ export function dramaPath(view: DramaView): string {
 const legacyParamKeys = ['project', 'tab', 'kind', 'material', 'state', 'setup', 'episode', 'scene', 'shot', 'deliverable', 'continuity', 'lighting', 'package', 'view', 'compare', 'returnMaterial', 'find'] as const
 const savedListQueries = new Map<string, { q?: string; status?: string; focusKey?: string }>()
 
-function listMemoryKey(projectId: string | undefined, tab: string, kind?: string, revision?: string): string {
+function listMemoryKey(projectId: string | undefined, tab: string, kind?: string): string {
   const normalizedTab = kinds.has(tab) || tab === 'materials' ? `materials:${kind || tab}` : tab
-  return `${projectId || 'list'}|${revision || 'head'}|${normalizedTab}`
+  return `${projectId || 'list'}|${normalizedTab}`
 }
 
 export function rememberDramaListContext(view: DramaView, focusKey?: string) {
   if (view.material || view.shot || view.deliverable || view.continuity || view.lighting || view.package) return
-  const key = listMemoryKey(view.projectId, view.tab, view.kind, view.query.revision)
+  const key = listMemoryKey(view.projectId, view.tab, view.kind)
   const prev = savedListQueries.get(key)
   savedListQueries.set(key, {
     q: view.query.q,
@@ -219,7 +219,7 @@ export function rememberDramaListContext(view: DramaView, focusKey?: string) {
 
 export function recalledDramaListContext(view: DramaView): { q?: string; status?: string; focusKey?: string } | undefined {
   if (view.material || view.shot || view.deliverable || view.continuity || view.lighting || view.package) return undefined
-  return savedListQueries.get(listMemoryKey(view.projectId, view.tab, view.kind, view.query.revision))
+  return savedListQueries.get(listMemoryKey(view.projectId, view.tab, view.kind))
 }
 
 /** Old short-drama query addresses become pure paths. Other categories stay unchanged. */
@@ -258,7 +258,7 @@ function legacyTab(tab: string, kind: string) {
   if (tab === 'materials') return kinds.has(kind) ? kind : 'character'
   if (tab === 'script' && scriptKinds.has(kind)) return kind === 'continuity' ? 'continuity' : 'script'
   if (tab === 'continuity') return 'continuity'
-  if (['script', 'production', 'delivery', 'files', 'revisions', 'runs', 'references'].includes(tab)) return tab
+  if (['script', 'production', 'delivery', 'files', 'runs', 'references'].includes(tab)) return tab
   if (kinds.has(tab)) return tab
   return 'overview'
 }
@@ -272,7 +272,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   if (!view.projectId) return items
   const work = { label: names.work || '作品', to: { projectId: view.projectId, tab: 'overview', query: { revision: view.query.revision } } }
   items.push(work)
-  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', revisions: '版本', runs: '运行', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '配乐' }
+  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '运行', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '配乐' }
   if (view.tab === 'overview') return items
   if (shared.has(view.tab)) {
     items.push({ label: tabLabel[view.tab], to: { projectId: view.projectId, tab: view.tab, query: { revision: view.query.revision } } })

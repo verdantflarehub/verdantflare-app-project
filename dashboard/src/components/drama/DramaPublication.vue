@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useHost } from '../../platform/host'
 import { ProjectReader, readerError, type DramaWorldCandidate, type DramaGlobal, type DramaDeliverable } from '../../platform/project-reader'
@@ -62,14 +62,15 @@ async function openResult(candidate: DramaWorldCandidate) {
   try { await appSDK.capabilities.call('navigation.openApp', { appId: target.appId, path: target.path }, { signal: controller.signal }) }
   catch { if (!controller.signal.aborted) error.value = '无法打开数字世界，请稍后重试。' }
 }
+const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
 async function restartPreparation() {
   if (!client.value || busy.value || hidden.value) return
   const c = client.value, current = serial; busy.value = true; error.value = ''
   try {
-    const revision = await c.restartPreparation()
+    await c.restartPreparation()
     if (serial !== current || client.value !== c || hidden.value) return
     pending.value = undefined; selected.value = undefined; pack.value = undefined; owner.value = undefined; acknowledged.value = false
-    await router.replace({ path: route.path, query: { ...route.query, revision } })
+    reloadProject?.()
   } catch (cause) { if (serial === current && !hidden.value) error.value = publicationError(cause) }
   finally { if (serial === current) { pending.value = c.pending(); busy.value = false } }
 }

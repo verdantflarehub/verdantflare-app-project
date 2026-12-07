@@ -150,7 +150,7 @@ onBeforeUnmount(() => { alive = false; generation++; editor?.dispose(); sourceRe
       <div class="outputs"><ProjectMedia v-for="f in version.file_refs.filter(f => f.purpose === (group === 'voice' ? 'sample' : 'output'))" :key="f.file_id" :reader="reader" :file-id="f.file_id" :kind="group === 'mvs' ? 'video' : 'audio'" :label="version.label" /></div>
       <p v-if="group === 'voice' && !version.file_refs.some(f => f.purpose === 'sample')" class="muted">此模型未登记试听；干声录音不代替模型效果。</p>
       <button v-if="canWrite && version.key !== selected?.key" class="btn" @click="open('select')">选用当前版本</button>
-      <h3>本轮修改</h3><dl><dt>父版本</dt><dd>{{ versions.find(v => v.key === version?.parent_version_key)?.label || '未登记' }}</dd><dt>修改内容</dt><dd class="prose">{{ version.change_note }}</dd><dt>依据修订</dt><dd><RouterLink :to="{ path: '/projects', query: { category: 'music', project: reader.project!.project_id, revision: version.basis_revision_id, tab: 'revisions', fixed: version.basis_revision_id } }">查看对应固定修订</RouterLink></dd></dl>
+      <h3>本轮修改</h3><dl><dt>父版本</dt><dd>{{ versions.find(v => v.key === version?.parent_version_key)?.label || '未登记' }}</dd><dt>修改内容</dt><dd class="prose">{{ version.change_note }}</dd></dl>
       <h3>{{ group === 'voice' ? '本人干声来源' : group === 'songs' ? '人声来源' : '音乐来源' }}</h3>
       <MusicFixedSource v-for="(source, i) in version.sources" :key="i" :source="source" :owner-revision="reader.project!.revision_id" /><p v-if="!version.sources.length" class="muted">尚未登记固定来源。</p>
       <h3>版本文件</h3><ProjectMedia v-for="f in version.file_refs" :key="f.file_id" :reader="reader" :file-id="f.file_id" kind="file" :label="reader.file(f.file_id).path" />

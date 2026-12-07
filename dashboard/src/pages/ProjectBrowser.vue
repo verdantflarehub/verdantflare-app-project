@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, triggerRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, triggerRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { callTool, MCPRequestError } from '../platform/mcp'
 import { isProjectID, ProjectReader, readerError, projectContentView, type AssetReference, type Detail, type ProjectItem } from '../platform/project-reader'
@@ -51,7 +51,7 @@ const dramaParam = (key: string) => {
   }
   return query(key)
 }
-const projectID = computed(() => dramaLocation.value?.projectId || query('project')), revisionID = computed(() => dramaLocation.value?.query.revision || query('revision'))
+const projectID = computed(() => dramaLocation.value?.projectId || query('project'))
 const filter = computed(() => dramaLocation.value ? 'ai_short_drama' : isCategory(query('category')) ? query('category') : 'character'), search = computed(() => dramaLocation.value?.query.q || query('q'))
 const sort = computed(() => query('sort') === 'name' ? 'name' : 'updated')
 const categories = projectCategories
@@ -71,7 +71,9 @@ async function editProject(item: ProjectItem, mode: 'rename' | 'cover' | 'extens
   finally { if (alive && token === editGeneration) editLoading.value = false }
 }
 function closeEdit() { editGeneration++; editingReader.value?.dispose(); editingReader.value = undefined; editRecovery.value = !!projectID.value && pendingEdit(projectID.value) }
-function savedEdit(revision: string) { closeEdit(); listCache.clear(); if (projectID.value) void router.replace(link({ revision })); else void loadList() }
+function reloadProject() { listCache.clear(); if (projectID.value) void loadProject(); else void loadList() }
+provide('reloadProject', reloadProject)
+function savedEdit() { closeEdit(); reloadProject() }
 function editCurrent(mode: 'rename' | 'cover' | 'extension') { if (project.value) void editProject({ project_id: project.value.project_id, head_revision_id: project.value.revision_id, name: project.value.manifest.name, category: project.value.manifest.category }, mode) }
 const lifecycleDialog = ref<InstanceType<typeof ProjectLifecycleDialog>>()
 const deletedFilter = computed(() => query('deleted') === 'true')
@@ -84,7 +86,6 @@ let navigationRequest: AbortController | undefined
 const items = ref<ProjectItem[]>([]), listLoading = ref(false), listError = ref(''), listReady = ref(false)
 let request = 0, listRequest = 0, alive = true, signedOut = false
 const project = computed(() => reader.value?.project), content = computed(() => projectContentView(project.value || null, reader.value?.content || null))
-const historical = computed(() => !!project.value?.head_revision_id && project.value.revision_id !== project.value.head_revision_id)
 const image = computed(() => content.value?.image)
 const character = computed(() => content.value?.character), music = computed(() => content.value?.music), video = computed(() => content.value?.video), drama = computed(() => content.value?.ai_short_drama), creative = computed(() => content.value?.creative_video)
 const tabs = computed(() => {
@@ -208,29 +209,29 @@ const fromSourceReference = computed(() => /^project:(cast|character|music|produ
 const fromDramaReturn = computed(() => dramaCharacterReturnRoute(route.query.fromDrama))
 const assigningToDrama = ref(false)
 const reviewingCharacter = ref(false)
-watch(() => [projectID.value, query('revision')], () => {
+watch(() => projectID.value, () => {
   assigningToDrama.value = false
   reviewingCharacter.value = false
 })
 function characterAssigned(target: { dramaProjectId: string; dramaRevisionId: string; characterKey: string }) {
   assigningToDrama.value = false
   listCache.clear()
-  void router.push({ path: `/ai_short_drama/${target.dramaProjectId}/materials/character/${target.characterKey}`, query: { revision: target.dramaRevisionId } })
+  void router.push({ path: `/ai_short_drama/${target.dramaProjectId}/materials/character/${target.characterKey}` })
 }
-function characterReviewed(revision: string) {
+function characterReviewed() {
   reviewingCharacter.value = false
-  listCache.clear()
-  void router.replace(link({ revision }))
+  reloadProject()
 }
 const value = (text?: string | null) => text?.trim() ? text : '未填写'
 const duration = (seconds?: number | null) => seconds == null ? '时长未填写' : `${seconds} 秒`
 function link(change: Record<string, string | undefined>) {
-  const drama = dramaBrowserTarget(route.fullPath, change)
+  const clean = { ...change, revision: undefined, fixed: undefined }
+  const drama = dramaBrowserTarget(route.fullPath, clean)
   if (drama) return drama
-  return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...change } }
+  return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...clean } }
 }
 const listLink = computed(() => link({ fromMusic: undefined, category: project.value?.manifest.category || filter.value, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, project: undefined, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, from: undefined, fromRevision: undefined, fromName: undefined, fromItem: undefined, fromReference: undefined, fromCategory: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined }))
-function openProject(item: ProjectItem) { return link({ file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, project: item.project_id, revision: item.head_revision_id, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined }) }
+function openProject(item: ProjectItem) { return link({ file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, project: item.project_id, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined }) }
 async function openWorld(ref: AssetReference) {
   navigationRequest?.abort(); const controller = new AbortController(); navigationRequest = controller; navigationError.value = ''
   try { const target = worldTarget(ref.asset_id, ref.asset_version_id); await appSDK.capabilities.call('navigation.openApp', { appId: target.appId, path: target.path }, { signal: controller.signal }) }
@@ -240,10 +241,10 @@ const positions = new Map<string, number>()
 const listViews = new Map<string, { q?: string; sort?: string; shown?: string }>()
 const businessViews = new Map<string, Record<string, string>>()
 const businessViewKeys = ['item', 'episode', 'scene', 'shot', 'material', 'state', 'setup', 'version', 'compare', 'deliverable', 'kind', 'find', 'fileType', 'status', 'view', 'purpose', 'segment', 'continuity', 'returnMaterial', 'file', 'fixed', 'run', 'reference', 'candidate', 'lighting', 'package']
-function businessViewKey(project: string, revision: string, tab: string) { return JSON.stringify([project, revision, tab]) }
+function businessViewKey(project: string, tab: string) { return JSON.stringify([project, tab]) }
 function menuLink(tab: string) {
   if (dramaLocation.value) return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab })
-  return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab, ...(businessViews.get(businessViewKey(projectID.value, revisionID.value, tab)) || {}) })
+  return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab, ...(businessViews.get(businessViewKey(projectID.value, tab)) || {}) })
 }
 const scope = appSDK.context.get()
 const scrollStorageKey = `project.scroll:${JSON.stringify([scope.userId, scope.organizationId, scope.stationId, scope.installationId, scope.contextRevision])}`
@@ -266,10 +267,9 @@ onBeforeRouteUpdate((to, from) => {
   if (signedOut) return
   const fromDrama = parseDramaPath(from.fullPath)
   const fromProject = fromDrama?.projectId || (typeof from.query.project === 'string' ? from.query.project : '')
-  const fromRevision = fromDrama?.query.revision || (typeof from.query.revision === 'string' ? from.query.revision : '')
-  if (fromProject && fromRevision) {
+  if (fromProject) {
     const fromTab = fromDrama?.tab && fromDrama.tab !== 'list' && fromDrama.tab !== 'overview' ? fromDrama.tab : businessKey(String(from.query.category), String(from.query.tab || ''), String(from.query.kind || ''))
-    const key = businessViewKey(fromProject, fromRevision, fromTab)
+    const key = businessViewKey(fromProject, fromTab)
     businessViews.delete(key); businessViews.set(key, Object.fromEntries(businessViewKeys.flatMap(key => typeof from.query[key] === 'string' ? [[key, from.query[key]]] : [])) as Record<string, string>)
     while (businessViews.size > 80) businessViews.delete(businessViews.keys().next().value!)
     try { sessionStorage.setItem(businessViewsKey, JSON.stringify([...businessViews])) } catch { /* Keep in memory. */ }
@@ -302,16 +302,16 @@ async function loadProject() {
   if (signedOut) return
   if (!projectID.value) { if (!listReady.value && !listLoading.value) void loadList(); return }
   loading.value = true
-  const next = new ProjectReader(projectID.value, revisionID.value || undefined)
+  const next = new ProjectReader(projectID.value)
   reader.value = next
   try {
     await next.load()
     if (!alive || current !== request) return
     triggerRef(reader)
     editRecovery.value = pendingEdit(projectID.value)
-    // Pin an unversioned deep link once; subsequent refreshes keep this revision.
     const pinnedCategory = dramaLocation.value?.projectId ? next.project!.manifest.category === 'ai_short_drama' : query('category') === next.project!.manifest.category
-    if (!revisionID.value || !pinnedCategory) await router.replace(link({ revision: next.project!.revision_id, category: next.project!.manifest.category }))
+    const hasLegacyRevision = Boolean(query('revision') || dramaLocation.value?.query.revision)
+    if (!pinnedCategory || hasLegacyRevision) await router.replace(link({ revision: undefined, category: next.project!.manifest.category }))
   } catch (cause) { if (alive && current === request) { next.dispose(); reader.value = null; error.value = readerError(cause) } }
   finally { if (alive && current === request) { loading.value = false; void restoreScroll() } }
 }
@@ -324,8 +324,8 @@ function logout() {
 }
 if (!projectID.value && !dramaLocation.value && !isCategory(query('category'))) { let last = 'character'; try { const stored = sessionStorage.getItem(viewsKey + ':last') || ''; if (isCategory(stored)) last = stored } catch { /* Use first category. */ } void router.replace(link({ category: last, ...(listViews.get(last) || {}) })) }
 function retry() { signedOut = false; if (projectID.value) void loadProject(); else void loadList() }
-function creativeSaved(revision: string) { void router.replace(link({ revision, tab: query('tab') || 'brief' })) }
-watch([projectID, revisionID], () => void loadProject(), { immediate: true })
+function creativeSaved() { reloadProject(); void router.replace(link({ tab: query('tab') || 'brief' })) }
+watch(projectID, () => void loadProject(), { immediate: true })
 watch([filter, deletedFilter], () => { listReady.value = false; if (!projectID.value) void loadList() })
 watch(() => route.fullPath, () => { if (!loading.value && !listLoading.value) void restoreScroll() })
 const stopContext = appSDK.context.subscribe(next => { if (JSON.stringify([next.userId, next.organizationId, next.stationId, next.installationId, next.contextRevision]) !== JSON.stringify([scope.userId, scope.organizationId, scope.stationId, scope.installationId, scope.contextRevision])) logout() })
@@ -407,9 +407,9 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
       <ProjectLifecycleDialog ref="lifecycleDialog" @changed="lifecycleChanged" />
       <header v-if="!childOwnsHeading" class="heading">
         <div class="heading-left"><h1>{{ projectID ? (objectTitle || project?.manifest.name || '项目') : listCategory.label }}</h1><p v-if="drama" class="tabular-nums">{{ dramaSubtitle }}</p><p v-else-if="image && content?.overview" class="image-overview">{{ content.overview }}</p><p v-else-if="!projectID">{{ listCategory.description }}</p></div>
-        <details v-if="project?.manifest.category === 'image'" class="image-management" @click="closeImageMenu" @keydown.esc="closeImageMenu"><summary>项目操作</summary><div class="image-management-menu"><button v-if="project.can_write && !historical" @click="editCurrent('rename')">重命名</button><button v-if="project.can_write && !historical" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project.can_delete && !historical" @click="deleteCurrent">删除项目</button></div></details>
-        <details v-else-if="drama && projectID && dramaLocation?.tab === 'overview'" class="image-management"><summary>更多</summary><div class="image-management-menu"><button v-if="project?.can_write && !historical" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write && !historical" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project?.can_delete && !historical" @click="deleteCurrent">删除项目</button></div></details>
-        <div v-else-if="!drama || !projectID" class="reference-row"><button v-if="character && projectID" class="btn primary" data-testid="assign-character-to-drama" @click="assigningToDrama = true">用于短剧人物</button><button v-if="character && project?.can_write && !historical" class="btn" data-testid="open-character-review" @click="reviewingCharacter = true">补录审定依据</button><button v-if="project?.can_delete && !historical" class="btn" @click="deleteCurrent">删除项目</button><button v-if="!projectID" class="btn primary" @click="creating = true">＋ 新建项目</button><button v-if="project?.can_write && !historical" class="btn" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write && !historical" class="btn" @click="editCurrent('cover')">修改封面</button><RouterLink v-if="project" class="btn" :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button class="btn" :disabled="loading || listLoading" @click="retry">刷新</button></div>
+        <details v-if="project?.manifest.category === 'image'" class="image-management" @click="closeImageMenu" @keydown.esc="closeImageMenu"><summary>项目操作</summary><div class="image-management-menu"><button v-if="project.can_write" @click="editCurrent('rename')">重命名</button><button v-if="project.can_write" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project.can_delete" @click="deleteCurrent">删除项目</button></div></details>
+        <details v-else-if="drama && projectID && dramaLocation?.tab === 'overview'" class="image-management"><summary>更多</summary><div class="image-management-menu"><button v-if="project?.can_write" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project?.can_delete" @click="deleteCurrent">删除项目</button></div></details>
+        <div v-else-if="!drama || !projectID" class="reference-row"><button v-if="character && projectID" class="btn primary" data-testid="assign-character-to-drama" @click="assigningToDrama = true">用于短剧人物</button><button v-if="character && project?.can_write" class="btn" data-testid="open-character-review" @click="reviewingCharacter = true">补录审定依据</button><button v-if="project?.can_delete" class="btn" @click="deleteCurrent">删除项目</button><button v-if="!projectID" class="btn primary" @click="creating = true">＋ 新建项目</button><button v-if="project?.can_write" class="btn" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write" class="btn" @click="editCurrent('cover')">修改封面</button><RouterLink v-if="project" class="btn" :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button class="btn" :disabled="loading || listLoading" @click="retry">刷新</button></div>
       </header>
 
       <div v-if="project && editRecovery" class="revision-notice"><p>有一项原保存结果待确认，可在此固定修订继续查询和恢复。</p><button class="btn" :disabled="editLoading" @click="editCurrent('rename')">查询或恢复原保存</button></div>
@@ -436,7 +436,6 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
       <template v-else-if="project && reader">
         <div v-if="navigationError" class="state error" role="alert">{{ navigationError }}</div>
         <section v-if="project.manifest.asset_refs?.length" class="panel"><h2>数字世界引用</h2><div class="reference-row"><button v-for="ref in project.manifest.asset_refs" :key="`${ref.asset_id}:${ref.asset_version_id}:${ref.purpose}`" class="btn" @click="openWorld(ref)">{{ ref.purpose }} · 查看固定版本</button></div></section>
-        <section v-if="historical" class="revision-notice" role="status"><div><strong>正在查看历史版本</strong><p>图片、制作版本及选用状态均为当时记录，后续同步的素材不会出现在此版本中。</p></div><RouterLink class="btn" :to="link({ revision: undefined, state: undefined, version: undefined, compare: undefined })">查看最新版本</RouterLink></section>
         <RouterLink v-if="musicReturnRoute(route.query.fromMusic)" class="btn" :to="musicReturnRoute(route.query.fromMusic)!">返回来源作品</RouterLink>
         <RouterLink v-if="fromDramaReturn" class="btn" data-testid="return-to-drama-character" :to="fromDramaReturn">← 返回原短剧人物</RouterLink>
         <nav v-if="!objectDetail || image" class="business-tabs" aria-label="项目业务"><RouterLink v-for="tab in tabs" :key="tab.key" :class="{ active: activeTab?.key === tab.key }" :aria-current="activeTab?.key === tab.key ? 'page' : undefined" :to="menuLink(tab.key)">{{ tab.label }}</RouterLink></nav>
@@ -448,7 +447,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <ImageProject v-else-if="image" :reader="reader" :tab="activeTab?.key || 'works'" />
         <ShortVideoProject v-else-if="video" :reader="reader" :tab="activeTab?.key || 'storyboards'" />
         <div v-else-if="query('item') && !detail" class="state">当前项目修订中没有这项内容。</div>
-        <MusicDetail v-else-if="detail && music && (activeTab?.key === 'voice' || activeTab?.key === 'songs' || activeTab?.key === 'mvs')" :key="project.revision_id + ':' + activeTab.key + ':' + detail.key" :reader="reader" :detail="detail" :group="activeTab.key" @saved="revision => { listCache.clear(); router.replace(link({ revision, version: undefined })) }" />
+        <MusicDetail v-else-if="detail && music && (activeTab?.key === 'voice' || activeTab?.key === 'songs' || activeTab?.key === 'mvs')" :key="project.revision_id + ':' + activeTab.key + ':' + detail.key" :reader="reader" :detail="detail" :group="activeTab.key" @saved="() => { reloadProject(); router.replace(link({ version: undefined })) }" />
         <article v-else-if="detail" :key="`${project.revision_id}:${activeTab?.key}:${detail.key}`" class="sections">
           <section class="panel"><h2>概述</h2><p class="prose">{{ value(detail.overview) }}</p><p v-if="detail.duration_seconds != null" class="muted tabular-nums">{{ duration(detail.duration_seconds) }}</p><dl v-if="detail.fields.length" class="fields"><template v-for="(field, i) in detail.fields" :key="i"><dt>{{ field.label }}</dt><dd>{{ value(field.value) }}</dd></template></dl></section>
           <section class="panel"><h2>参考图</h2><div v-if="detail.reference_file_ids.length" class="reference-row"><ProjectMedia v-for="(id, i) in detail.reference_file_ids" :key="`${id}:${i}`" :reader="reader" :file-id="id" kind="image" :label="`参考图 ${i + 1}`" /></div><p v-else class="muted">未添加图片</p><ProjectPrompt :text="detail.prompt" /></section>
@@ -473,8 +472,8 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
               <dl v-for="imp in character.import_sources" :key="imp.key" class="fields">
                 <dt>来源短剧</dt>
                 <dd>
-                  <RouterLink :to="{ path: `/ai_short_drama/${imp.source_project_id}/materials/character/${imp.source_character_key}`, query: { revision: imp.source_revision_id } }">
-                    项目 {{ imp.source_project_id }} · 人物 {{ imp.source_character_key }} · 固定修订 {{ imp.source_revision_id }}
+                  <RouterLink :to="{ path: `/ai_short_drama/${imp.source_project_id}/materials/character/${imp.source_character_key}` }">
+                    项目 {{ imp.source_project_id }} · 人物 {{ imp.source_character_key }}
                   </RouterLink>
                 </dd>
                 <dt>导入文件</dt><dd class="tabular-nums">{{ imp.files.length }} 张 · {{ displayTime(imp.imported_at) }}</dd>
@@ -488,7 +487,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           </template>
           <template v-else>
             <p v-if="music || image" class="prose">{{ value(content.overview) }}</p>
-            <div class="list-tools"><input type="search" :value="query('find')" :aria-label="'搜索' + activeTab?.label" placeholder="搜索名称或概述" @compositionstart="isImeComposing = true" @compositionend="onBusinessFindCompositionEnd" @keydown="onSearchKeydown" @input="onBusinessFindInput"><button v-if="character && project.can_write && !historical && activeTab?.key === 'extensions'" class="btn" @click="editCurrent('extension')">新建扩展</button></div><div v-if="!visibleEntries.length" class="state">暂无{{ activeTab?.label }}内容。</div>
+            <div class="list-tools"><input type="search" :value="query('find')" :aria-label="'搜索' + activeTab?.label" placeholder="搜索名称或概述" @compositionstart="isImeComposing = true" @compositionend="onBusinessFindCompositionEnd" @keydown="onSearchKeydown" @input="onBusinessFindInput"><button v-if="character && project.can_write && activeTab?.key === 'extensions'" class="btn" @click="editCurrent('extension')">新建扩展</button></div><div v-if="!visibleEntries.length" class="state">暂无{{ activeTab?.label }}内容。</div>
             <MusicCards v-if="music && (activeTab?.key === 'songs' || activeTab?.key === 'mvs')" :reader="reader" :entries="visibleEntries" :group="activeTab.key" /><div v-else class="cards project-grid" data-roving-grid="true" @keydown="onGridKeydown"><RouterLink v-for="(entry, index) in visibleEntries" :key="entry.key" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="link({ tab: activeTab?.key, item: entry.key })" @focus="activeCardIndex = index"><ProjectMedia v-if="entry.image_file_id || activeTab?.key !== 'songs'" :reader="reader" :file-id="entry.image_file_id" kind="image" :label="entry.title" thumbnail :edge="640" /><div v-else class="song-glyph" aria-hidden="true">♫</div><div class="card-text"><small v-if="activeTab?.key === 'storyboards'" class="tabular-nums">{{ String(index + 1).padStart(2, '0') }} · {{ duration(entry.duration_seconds) }}</small><h2>{{ entry.title }}</h2><p>{{ value(entry.overview) }}</p></div></RouterLink></div>
           </template>
         </div>

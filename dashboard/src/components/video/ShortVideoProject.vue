@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ProjectReader, projectContentView, type Cast } from '../../platform/project-reader'
 import ProjectMedia from '../ProjectMedia.vue'
@@ -12,8 +12,9 @@ import { useRouter } from 'vue-router'
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
 const route = useRoute(), router = useRouter()
 const editing = ref<'cast' | 'remove-cast'>()
-const canEdit = computed(() => project.value.can_write === true && project.value.revision_id === project.value.head_revision_id)
-function saved(revision: string) { editing.value = undefined; void router.replace({ path: route.path, query: { ...route.query, revision, item: undefined } }) }
+const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
+const canEdit = computed(() => project.value.can_write === true)
+function saved() { editing.value = undefined; reloadProject?.(); void router.replace({ path: route.path, query: { ...route.query, revision: undefined, item: undefined } }) }
 const project = computed(() => props.reader.project!)
 const content = computed(() => projectContentView(project.value, props.reader.content)!)
 const video = computed(() => content.value.video!)

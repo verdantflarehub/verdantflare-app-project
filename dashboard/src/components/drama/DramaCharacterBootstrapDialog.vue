@@ -116,7 +116,7 @@ async function runWorkflow() {
     dashboardHost.setDirty(false)
     if (outcome.kind === 'imported') {
       emit('close')
-      void router.push({ path: '/projects', query: { category: 'character', project: outcome.projectId, revision: outcome.revisionId, tab: 'setting' } })
+      void router.push({ path: '/projects', query: { category: 'character', project: outcome.projectId, tab: 'setting' } })
     } else {
       emit('bound', outcome.dramaRevisionId)
     }

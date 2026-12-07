@@ -476,12 +476,12 @@ test('location and setup details enforce single h1 ownership, 7-level setup brea
   assert.doesNotMatch(deliveryListHtml, /<h2[^>]*>\s*成果与交付\s*<\/h2>/)
 })
 
-test('character extension detail breadcrumb clears item and returns to the extensions list with fixed revision', async () => {
+test('character extension detail breadcrumb clears item and strips revision when returning to extensions list', async () => {
   const render = renderer()
   const project = {
     project_id: id(1),
     revision_id: id(2),
-    head_revision_id: id(2),
+    head_revision_id: id(3),
     can_write: true,
     manifest: { name: '晴子 v2 · 角色设计', category: 'character', files: [], domain_documents: [], asset_refs: [], run_refs: [] },
   }
@@ -506,6 +506,7 @@ test('character extension detail breadcrumb clears item and returns to the exten
     `/projects?category=character&project=${id(1)}&revision=${id(2)}&tab=extensions&item=ext011`,
   )
   assert.doesNotMatch(detailHtml, /class="business-tabs"/)
+  assert.doesNotMatch(detailHtml, /正在查看历史版本/)
   const crumbMatch = detailHtml.match(/<a\b[^>]*href="([^"]+)"[^>]*>角色扩展<\/a>/)
   assert.ok(crumbMatch, 'expected 角色扩展 breadcrumb link on extension detail page')
   const returnHref = crumbMatch[1].replaceAll('&amp;', '&')
@@ -513,11 +514,12 @@ test('character extension detail breadcrumb clears item and returns to the exten
   assert.equal(returnUrl.pathname, '/projects')
   assert.equal(returnUrl.searchParams.get('category'), 'character')
   assert.equal(returnUrl.searchParams.get('project'), id(1))
-  assert.equal(returnUrl.searchParams.get('revision'), id(2))
+  assert.equal(returnUrl.searchParams.get('revision'), null)
   assert.equal(returnUrl.searchParams.get('tab'), 'extensions')
   assert.equal(returnUrl.searchParams.get('item'), null)
 
   const listHtml = await render.render('pages/ProjectBrowser.vue', { testReader: reader as never }, returnHref)
   assert.match(listHtml, /class="business-tabs"/)
+  assert.doesNotMatch(listHtml, />版本<\/a>/)
   assert.match(listHtml, /011 · 夜间热带绿植与湿发系带露肩白衣直闪写真/)
 })

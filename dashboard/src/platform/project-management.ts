@@ -9,7 +9,7 @@ export const projectCategories = [
   { key: 'image', label: '图像创作', description: '管理海报、插画、摄影改图与风格化图像作品。' },
 ] as const
 export const commonMenus = [
-  { key: 'files', label: '文件' }, { key: 'revisions', label: '版本' },
+  { key: 'files', label: '文件' },
   { key: 'runs', label: '运行' }, { key: 'references', label: '资产引用' },
 ]
 const typeMenus: Record<Category, { key: string; label: string }[]> = {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
 import { reviewPath } from '../../platform/set-review'
@@ -155,8 +155,9 @@ const bootstrappingCharacter = ref(false)
 const musicSource = computed(() => projectSources(props.reader.content).find(s => s.category === 'music' && s.item === material.value?.key))
 const canEditMusic = computed(() => project.value.can_write === true && project.value.revision_id === project.value.head_revision_id)
 watch(() => [props.reader, material.value?.key], () => { editingMusicSource.value = false; pickingCharacterSource.value = false; bootstrappingCharacter.value = false })
-function musicSaved(revision: string) { editingMusicSource.value = false; void router.replace(props.link({ revision })) }
-function characterSourceSaved(revision: string) { pickingCharacterSource.value = false; bootstrappingCharacter.value = false; void router.replace(props.link({ revision })) }
+const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
+function musicSaved() { editingMusicSource.value = false; reloadProject?.() }
+function characterSourceSaved() { pickingCharacterSource.value = false; bootstrappingCharacter.value = false; reloadProject?.() }
 
 const state = computed(() => {
   const owner = material.value

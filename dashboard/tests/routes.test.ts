@@ -10,15 +10,15 @@ test('fixed review path is canonical before host echo and keeps state outside th
   assert.equal(parseDramaPath(path)?.review,true)
   assert.equal(parseDramaPath(path)?.state,'day')
 })
-test('short-drama music source selection survives legacy links and host route canonicalization', () => {
+test('short-drama music source selection survives legacy links and host route canonicalization without revision', () => {
   const reference = 'project:music:music_control'
-  const fixed = `/ai_short_drama/${a}/references?revision=${b}&reference=${encodeURIComponent(reference)}`
+  const fixed = `/ai_short_drama/${a}/references?reference=${encodeURIComponent(reference)}`
   const legacy = `/projects?category=ai_short_drama&project=${a}&tab=references&revision=${b}&reference=${reference}`
   assert.equal(canonicalRoute('project', legacy), fixed)
   assert.equal(canonicalRoute('project', fixed), fixed)
-  assert.equal(canonicalRoute('project', fixed.replace('/references?', '/materials/music?')), `/ai_short_drama/${a}/materials/music?revision=${b}`)
+  assert.equal(canonicalRoute('project', fixed.replace('/references?', '/materials/music?')), `/ai_short_drama/${a}/materials/music`)
 })
-test('legacy bookmarks preserve the fixed revision, filters and app route', () => {
+test('legacy bookmarks preserve filters and app route while stripping drama revision', () => {
   const path = `/projects?project=${a}&revision=${b}&category=video&q=summer&tab=cast&item=lead`
   assert.deepEqual(legacyStudioTarget(path), { appId: 'project', path })
   assert.deepEqual(legacyStudioTarget(`/projects?mode=world&asset=${a}&version=${b}&asset_type=music-work`), { appId: 'world', path: `/?asset=${a}&version=${b}&asset_type=music-work` })
@@ -29,8 +29,8 @@ test('legacy bookmarks preserve the fixed revision, filters and app route', () =
   assert.equal(canonicalRoute('project', '/?category=music'), '/projects?category=music')
   for (const category of ['image', 'character', 'music', 'video', 'creative_video']) assert.equal(canonicalRoute('project', '/' + category), '/projects?category=' + category)
   assert.equal(canonicalRoute('project', '/ai_short_drama'), '/ai_short_drama')
-  assert.equal(canonicalRoute('project', `/projects?category=ai_short_drama&project=${a}&revision=${b}&tab=location&material=bath&state=day&find=room`), `/ai_short_drama/${a}/materials/location/bath/day?revision=${b}&q=room`)
-  assert.equal(canonicalRoute('project', `/ai_short_drama?project=${a}&revision=${b}&tab=location&material=bath&state=day&returnMaterial=x&compare=v1`), `/ai_short_drama/${a}/materials/location/bath/day?revision=${b}`)
+  assert.equal(canonicalRoute('project', `/projects?category=ai_short_drama&project=${a}&revision=${b}&tab=location&material=bath&state=day&find=room`), `/ai_short_drama/${a}/materials/location/bath/day?q=room`)
+  assert.equal(canonicalRoute('project', `/ai_short_drama?project=${a}&revision=${b}&tab=location&material=bath&state=day&returnMaterial=x&compare=v1`), `/ai_short_drama/${a}/materials/location/bath/day`)
 })
 test('drama breadcrumbs match top-level business tabs, include historical version/package/continuity/shared detail and recall list filters', () => {
   const listView = parseDramaPath(`/ai_short_drama/${a}/materials/location?revision=${b}&q=bath&status=ready`)!
@@ -51,7 +51,7 @@ test('drama breadcrumbs match top-level business tabs, include historical versio
 
   const setupView = parseDramaPath(`/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip?revision=${b}`)!
   assert.equal(setupView.setup, 's03_whip')
-  assert.equal(canonicalRoute('project', `/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip?revision=${b}`), `/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip?revision=${b}`)
+  assert.equal(canonicalRoute('project', `/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip?revision=${b}`), `/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip`)
   const setupCrumbs = dramaBreadcrumb(setupView, { work: '张飞鞭督邮', material: '安喜县临河街区', state: '清晨自然光', setup: 'S03 马桩鞭打' })
   assert.deepEqual(setupCrumbs.map(c => c.label), ['项目管理', '短剧制作', '张飞鞭督邮', '场景', '安喜县临河街区', '清晨自然光', 'S03 马桩鞭打'])
   assert.equal(setupCrumbs[5].to.setup, undefined)
@@ -79,20 +79,20 @@ test('drama breadcrumbs match top-level business tabs, include historical versio
   const filesDetailView = parseDramaPath(`/ai_short_drama/${a}/files?revision=${b}&file=f1`)!
   assert.deepEqual(dramaBreadcrumb(filesDetailView, { work: '密室样片', detail: 'script.md' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '文件', 'script.md'])
 })
-test('short-drama project tabs keep the work instead of falling back to character', () => {
+test('short-drama project tabs keep the work instead of falling back to character and omit revision', () => {
   const here = `/ai_short_drama/${a}?revision=${b}`
   const cleared = Object.fromEntries(['item', 'episode', 'scene', 'shot', 'material', 'state', 'version', 'compare', 'deliverable', 'kind', 'find', 'fileType', 'status', 'view', 'purpose', 'segment', 'continuity', 'returnMaterial', 'file', 'fixed', 'run', 'reference', 'candidate', 'lighting', 'package'].map(key => [key, undefined]))
   const location = dramaBrowserTarget(here, { ...cleared, tab: 'location' })
-  assert.deepEqual(location, { path: `/ai_short_drama/${a}/materials/location`, query: { revision: b } })
+  assert.deepEqual(location, { path: `/ai_short_drama/${a}/materials/location`, query: {} })
   assert.equal(location?.path.includes('/projects'), false)
-  assert.deepEqual(dramaBrowserTarget(here, { ...cleared, tab: 'tasks' }), { path: `/ai_short_drama/${a}/production/shots`, query: { revision: b } })
-  assert.deepEqual(dramaBrowserTarget(here, { ...cleared, tab: 'production' }), { path: `/ai_short_drama/${a}/production/shots`, query: { revision: b } })
-  assert.deepEqual(dramaBrowserTarget(`/ai_short_drama/${a}/production/shots?revision=${b}`, { status: 'previs' }), { path: `/ai_short_drama/${a}/production/shots`, query: { revision: b, status: 'previs' } })
-  assert.deepEqual(dramaBrowserTarget(here, { ...cleared, tab: 'script' }), { path: `/ai_short_drama/${a}/script/body`, query: { revision: b } })
-  assert.deepEqual(dramaBrowserTarget(`/ai_short_drama/${a}/materials/location?revision=${b}`, { q: '浴室', shown: undefined }), { path: `/ai_short_drama/${a}/materials/location`, query: { revision: b, q: '浴室' } })
+  assert.deepEqual(dramaBrowserTarget(here, { ...cleared, tab: 'tasks' }), { path: `/ai_short_drama/${a}/production/shots`, query: {} })
+  assert.deepEqual(dramaBrowserTarget(here, { ...cleared, tab: 'production' }), { path: `/ai_short_drama/${a}/production/shots`, query: {} })
+  assert.deepEqual(dramaBrowserTarget(`/ai_short_drama/${a}/production/shots?revision=${b}`, { status: 'previs' }), { path: `/ai_short_drama/${a}/production/shots`, query: { status: 'previs' } })
+  assert.deepEqual(dramaBrowserTarget(here, { ...cleared, tab: 'script' }), { path: `/ai_short_drama/${a}/script/body`, query: {} })
+  assert.deepEqual(dramaBrowserTarget(`/ai_short_drama/${a}/materials/location?revision=${b}`, { q: '浴室', shown: undefined }), { path: `/ai_short_drama/${a}/materials/location`, query: { q: '浴室' } })
   assert.deepEqual(dramaBrowserTarget(here, { project: undefined, category: 'ai_short_drama', tab: undefined, revision: undefined }), { path: '/ai_short_drama', query: {} })
   assert.equal(dramaBrowserTarget('/projects?category=character&project=' + a, { tab: 'setting' }), undefined)
-  assert.deepEqual(dramaBrowserTarget('/ai_short_drama', { project: a, revision: b, tab: undefined }), { path: `/ai_short_drama/${a}`, query: { revision: b } })
+  assert.deepEqual(dramaBrowserTarget('/ai_short_drama', { project: a, revision: b, tab: undefined }), { path: `/ai_short_drama/${a}`, query: {} })
 })
 test('cross application targets contain only app identity and fixed business version', () => {
   assert.deepEqual(projectTarget(a, b), { appId: 'project', path: `/projects?project=${a}&revision=${b}` })
