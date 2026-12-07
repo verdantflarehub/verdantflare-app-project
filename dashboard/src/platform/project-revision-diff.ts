@@ -29,6 +29,8 @@ function businessValues(content: ProjectContent | null): BusinessValue[] {
       if (item.production.selected_version_key) out.push({ key: `music/${group}/${item.key}/selected`, label: '音乐选用 · ' + item.title, value: item.production.selected_version_key })
       for (const version of item.production.versions) out.push({ key: `music/${group}/${item.key}/version/${version.key}`, label: `${item.title} · ${version.label}`, value: version })
     }
+    // MV 演员绑定：按 (MV 单元 key, 演员 key) 比对，与服务端“未变化绑定”判定一致。
+    for (const mv of content.music.mvs) for (const member of mv.cast || []) out.push({ key: `music/mvs/${mv.key}/cast/${member.key}`, label: `MV 演员 · ${mv.title} · ${member.name}`, value: { role: member.role, character_source: member.character_source } })
   }
   for (const c of content.video?.cast || []) if (c.project_id) out.push({ key: 'cast/' + c.key, label: '片中角色 · ' + c.name, value: { project_id: c.project_id, revision_id: c.revision_id, role: c.role } })
   const drama = content.ai_short_drama

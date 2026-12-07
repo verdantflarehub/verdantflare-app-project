@@ -20,7 +20,10 @@ export interface Detail {
   key: string; title: string; overview: string | null; fields: Field[]; image_file_id: string | null
   reference_file_ids: string[]; result_file_ids: string[]; file_ids: string[]
   prompt: string | null; lyrics: string | null; duration_seconds: number | null
+  /** MV 演员（仅 `music.mvs[]`）；中央契约 `castMember`。 */
+  cast?: CastMember[]
 }
+export interface CastMember { key: string; name: string; role: 'lead' | 'support' | 'cameo'; character_source: DramaCharacterSource | null }
 export interface Cast {
   key: string; name: string; role: 'lead' | 'support'; portrait_file_id: string | null
   project_id: string | null; revision_id: string | null
@@ -159,6 +162,23 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
   const references = (value: unknown) => array(value, item => reference(item) || invalid())
   const fields = (value: unknown): Field[] => array(value, item => { const f = object(item); return { label: required(f.label), value: text(f.value) } })
   const unique = <T extends { key: string }>(items: T[]): T[] => new Set(items.map(i => i.key)).size === items.length ? items : invalid()
+  // castList：≤ 100，元素 castMember（additionalProperties: false），同一单元内 key 唯一；character_source 复用 characterSource。
+  const castMembers = (value: unknown): CastMember[] => {
+    if (!Array.isArray(value) || value.length > 100) invalid()
+    return unique((value as unknown[]).map(item => {
+      const c = recordObject(item, ['key', 'name', 'role', 'character_source'])
+      const k = required(c.key)
+      if (!/^[a-zA-Z0-9_-]+$/.test(k) || k.length > 128) invalid()
+      if (c.role !== 'lead' && c.role !== 'support' && c.role !== 'cameo') invalid()
+      let source: DramaCharacterSource | null = null
+      if (c.character_source != null) {
+        const s = recordObject(c.character_source, ['project_id', 'revision_id', 'reference_file_ids'])
+        if (!Array.isArray(s.reference_file_ids) || s.reference_file_ids.length < 1 || s.reference_file_ids.length > 64) invalid()
+        source = { project_id: recordID(s.project_id), revision_id: recordID(s.revision_id), reference_file_ids: distinct((s.reference_file_ids as unknown[]).map(id => recordID(id))) }
+      }
+      return { key: k, name: required(c.name), role: c.role as CastMember['role'], character_source: source }
+    }))
+  }
   const details = (value: unknown, musicGroup?: MusicGroup, characterExtension = false): Detail[] => unique(array(value, item => {
     const d = object(item), key = required(d.key)
     if (!/^[a-zA-Z0-9_-]+$/.test(key)) invalid()
@@ -173,7 +193,7 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
         resultMeta[id] = { ...(label != null ? { label } : {}), ...(prompt != null ? { prompt } : {}) }
       }
     }
-    return { key, title: required(d.title), overview: text(d.overview), fields: fields(d.fields), image_file_id: reference(d.image_file_id), reference_file_ids: references(d.reference_file_ids), result_file_ids: resultFiles, ...(characterExtension ? { result_meta: resultMeta } : {}), file_ids: references(d.file_ids), prompt: text(d.prompt), lyrics: text(d.lyrics), duration_seconds: number(d.duration_seconds), ...(musicGroup && d.production !== undefined ? { production: parseMusicProduction(d.production, project, musicGroup) } : {}) }
+    return { key, title: required(d.title), overview: text(d.overview), fields: fields(d.fields), image_file_id: reference(d.image_file_id), reference_file_ids: references(d.reference_file_ids), result_file_ids: resultFiles, ...(characterExtension ? { result_meta: resultMeta } : {}), file_ids: references(d.file_ids), prompt: text(d.prompt), lyrics: text(d.lyrics), duration_seconds: number(d.duration_seconds), ...(musicGroup && d.production !== undefined ? { production: parseMusicProduction(d.production, project, musicGroup) } : {}), ...(musicGroup === 'mvs' && d.cast != null ? { cast: castMembers(d.cast) } : {}) }
   }))
   let json: unknown
   try { json = JSON.parse(raw) } catch { return invalid() }

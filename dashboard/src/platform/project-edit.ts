@@ -72,6 +72,18 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
     if (!doc || (await document(doc.file_id)).text !== saved.text) fail('业务内容保存回读不匹配。')
   }
 }
+/**
+ * 写真集单本上限（99 张）由服务端以 `INVALID_ARGUMENT` 拒绝，`details.path` 指向 `character.extensions[]`。
+ * 该拒绝是确定结果，原样展示服务端 `details.reason`，不归并为“未确认保存结果”。
+ */
+export function albumLimitRejection(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return
+  const body = data as Record<string, unknown>, details = body.details
+  if (body.code !== 'INVALID_ARGUMENT' || !details || typeof details !== 'object' || Array.isArray(details)) return
+  const { path, reason } = details as Record<string, unknown>
+  if (typeof path !== 'string' || !/(^|[/.])extensions([/.[]|$)/.test(path) || typeof reason !== 'string' || !reason.trim() || reason.length > 512) return
+  return reason
+}
 export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, projectID: string) {
   const context = sdk.context.get(), initial = identity(context)
   if (context.appId !== 'project' || !validID(projectID)) fail('项目地址无效。')
@@ -111,7 +123,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
         if (code === 'REVISION_CONFLICT') state = 'conflict'
         else if (code === 'INVALID_ARGUMENT' || code === 'CONTENT_NOT_READY') state = 'failed'
-        fail(code === 'PERMISSION_DENIED' ? '没有保存权限，原请求已保留。' : code === 'REVISION_CONFLICT' ? '项目已更新，请保留输入，读取最新修订后重新保存。' : '未确认保存结果，请查询或恢复原保存。')
+        fail(code === 'PERMISSION_DENIED' ? '没有保存权限，原请求已保留。' : code === 'REVISION_CONFLICT' ? '项目已更新，请保留输入，读取最新修订后重新保存。' : albumLimitRejection(response.data) || '未确认保存结果，请查询或恢复原保存。')
       }
       return response.data as unknown as Record<string, unknown>
     } finally { controllers.delete(controller) }

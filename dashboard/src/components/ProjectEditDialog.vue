@@ -11,6 +11,7 @@ import { coverFile, coverMetadata, defaultCoverPosition } from '../platform/cove
 import CreateProjectPage from '../pages/CreateProjectPage.vue'
 import type { CreateResult } from '../platform/project-create'
 import { fixedMusicSource } from '../platform/project-source'
+import { ALBUM_ITEM_LIMIT } from '../platform/character-cards'
 
 const props = defineProps<{ reader: ProjectReader; mode: 'rename' | 'cover' | 'extension' | 'cast' | 'remove-cast' | 'music-source'; itemKey?: string }>()
 const emit = defineEmits<{ close: []; saved: [revision: string] }>()
@@ -45,7 +46,7 @@ async function loadMusicSongs() {
 }
 watch(source, () => { void loadMusicSongs() })
 const sourceCreating = ref(false), childBusy = ref(false)
-const title = { rename: '重命名项目', cover: '修改封面', extension: '新建角色扩展', cast: '引用角色', 'remove-cast': '移出片中角色', 'music-source': '关联配乐来源' }[props.mode]
+const title = { rename: '重命名项目', cover: '修改封面', extension: '新建写真集', cast: '引用角色', 'remove-cast': '移出片中角色', 'music-source': '关联配乐来源' }[props.mode]
 const images = computed(() => project.value.manifest.files.filter(f => /\.(png|jpe?g|webp|gif)$/i.test(f.path)))
 let alive = true, editor: ReturnType<typeof createProjectEditor> | undefined
 const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
@@ -158,6 +159,7 @@ onBeforeUnmount(() => { alive = false; musicGeneration++; musicReader?.dispose()
     <form v-else @submit.prevent="save()">
       <template v-if="mode === 'music-source'"><label>来源音乐项目<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择音乐项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>固定修订中的歌曲<select v-model="song" required :disabled="busy || hidden || !sourceRevision"><option value="" disabled>选择歌曲</option><option v-for="s in songs" :key="s.key" :value="s.key">{{ s.title }}</option></select></label><p v-if="sourceRevision" class="muted">固定修订 {{ sourceRevision }}</p><p v-if="sourceRevision && !songs.length" class="muted">此修订尚未登记歌曲。</p><p class="muted">关联来源保留固定版本；使用许可、审核和选用沿原记录核对。</p></template>
       <label v-if="mode === 'rename' || mode === 'extension' || mode === 'cast'">{{ mode === 'cast' ? '本片角色名称（可选）' : '名称' }}<input v-model="name" :required="mode !== 'cast'" maxlength="256" :disabled="busy || hidden" autofocus></label>
+      <p v-if="mode === 'extension'" class="muted" data-testid="album-limit-hint">单本写真集最多 {{ ALBUM_ITEM_LIMIT }} 张结果图，超过时服务端拒绝保存；通用参考图上限不变。</p>
       <template v-if="mode === 'extension'"><label>概述<textarea v-model="description" rows="3" :disabled="busy || hidden" /></label><label>提示词<textarea v-model="prompt" rows="3" :disabled="busy || hidden" /></label></template>
       <template v-if="mode === 'cast'"><label>来源角色<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择角色项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>本片身份<select v-model="role" :disabled="busy || hidden"><option value="lead">主角</option><option value="support">配角</option></select></label><button type="button" class="btn source-create" :disabled="busy || hidden" @click="sourceCreating = true">新建角色项目 →</button></template>
       <template v-if="mode === 'cover' || mode === 'extension' || mode === 'cast'"><label>{{ mode === 'cover' ? '项目封面' : '使用当前项目已有图片（可选）' }}<select v-model="image" :disabled="busy || hidden"><option value="">{{ mode === 'cover' ? '不设置封面' : '暂不选择' }}</option><option v-for="f in images" :key="f.file_id" :value="f.file_id">{{ f.path }}</option></select></label><ProjectCoverCrop v-if="image && mode === 'cover'" v-model:position="position" :reader="baseReader" :file-id="image" :disabled="busy || hidden" /><ProjectMedia v-else-if="image" :reader="baseReader" :file-id="image" kind="image" label="所选图片" /><button v-if="mode === 'cover' && image" type="button" class="btn" :disabled="busy || hidden" @click="image = ''">恢复类型占位</button><p v-else-if="!images.length" class="muted">当前项目没有可选图片。</p></template>

@@ -2,7 +2,21 @@ import type { AppSDK, Context, Json, Unsubscribe } from './types.ts'
 
 export class MCPRequestError extends Error {
   readonly status: number
-  constructor(message: string, status: number) { super(message); this.status = status }
+  /** Server error envelope `code` (e.g. INVALID_ARGUMENT); empty when the response carried none. */
+  readonly code: string
+  /** Server error envelope `details`, string values only. */
+  readonly details: Readonly<Record<string, string>>
+  constructor(message: string, status: number, code = '', details: Record<string, string> = {}) { super(message); this.status = status; this.code = code; this.details = details }
+}
+function errorEnvelope(data: unknown): { code: string; details: Record<string, string> } {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { code: '', details: {} }
+  const raw = data as Record<string, unknown>
+  const code = typeof raw.code === 'string' && raw.code.length <= 64 ? raw.code : ''
+  const details: Record<string, string> = {}
+  if (raw.details && typeof raw.details === 'object' && !Array.isArray(raw.details)) {
+    for (const [key, value] of Object.entries(raw.details as Record<string, unknown>)) if (typeof value === 'string' && key.length <= 64 && value.length <= 1024) details[key] = value
+  }
+  return { code, details }
 }
 const identity = (context: Readonly<Context>) => JSON.stringify([context.userId, context.organizationId, context.stationId, context.appId, context.installationId, context.contextRevision])
 const cancelled = () => new DOMException('页面已隐藏或会话已失效。', 'AbortError')
@@ -27,7 +41,8 @@ export function createReadClient(sdk: AppSDK, domain: 'project' | 'world') {
     if (disposed || hidden) throw cancelled()
     const routes: Record<string, string> = domain === 'project'
       ? { 'project.list': '/api/v1/project/list', 'project.open': '/api/v1/project/open', 'project.thumbnail': '/api/v1/project/thumbnail',
-          'project.crew_task_list': '/api/v1/project/crew_task_list', 'project.crew_task_opinions': '/api/v1/project/crew_task_opinions' }
+          'project.crew_task_list': '/api/v1/project/crew_task_list', 'project.crew_task_opinions': '/api/v1/project/crew_task_opinions',
+          'project.character_cards': '/api/v1/project/character_cards' }
       : { 'world.list': '/api/v1/world/list', 'world.get': '/api/v1/world/get' }
     const artifact = domain === 'project' && name === 'artifact.read'
     if (!artifact && !Object.hasOwn(routes, name)) throw new Error('当前页面不支持此操作。')
@@ -44,7 +59,8 @@ export function createReadClient(sdk: AppSDK, domain: 'project' | 'world') {
         : await sdk.app.request({ method: 'POST', path: routes[name], body }, { signal: controller.signal })
       if (disposed || hidden || current !== generation || controller.signal.aborted) throw cancelled()
       if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
-        throw new MCPRequestError(response.status === 403 ? '当前身份没有访问权限。' : response.status === 401 ? '当前会话已失效。' : '服务暂时不可用，请重试。', response.status)
+        const envelope = errorEnvelope(response.data)
+        throw new MCPRequestError(response.status === 403 ? '当前身份没有访问权限。' : response.status === 401 ? '当前会话已失效。' : '服务暂时不可用，请重试。', response.status, envelope.code, envelope.details)
       }
       return response.data as T
     } finally { controllers.delete(controller) }

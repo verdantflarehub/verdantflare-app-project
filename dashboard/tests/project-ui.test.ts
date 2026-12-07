@@ -521,5 +521,7 @@ test('character extension detail breadcrumb clears item and strips revision when
   const listHtml = await render.render('pages/ProjectBrowser.vue', { testReader: reader as never }, returnHref)
   assert.match(listHtml, /class="business-tabs"/)
   assert.doesNotMatch(listHtml, />版本<\/a>/)
-  assert.match(listHtml, /011 · 夜间热带绿植与湿发系带露肩白衣直闪写真/)
+  // T3.3: the extensions tab is the character_cards flat gallery; cards load from the server after mount.
+  assert.match(listHtml, /data-testid="character-gallery"/)
+  assert.match(listHtml, /data-testid="new-album"[^>]*>新建写真集</)
 })

@@ -35,6 +35,13 @@ export function projectSources(content: ProjectContent | null): ProjectSource[] 
     project_id: g.music_source.project_id, revision_id: g.music_source.revision_id,
     sourceItem: g.music_source.song_key, preview_file_id: null, item: g.key,
   }] : [])
+  // MV 演员：music.mvs[].cast[].character_source；撤权或不可读沿 ProjectSourceDetail 显示「来源不可访问」。
+  const roleLabel = { lead: '主演', support: '配角', cameo: '客串' } as const
+  const mvCastSources: ProjectSource[] = (content?.music?.mvs || []).flatMap(mv => (mv.cast || []).flatMap(member => member.character_source ? [{
+    key: `project:mvcast:${mv.key}:${member.key}`, name: member.name, purpose: `MV 演员 · ${roleLabel[member.role]} · ${mv.title}`,
+    category: 'character' as const, project_id: member.character_source.project_id, revision_id: member.character_source.revision_id,
+    preview_file_id: null, sourceReferenceFileIds: member.character_source.reference_file_ids, item: mv.key, ownerGroup: 'mvs' as const,
+  }] : []))
   const productionSources: ProjectSource[] = []
   const music = content?.music
   if (music) for (const [group, entries] of [['voice', music.voice.models], ['songs', music.songs], ['mvs', music.mvs]] as const) {
@@ -44,7 +51,7 @@ export function projectSources(content: ProjectContent | null): ProjectSource[] 
       sourceItem: source.item_key, musicInput: source, ownerGroup: group, ownerVersion: version.key,
     }))
   }
-  return [...castSources, ...characterSources, ...musicSources, ...productionSources]
+  return [...castSources, ...characterSources, ...mvCastSources, ...musicSources, ...productionSources]
 }
 
 export function projectSourceRoute(owner: ProjectOpen, source: ProjectSource, query: Record<string, unknown>, fromDramaPath?: string) {
