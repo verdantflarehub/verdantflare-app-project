@@ -475,3 +475,49 @@ test('location and setup details enforce single h1 ownership, 7-level setup brea
   assert.equal((deliveryListHtml.match(/<h1\b/g) || []).length, 1)
   assert.doesNotMatch(deliveryListHtml, /<h2[^>]*>\s*成果与交付\s*<\/h2>/)
 })
+
+test('character extension detail breadcrumb clears item and returns to the extensions list with fixed revision', async () => {
+  const render = renderer()
+  const project = {
+    project_id: id(1),
+    revision_id: id(2),
+    head_revision_id: id(2),
+    can_write: true,
+    manifest: { name: '晴子 v2 · 角色设计', category: 'character', files: [], domain_documents: [], asset_refs: [], run_refs: [] },
+  }
+  const content = {
+    overview: '角色设计测试',
+    character: {
+      name: '晴子',
+      portrait_file_id: null,
+      portrait_prompt: null,
+      sheet_file_id: null,
+      sheet_prompt: null,
+      fields: [],
+      extensions: [
+        { key: 'ext011', title: '011 · 夜间热带绿植与湿发系带露肩白衣直闪写真', overview: '扩展说明', prompt: null, image_file_id: null, fields: [], reference_file_ids: [], result_file_ids: [], file_ids: [] },
+      ],
+    },
+  }
+  const reader = { projectID: id(1), project, content, dispose: () => {} }
+  const detailHtml = await render.render(
+    'pages/ProjectBrowser.vue',
+    { testReader: reader as never },
+    `/projects?category=character&project=${id(1)}&revision=${id(2)}&tab=extensions&item=ext011`,
+  )
+  assert.doesNotMatch(detailHtml, /class="business-tabs"/)
+  const crumbMatch = detailHtml.match(/<a\b[^>]*href="([^"]+)"[^>]*>角色扩展<\/a>/)
+  assert.ok(crumbMatch, 'expected 角色扩展 breadcrumb link on extension detail page')
+  const returnHref = crumbMatch[1].replaceAll('&amp;', '&')
+  const returnUrl = new URL(returnHref, 'https://app.invalid')
+  assert.equal(returnUrl.pathname, '/projects')
+  assert.equal(returnUrl.searchParams.get('category'), 'character')
+  assert.equal(returnUrl.searchParams.get('project'), id(1))
+  assert.equal(returnUrl.searchParams.get('revision'), id(2))
+  assert.equal(returnUrl.searchParams.get('tab'), 'extensions')
+  assert.equal(returnUrl.searchParams.get('item'), null)
+
+  const listHtml = await render.render('pages/ProjectBrowser.vue', { testReader: reader as never }, returnHref)
+  assert.match(listHtml, /class="business-tabs"/)
+  assert.match(listHtml, /011 · 夜间热带绿植与湿发系带露肩白衣直闪写真/)
+})
