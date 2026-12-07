@@ -1958,6 +1958,37 @@
           }
         }
       },
+      "musicDetailItem": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/detail"
+          },
+          {
+            "properties": {
+              "production": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "versions",
+                  "selected_version_key"
+                ],
+                "properties": {
+                  "versions": {
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {
+                      "$ref": "#/$defs/musicVersion"
+                    }
+                  },
+                  "selected_version_key": {
+                    "$ref": "#/$defs/optionalKey"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "musicDetails": {
         "type": [
           "array",
@@ -1967,29 +1998,31 @@
         "items": {
           "allOf": [
             {
-              "$ref": "#/$defs/detail"
+              "$ref": "#/$defs/musicDetailItem"
             },
             {
               "properties": {
-                "production": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "versions",
-                    "selected_version_key"
-                  ],
-                  "properties": {
-                    "versions": {
-                      "type": "array",
-                      "maxItems": 1000,
-                      "items": {
-                        "$ref": "#/$defs/musicVersion"
-                      }
-                    },
-                    "selected_version_key": {
-                      "$ref": "#/$defs/optionalKey"
-                    }
-                  }
+                "cast": false
+              }
+            }
+          ]
+        }
+      },
+      "musicMvDetails": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "maxItems": 1000,
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/musicDetailItem"
+            },
+            {
+              "properties": {
+                "cast": {
+                  "$ref": "#/$defs/castList"
                 }
               }
             }
@@ -2190,6 +2223,50 @@
               "$ref": "#/$defs/id"
             }
           }
+        }
+      },
+      "castMember": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "name",
+          "role"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/$defs/key"
+          },
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "role": {
+            "enum": [
+              "lead",
+              "support",
+              "cameo"
+            ]
+          },
+          "character_source": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/characterSource"
+              }
+            ]
+          }
+        }
+      },
+      "castList": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "maxItems": 100,
+        "items": {
+          "$ref": "#/$defs/castMember"
         }
       },
       "characterReferenceReview": {
@@ -2476,7 +2553,7 @@
             "$ref": "#/$defs/musicDetails"
           },
           "mvs": {
-            "$ref": "#/$defs/musicDetails"
+            "$ref": "#/$defs/musicMvDetails"
           }
         }
       },
