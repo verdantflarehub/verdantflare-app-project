@@ -116,13 +116,12 @@ async function loadSelectedSource(revision?: string) {
     customRevisionId.value = next.project.revision_id
     const refs = characterCandidateReferences(next.project, next.content)
     candidates.value = refs
-    const approvedIds = new Set(refs.filter(r => r.approved).map(r => r.file_id))
-    const preserved = selectedRefIds.value.filter(id => approvedIds.has(id))
+    const availableIds = new Set(refs.map(r => r.file_id))
+    const preserved = selectedRefIds.value.filter(id => availableIds.has(id))
     if (preserved.length) {
       selectedRefIds.value = preserved
     } else {
-      const firstApproved = refs.find(r => r.approved)
-      selectedRefIds.value = firstApproved ? [firstApproved.file_id] : []
+      selectedRefIds.value = refs[0] ? [refs[0].file_id] : []
     }
   } catch (cause) {
     next.dispose()
@@ -266,7 +265,7 @@ onBeforeUnmount(() => {
     <header>
       <div>
         <h2 id="char-pick-title">选用角色设计 · {{ material.name }}</h2>
-        <p class="muted">仅使用当前用户在 Project 内可读的角色设计；保存仅接受该固定修订中已审定的参考图。</p>
+        <p class="muted">仅使用当前用户在 Project 内可读的角色设计；所选参考图固定绑定到该修订。</p>
       </div>
       <button type="button" class="btn" :disabled="busy" @click="close">关闭</button>
     </header>
@@ -321,17 +320,17 @@ onBeforeUnmount(() => {
       </div>
 
       <section v-if="sourceReader?.project" class="candidate-section">
-        <h3>固定修订参考图（勾选已审定参考，首项作为人物卡预览）</h3>
+        <h3>固定修订参考图（勾选要使用的参考图，首项作为人物卡预览）</h3>
         <p v-if="!candidates.length" class="muted">此固定修订尚未登记图片参考。</p>
         <div v-else class="candidate-grid">
-          <article v-for="cand in candidates" :key="cand.file_id" class="candidate-card" :class="{ selected: selectedRefIds.includes(cand.file_id), unapproved: !cand.approved }">
+          <article v-for="cand in candidates" :key="cand.file_id" class="candidate-card" :class="{ selected: selectedRefIds.includes(cand.file_id) }">
             <ProjectMedia :reader="sourceReader" :file-id="cand.file_id" kind="image" :label="cand.label" thumbnail :edge="320" />
             <div class="candidate-meta">
               <strong>{{ cand.label }}</strong>
-              <span class="badge" :class="cand.approved ? 'ok' : 'warn'">{{ cand.approved ? '已审定' : '未审定（仅预览）' }}</span>
+              <span class="badge ok">{{ cand.group }}</span>
               <div class="candidate-controls">
                 <label>
-                  <input type="checkbox" :checked="selectedRefIds.includes(cand.file_id)" :disabled="!cand.approved || busy || hidden" @change="toggleRef(cand.file_id)">
+                  <input type="checkbox" :checked="selectedRefIds.includes(cand.file_id)" :disabled="busy || hidden" @change="toggleRef(cand.file_id)">
                   选用
                 </label>
                 <button v-if="selectedRefIds.includes(cand.file_id) && selectedRefIds[0] !== cand.file_id" type="button" class="link-btn" @click="makePrimary(cand.file_id)">设为主预览</button>

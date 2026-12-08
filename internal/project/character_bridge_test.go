@@ -274,3 +274,102 @@ func TestCharacterContentRejectsClientForgedReviewsOrImports(t *testing.T) {
 		t.Fatalf("forged import_sources was not rejected with ErrForbidden: %v", err)
 	}
 }
+
+type stubCharacterSourceArtifact struct {
+	meta map[ContentRef]ContentVersion
+}
+
+func (a *stubCharacterSourceArtifact) Write(context.Context, Principal, string, TextWrite) (ContentVersion, error) {
+	return ContentVersion{}, ErrInvalid
+}
+func (a *stubCharacterSourceArtifact) WriteAssetManifest(context.Context, Principal, string, string, TextWrite) (ContentVersion, error) {
+	return ContentVersion{}, ErrInvalid
+}
+func (a *stubCharacterSourceArtifact) Metadata(_ context.Context, _ Principal, ref ContentRef, _ Access) (ContentVersion, error) {
+	v, ok := a.meta[ref]
+	if !ok {
+		return ContentVersion{}, ErrNotFound
+	}
+	return v, nil
+}
+func (a *stubCharacterSourceArtifact) Read(context.Context, Principal, ContentRef, Access, int64) ([]byte, error) {
+	return nil, ErrInvalid
+}
+func (a *stubCharacterSourceArtifact) Retain(context.Context, Principal, RetentionOwner, []ContentRef) error {
+	return nil
+}
+
+func TestValidateCharacterSourceAcceptsUnreviewedImageAndRejectsNonImage(t *testing.T) {
+	org := dramaID(1)
+	p := Principal{OrganizationID: org, SubjectID: dramaID(2), RequestID: dramaID(3)}
+	srcProj := dramaID(10)
+	srcRev := dramaID(11)
+	targetProj := dramaID(12)
+
+	imgRef := ContentRef{StoreID: dramaID(100), ArtifactID: dramaID(101), VersionID: dramaID(102)}
+	mdRef := ContentRef{StoreID: dramaID(100), ArtifactID: dramaID(103), VersionID: dramaID(104)}
+	emptyImgRef := ContentRef{StoreID: dramaID(100), ArtifactID: dramaID(105), VersionID: dramaID(106)}
+	wrongOrgRef := ContentRef{StoreID: dramaID(100), ArtifactID: dramaID(107), VersionID: dramaID(108)}
+	badRefMismatch := ContentRef{StoreID: dramaID(100), ArtifactID: dramaID(109), VersionID: dramaID(110)}
+	otherRef := ContentRef{StoreID: dramaID(100), ArtifactID: dramaID(109), VersionID: dramaID(111)}
+	validSHA := strings.Repeat("b", 64)
+
+	imgFile := File{ID: dramaID(20), Path: "references/portrait.png", Role: "reference", Content: imgRef}
+	mdFile := File{ID: dramaID(21), Path: "README.md", Role: "entry", Content: mdRef}
+	emptyImgFile := File{ID: dramaID(22), Path: "references/empty.png", Role: "reference", Content: emptyImgRef}
+	wrongOrgFile := File{ID: dramaID(23), Path: "references/other-org.png", Role: "reference", Content: wrongOrgRef}
+	mismatchFile := File{ID: dramaID(24), Path: "references/mismatch.png", Role: "reference", Content: badRefMismatch}
+
+	origin := Manifest{
+		ProjectID: srcProj,
+		Category:  "character",
+		Files:     []File{imgFile, mdFile, emptyImgFile, wrongOrgFile, mismatchFile},
+	}
+	filesMap := map[string]File{}
+	for _, f := range origin.Files {
+		filesMap[f.ID] = f
+	}
+	cache := map[string]*characterSourceCacheEntry{
+		srcProj + ":" + srcRev: {origin: origin, files: filesMap},
+	}
+	art := &stubCharacterSourceArtifact{
+		meta: map[ContentRef]ContentVersion{
+			imgRef:         {ContentRef: imgRef, OrganizationID: org, MIME: "image/png", Size: 2048, SHA256: validSHA},
+			mdRef:          {ContentRef: mdRef, OrganizationID: org, MIME: "text/markdown", Size: 128, SHA256: validSHA},
+			emptyImgRef:    {ContentRef: emptyImgRef, OrganizationID: org, MIME: "image/png", Size: 0, SHA256: validSHA},
+			wrongOrgRef:    {ContentRef: wrongOrgRef, OrganizationID: dramaID(99), MIME: "image/png", Size: 1024, SHA256: validSHA},
+			badRefMismatch: {ContentRef: otherRef, OrganizationID: org, MIME: "image/png", Size: 1024, SHA256: validSHA},
+		},
+	}
+	svc := &Service{content: art}
+
+	// A04: Image in fixed source revision without reference_reviews must be accepted.
+	okSrc := contentObject{
+		"project_id":         srcProj,
+		"revision_id":        srcRev,
+		"reference_file_ids": []any{imgFile.ID},
+	}
+	if err := svc.validateCharacterSource(context.Background(), p, targetProj, "music/mvs/mv_1/cast/haruko/character_source", okSrc, cache); err != nil {
+		t.Fatalf("unreviewed image reference should be accepted under A04, got: %v", err)
+	}
+
+	// Negative cases: non-image, zero-size image, cross-org artifact, ContentRef mismatch, missing file_id.
+	for name, fid := range map[string]string{
+		"non-image markdown":    mdFile.ID,
+		"zero-size image":       emptyImgFile.ID,
+		"wrong organization":    wrongOrgFile.ID,
+		"content_ref mismatch":  mismatchFile.ID,
+		"missing from manifest": dramaID(299),
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := contentObject{
+				"project_id":         srcProj,
+				"revision_id":        srcRev,
+				"reference_file_ids": []any{fid},
+			}
+			if err := svc.validateCharacterSource(context.Background(), p, targetProj, "globals/c1/character_source", src, cache); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("case %q expected ErrInvalid, got %v", name, err)
+			}
+		})
+	}
+}

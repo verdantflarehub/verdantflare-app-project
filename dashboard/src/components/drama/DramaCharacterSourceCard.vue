@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ProjectReader, type DramaCharacterSource } from '../../platform/project-reader'
-import { approvedCharacterReferenceIds, dramaCharacterSourceRoute } from '../../platform/project-source'
+import { dramaCharacterSourceRoute } from '../../platform/project-source'
 import { useHost } from '../../platform/host'
 import ProjectMedia from '../ProjectMedia.vue'
 
@@ -69,8 +69,6 @@ onBeforeUnmount(() => { alive = false; clear(); stop() })
 
 const sourceLink = computed(() => props.source ? dramaCharacterSourceRoute(props.source, route.fullPath, props.dramaRevision) : undefined)
 const primaryFileId = computed(() => props.source?.reference_file_ids[0] || null)
-const approvedSet = computed(() => sourceReader.value?.project ? approvedCharacterReferenceIds(sourceReader.value.project, sourceReader.value.content) : new Set<string>())
-const reviewCount = computed(() => sourceReader.value?.content?.character?.reference_reviews?.length || 0)
 </script>
 
 <template>
@@ -122,9 +120,9 @@ const reviewCount = computed(() => sourceReader.value?.content?.character?.refer
           <dt>角色设计</dt><dd>{{ sourceReader.project.manifest.name }}</dd>
           <dt>来源项目</dt><dd class="mono">{{ source.project_id }}</dd>
           <dt>固定修订</dt><dd class="mono">{{ source.revision_id }}</dd>
-          <dt>审定状态</dt>
+          <dt>参考绑定</dt>
           <dd>
-            {{ source.reference_file_ids.every(id => approvedSet.has(id)) ? `已审定（${reviewCount} 条记录）` : '固定修订参考' }}
+            固定修订参考（{{ source.reference_file_ids.length }} 张）
           </dd>
         </dl>
         <div class="source-actions">
@@ -133,7 +131,7 @@ const reviewCount = computed(() => sourceReader.value?.content?.character?.refer
       </template>
     </template>
 
-    <p v-else class="muted">尚未选用项目内角色设计；可从已有角色设计选用已审定妆，或从此人物建立角色设计。</p>
+    <p v-else class="muted">尚未选用项目内角色设计；可从已有角色设计选用参考图，或从此人物建立角色设计。</p>
 
     <div v-if="canEdit" class="source-actions">
       <button type="button" class="btn primary" data-testid="pick-character-design" @click="emit('pick')">

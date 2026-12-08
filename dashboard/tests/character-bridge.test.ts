@@ -165,23 +165,36 @@ test('parseProjectContent projects character_source, reference_reviews, and impo
   assert.equal(sources.some(s => s.key === 'project:music:bgm_main' && s.category === 'music'), true)
 })
 
-test('approval checks require exact fixed ContentRef and block unapproved selection', () => {
+test('fixedCharacterSource accepts any image reference in fixed revision without reference_reviews and rejects non-images', () => {
+  // Legacy reference_reviews parsing remains intact while no longer gating selection (A04).
   const approvedFixture = characterProjectFixture({ approved: true })
   const approvedContent = parseProjectContent(approvedFixture.raw, approvedFixture.project)
   assert.deepEqual([...approvedCharacterReferenceIds(approvedFixture.project, approvedContent)], [id(20)])
   const cands = characterCandidateReferences(approvedFixture.project, approvedContent)
-  assert.equal(cands.find(c => c.file_id === id(20))?.approved, true)
-  assert.equal(cands.find(c => c.file_id === id(21))?.approved, false)
-  assert.deepEqual(fixedCharacterSource(approvedFixture.project, approvedContent, [id(20)]), {
-    project_id: id(100), revision_id: id(101), reference_file_ids: [id(20)],
+  assert.deepEqual(cands.map(c => c.file_id), [id(20), id(21)])
+  assert.deepEqual(fixedCharacterSource(approvedFixture.project, approvedContent, [id(20), id(21)]), {
+    project_id: id(100), revision_id: id(101), reference_file_ids: [id(20), id(21)],
   })
-  assert.throws(() => fixedCharacterSource(approvedFixture.project, approvedContent, [id(21)]), /审定/)
 
-  // If image bytes were replaced in a later unapproved revision, old review does NOT approve it.
+  // Unreviewed character revision (no reference_reviews at all) can bind all image references.
+  const unreviewedFixture = characterProjectFixture({ approved: false })
+  const unreviewedContent = parseProjectContent(unreviewedFixture.raw, unreviewedFixture.project)
+  assert.equal(approvedCharacterReferenceIds(unreviewedFixture.project, unreviewedContent).size, 0)
+  assert.deepEqual(fixedCharacterSource(unreviewedFixture.project, unreviewedContent, [id(20), id(21)]), {
+    project_id: id(100), revision_id: id(101), reference_file_ids: [id(20), id(21)],
+  })
+
+  // Replacing image bytes without re-reviewing still allows binding the fixed revision image.
   const replacedFixture = characterProjectFixture({ approved: true, replacedRef: true })
   const replacedContent = parseProjectContent(replacedFixture.raw, replacedFixture.project)
   assert.equal(approvedCharacterReferenceIds(replacedFixture.project, replacedContent).size, 0)
-  assert.throws(() => fixedCharacterSource(replacedFixture.project, replacedContent, [id(20)]), /审定/)
+  assert.deepEqual(fixedCharacterSource(replacedFixture.project, replacedContent, [id(20)]), {
+    project_id: id(100), revision_id: id(101), reference_file_ids: [id(20)],
+  })
+
+  // Non-image files (e.g. markdown record) and missing file IDs are still rejected.
+  assert.throws(() => fixedCharacterSource(unreviewedFixture.project, unreviewedContent, [id(22)]), /不是图片/)
+  assert.throws(() => fixedCharacterSource(unreviewedFixture.project, unreviewedContent, [id(99)]), /不在该固定修订/)
 })
 
 test('businessChanges isolates character_source diff per character key and patchDramaCharacterSource preserves other globals', () => {

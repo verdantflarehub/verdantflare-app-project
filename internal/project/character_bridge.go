@@ -367,9 +367,16 @@ func approvedCharacterFiles(char contentObject, origin Manifest) (map[string]Cha
 }
 
 type characterSourceCacheEntry struct {
-	origin   Manifest
-	files    map[string]File
-	approved map[string]CharacterReviewFile
+	origin Manifest
+	files  map[string]File
+}
+
+func validCharacterSourceFileMeta(originFile File, version ContentVersion, organizationID string) bool {
+	return version.ContentRef == originFile.Content &&
+		version.OrganizationID == organizationID &&
+		sha256HexPattern.MatchString(version.SHA256) &&
+		isImageMIME(version.MIME) &&
+		version.Size > 0
 }
 
 func checkCharacterExtensionLimits(priorChar, currentChar contentObject) error {
@@ -431,23 +438,11 @@ func (s *Service) validateCharacterSource(ctx context.Context, p Principal, targ
 		if origin.Category != "character" {
 			return contentError(fieldPath, "source project is not character")
 		}
-		root, _, err := s.readCharacterDocument(ctx, p, origin, srcRevisionID)
-		if err != nil {
-			return err
-		}
-		char := objectOf(root["character"])
-		if char == nil {
-			return contentError(fieldPath, "source revision has no character content")
-		}
-		approved, err := approvedCharacterFiles(char, origin)
-		if err != nil {
-			return err
-		}
 		originFiles := map[string]File{}
 		for _, f := range origin.Files {
 			originFiles[f.ID] = f
 		}
-		entry = &characterSourceCacheEntry{origin: origin, files: originFiles, approved: approved}
+		entry = &characterSourceCacheEntry{origin: origin, files: originFiles}
 		cache[cacheKey] = entry
 	}
 	for _, fid := range refIDs {
@@ -455,16 +450,12 @@ func (s *Service) validateCharacterSource(ctx context.Context, p Principal, targ
 		if !exists {
 			return contentError(fieldPath, "reference file not in fixed source revision")
 		}
-		approvedEntry, isApproved := entry.approved[fid]
-		if !isApproved {
-			return contentError(fieldPath, "reference file is not approved in fixed source revision")
-		}
 		version, err := s.content.Metadata(ctx, p, originFile.Content, Access{ProjectID: srcProjectID, RevisionID: srcRevisionID})
 		if err != nil {
 			return err
 		}
-		if version.ContentRef != approvedEntry.ContentRef || version.OrganizationID != p.OrganizationID || version.SHA256 != approvedEntry.SHA256 || !isImageMIME(version.MIME) || version.Size <= 0 {
-			return contentError(fieldPath, "reference file digest or media type does not match approval")
+		if !validCharacterSourceFileMeta(originFile, version, p.OrganizationID) {
+			return contentError(fieldPath, "reference file digest or media type is invalid")
 		}
 	}
 	return nil

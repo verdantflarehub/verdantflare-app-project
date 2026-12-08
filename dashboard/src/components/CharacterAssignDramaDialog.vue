@@ -27,7 +27,6 @@ const emit = defineEmits<{
 const { appSDK, dashboardHost } = useHost()
 const charProject = computed(() => props.characterReader.project!)
 const candidates = computed(() => characterCandidateReferences(charProject.value, props.characterReader.content))
-const approvedCandidates = computed(() => candidates.value.filter(c => c.approved))
 
 const dialog = ref<HTMLDialogElement>()
 const dramas = ref<ProjectItem[]>([])
@@ -35,7 +34,7 @@ const selectedDramaId = ref('')
 const dramaReader = shallowRef<ProjectReader>()
 const dramaCharacters = ref<DramaGlobal[]>([])
 const selectedCharacterKey = ref('')
-const selectedRefIds = ref<string[]>(approvedCandidates.value[0] ? [approvedCandidates.value[0].file_id] : [])
+const selectedRefIds = ref<string[]>(candidates.value[0] ? [candidates.value[0].file_id] : [])
 
 const loadingDramas = ref(false)
 const loadingDrama = ref(false)
@@ -68,7 +67,7 @@ async function loadProjectSnapshot(projectId: string, revisionId?: string): Prom
   }
 }
 
-watch(approvedCandidates, next => {
+watch(candidates, next => {
   if (pendingStatus.value === 'owned') return
   const valid = new Set(next.map(c => c.file_id))
   const kept = selectedRefIds.value.filter(id => valid.has(id))
@@ -315,10 +314,10 @@ onBeforeUnmount(() => {
       </label>
 
       <section>
-        <h3>本固定修订的已审定参考图</h3>
-        <p v-if="!approvedCandidates.length" class="muted">此固定修订尚无已审定参考图，请先补录审定依据后再用于短剧人物。</p>
+        <h3>本固定修订的参考图</h3>
+        <p v-if="!candidates.length" class="muted">此固定修订尚无可用图片参考。</p>
         <div v-else class="ref-grid">
-          <label v-for="cand in approvedCandidates" :key="cand.file_id" class="ref-card" :class="{ selected: selectedRefIds.includes(cand.file_id) }">
+          <label v-for="cand in candidates" :key="cand.file_id" class="ref-card" :class="{ selected: selectedRefIds.includes(cand.file_id) }">
             <ProjectMedia :reader="characterReader" :file-id="cand.file_id" kind="image" :label="cand.label" thumbnail :edge="320" />
             <div class="ref-meta">
               <input type="checkbox" :checked="selectedRefIds.includes(cand.file_id)" :disabled="busy || hidden" @change="toggleRef(cand.file_id)">

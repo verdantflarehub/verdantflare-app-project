@@ -268,14 +268,26 @@ func TestMVCastWriteValidationAndPreservationIntegration(t *testing.T) {
 		t.Fatalf("S2(1) non-character source expected ErrInvalid, got %v", err)
 	}
 
-	// S2(1): Reject unapproved reference file.
-	unapprovedSrc := contentObject{
+	// S2(1) / A04: Unreviewed image reference file in fixed character revision is accepted; non-image file is still rejected.
+	nonImageSrc := contentObject{
 		"project_id":         charCreate.ProjectID,
-		"revision_id":        charApproved.RevisionID,
+		"revision_id":        charWithImgs.RevisionID,
+		"reference_file_ids": []any{charCreate.Manifest.EntryDocumentID},
+	}
+	if _, err := tryCommitProjectContent(svc, uOwner, mvCreate.ProjectID, mvCreate.RevisionID, mvCreate.Manifest, mvDocForSource(nonImageSrc)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("S2(1) non-image reference file expected ErrInvalid, got %v", err)
+	}
+	mvUnreviewedProj, err := svc.Create(ctx, uOwner, CreateRequest{CommitID: newID(), Name: "测试 MV 无审定参考绑定", Category: "music", EntryPath: "README.md", EntryText: "# A04"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreviewedSrc := contentObject{
+		"project_id":         charCreate.ProjectID,
+		"revision_id":        charWithImgs.RevisionID,
 		"reference_file_ids": []any{unapprovedFileID},
 	}
-	if _, err := tryCommitProjectContent(svc, uOwner, mvCreate.ProjectID, mvCreate.RevisionID, mvCreate.Manifest, mvDocForSource(unapprovedSrc)); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("S2(1) unapproved reference file expected ErrInvalid, got %v", err)
+	if _, err := tryCommitProjectContent(svc, uOwner, mvUnreviewedProj.ProjectID, mvUnreviewedProj.RevisionID, mvUnreviewedProj.Manifest, mvDocForSource(unreviewedSrc)); err != nil {
+		t.Fatalf("S2(1) A04 unreviewed image reference expected success, got %v", err)
 	}
 
 	// S2(1): Reject reference file not in target revision.

@@ -210,7 +210,24 @@ func TestCharacterDramaBridgeEndToEnd(t *testing.T) {
 		})
 	}
 
-	// Attempt to bind unapproved X1 revision -> rejected, no new revision.
+	// A04: Unreviewed image in fixed X1 revision can be bound; non-image entry file in X1 is still rejected.
+	docNonImage := contentObject{
+		"schema_version": 1, "kind": "project-content", "category": "ai_short_drama",
+		"ai_short_drama": contentObject{
+			"globals": []any{
+				contentObject{
+					"key": "assassin", "kind": "character", "name": "女刺客",
+					"character_source": contentObject{"project_id": x1Create.ProjectID, "revision_id": x1WithImg.RevisionID, "reference_file_ids": []any{x1Create.Manifest.EntryDocumentID}},
+				},
+				contentObject{"key": "p1", "kind": "character", "name": "存量人物P1", "file_ids": []any{p1FileID}},
+			},
+			"episodes": []any{},
+		},
+	}
+	if _, err := editDrama(u1, dramaBase.RevisionID, newID(), docNonImage); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("non-image file in character revision accepted: %v", err)
+	}
+
 	docUnapproved := contentObject{
 		"schema_version": 1, "kind": "project-content", "category": "ai_short_drama",
 		"ai_short_drama": contentObject{
@@ -224,8 +241,9 @@ func TestCharacterDramaBridgeEndToEnd(t *testing.T) {
 			"episodes": []any{},
 		},
 	}
-	if _, err := editDrama(u1, dramaBase.RevisionID, newID(), docUnapproved); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unapproved character revision accepted: %v", err)
+	dramaBase, err = editDrama(u1, dramaBase.RevisionID, newID(), docUnapproved)
+	if err != nil {
+		t.Fatalf("A04 unreviewed character image reference rejected: %v", err)
 	}
 
 	// Approve X1 via human-interactive CharacterReview.

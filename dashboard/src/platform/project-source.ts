@@ -148,7 +148,9 @@ export function characterCandidateReferences(project: ProjectOpen, content: Proj
   const out: CharacterCandidateReference[] = []
   const seen = new Set<string>()
   const add = (id: string | null | undefined, label: string, group: string) => {
-    if (!id || seen.has(id) || !files.has(id)) return
+    if (!id || seen.has(id)) return
+    const file = files.get(id)
+    if (!file || !imageExt.test(file.path)) return
     seen.add(id)
     out.push({ file_id: id, label, group, approved: approved.has(id) })
   }
@@ -175,16 +177,16 @@ export function characterCandidateReferences(project: ProjectOpen, content: Proj
   return out
 }
 
-export function fixedCharacterSource(project: ProjectOpen, content: ProjectContent | null, referenceFileIds: string[]): DramaCharacterSource {
+export function fixedCharacterSource(project: ProjectOpen, _content: ProjectContent | null, referenceFileIds: string[]): DramaCharacterSource {
   if (project.manifest.category !== 'character') throw Error('来源不是角色设计项目。')
   if (!referenceFileIds.length || referenceFileIds.length > 64 || new Set(referenceFileIds).size !== referenceFileIds.length) {
-    throw Error('请选择至少一张不重复的已审定参考图。')
+    throw Error('请选择至少一张不重复的参考图。')
   }
-  const files = new Set(project.manifest.files.map(f => f.file_id))
-  const approved = approvedCharacterReferenceIds(project, content)
+  const files = new Map(project.manifest.files.map(f => [f.file_id, f]))
   for (const id of referenceFileIds) {
-    if (!files.has(id)) throw Error('所选参考图不在该固定修订中。')
-    if (!approved.has(id)) throw Error('所选参考图尚未在该固定修订中完成人工审定，请先补录审定依据后再选用。')
+    const file = files.get(id)
+    if (!file) throw Error('所选参考图不在该固定修订中。')
+    if (!imageExt.test(file.path)) throw Error('所选文件不是图片参考，无法用于角色关联。')
   }
   return { project_id: project.project_id, revision_id: project.revision_id, reference_file_ids: [...referenceFileIds] }
 }
