@@ -243,6 +243,12 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				return
 			}
 			result, err = s.CharacterReview(r.Context(), p, req)
+		case "/internal/v1/project/character_cards":
+			var req CharacterCardsRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.CharacterCards(r.Context(), p, req)
 		default:
 			err = ErrNotFound
 		}
@@ -317,6 +323,10 @@ func httpError(w http.ResponseWriter, p Principal, err error) {
 	var contentErr *contentValidationError
 	if errors.As(err, &contentErr) {
 		details = map[string]string{"document_type": "project-content", "path": contentErr.Path, "reason": contentErr.Reason}
+	}
+	var cursorStale *CursorStaleError
+	if errors.As(err, &cursorStale) {
+		details = map[string]string{"reason": "cursor_stale", "reason_code": "cursor_stale"}
 	}
 	var conflict *ConflictError
 	if errors.As(err, &conflict) {

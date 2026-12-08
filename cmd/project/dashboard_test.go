@@ -95,7 +95,7 @@ func TestDashboardCreateRejectsInvalidInputBeforeBusinessIO(t *testing.T) {
 			}
 		})
 	}
-	for _, path := range []string{"/api/v1/project/character_import", "/api/v1/project/character_review"} {
+	for _, path := range []string{"/api/v1/project/character_import", "/api/v1/project/character_review", "/api/v1/project/character_cards"} {
 		r := dashboardRequest(`{"unknown":1}`)
 		r.URL.Path = path
 		w := httptest.NewRecorder()
@@ -137,5 +137,63 @@ func TestDashboardEditRejectsBroaderWritesBeforeBusinessIO(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("edit did not reject broader write: %d", w.Code)
 		}
+	}
+}
+
+func TestDashboardCharacterCardsRouteAndBodyLimit(t *testing.T) {
+	body := `{"project_id":"0199b501-0000-7000-8000-000000000010","card_kind":"album","limit":24}`
+	response := []byte(`{"cards":[],"total":0}`)
+	calls := 0
+	mux := http.NewServeMux()
+	registerDashboardAPI(mux, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		data, err := io.ReadAll(r.Body)
+		if err != nil || string(data) != body || r.URL.Path != "/internal/v1/project/character_cards" || r.Method != http.MethodPost {
+			t.Fatalf("character_cards mapping altered request: path=%s method=%s err=%v", r.URL.Path, r.Method, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(response)
+	}))
+	req := dashboardRequest(body)
+	req.URL.Path = "/api/v1/project/character_cards"
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if calls != 1 || w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), response) {
+		t.Fatalf("character_cards rewrite failed: calls=%d status=%d body=%s", calls, w.Code, w.Body.String())
+	}
+
+	// Enforce 16 KiB body ceiling and strict request validation through real internal handler.
+	internal, err := (&project.Service{}).HTTPHandler(strings.Repeat("s", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	realMux := http.NewServeMux()
+	registerDashboardAPI(realMux, internal)
+
+	oversize := `{"project_id":"0199b501-0000-7000-8000-000000000010","card_kind":"album","cursor":"` + strings.Repeat("a", (16<<10)+64) + `"}`
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"over 16 KiB body", oversize, http.StatusBadRequest},
+		{"missing card_kind", `{"project_id":"0199b501-0000-7000-8000-000000000010"}`, http.StatusBadRequest},
+		{"invalid card_kind", `{"project_id":"0199b501-0000-7000-8000-000000000010","card_kind":"other"}`, http.StatusBadRequest},
+		{"limit 51", `{"project_id":"0199b501-0000-7000-8000-000000000010","card_kind":"album","limit":51}`, http.StatusBadRequest},
+		{"tampered cursor", `{"project_id":"0199b501-0000-7000-8000-000000000010","card_kind":"appearance","cursor":"not-valid-cursor"}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := dashboardRequest(tc.body)
+			r.URL.Path = "/api/v1/project/character_cards"
+			rec := httptest.NewRecorder()
+			realMux.ServeHTTP(rec, r)
+			var env struct {
+				Code string `json:"code"`
+			}
+			if rec.Code != tc.want || json.Unmarshal(rec.Body.Bytes(), &env) != nil || env.Code != "INVALID_ARGUMENT" {
+				t.Fatalf("%s: status=%d body=%s", tc.name, rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

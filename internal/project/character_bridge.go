@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	maxCharacterBridgeFiles = 64
-	maxImportImageBytes     = 32 << 20
+	maxCharacterBridgeFiles          = 64
+	maxCharacterExtensionResultFiles = 99
+	maxImportImageBytes              = 32 << 20
 )
 
 var (
@@ -285,6 +286,9 @@ func (s *Service) checkCharacterRevision(ctx context.Context, p Principal, m Man
 		return err
 	}
 	char := objectOf(root["character"])
+	if err := checkCharacterExtensionLimits(priorChar, char); err != nil {
+		return err
+	}
 	currentReviews := toContentList(char["reference_reviews"])
 	currentImports := toContentList(char["import_sources"])
 
@@ -362,6 +366,110 @@ func approvedCharacterFiles(char contentObject, origin Manifest) (map[string]Cha
 	return approved, nil
 }
 
+type characterSourceCacheEntry struct {
+	origin   Manifest
+	files    map[string]File
+	approved map[string]CharacterReviewFile
+}
+
+func checkCharacterExtensionLimits(priorChar, currentChar contentObject) error {
+	if currentChar == nil {
+		return nil
+	}
+	priorExts := map[string]contentObject{}
+	if priorChar != nil {
+		var err error
+		priorExts, err = indexObjects(priorChar["extensions"], "character/extensions")
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := indexObjects(currentChar["extensions"], "character/extensions"); err != nil {
+		return err
+	}
+	for _, rawExt := range listOf(currentChar["extensions"]) {
+		ext := objectOf(rawExt)
+		key := str(ext["key"])
+		if len(listOf(ext["result_file_ids"])) <= maxCharacterExtensionResultFiles {
+			continue
+		}
+		if priorExt := priorExts[key]; priorExt != nil && contentEqual(priorExt["result_file_ids"], ext["result_file_ids"]) {
+			continue
+		}
+		return contentError("character/extensions/"+key+"/result_file_ids", "单本写真集最多 99 张结果图")
+	}
+	return nil
+}
+
+func (s *Service) validateCharacterSource(ctx context.Context, p Principal, targetProjectID, fieldPath string, cs contentObject, cache map[string]*characterSourceCacheEntry) error {
+	srcProjectID := str(cs["project_id"])
+	srcRevisionID := str(cs["revision_id"])
+	if !ValidID(srcProjectID) || !ValidID(srcRevisionID) || srcProjectID == targetProjectID {
+		return contentError(fieldPath, "invalid source locator")
+	}
+	rawRefs := listOf(cs["reference_file_ids"])
+	refIDs := make([]string, 0, len(rawRefs))
+	for _, item := range rawRefs {
+		refIDs = append(refIDs, str(item))
+	}
+	if !validUniqueIDs(refIDs, maxCharacterBridgeFiles) {
+		return contentError(fieldPath, "invalid reference_file_ids")
+	}
+	if cache == nil {
+		cache = map[string]*characterSourceCacheEntry{}
+	}
+	cacheKey := srcProjectID + ":" + srcRevisionID
+	entry, ok := cache[cacheKey]
+	if !ok {
+		if _, err := role(ctx, s.db, p, srcProjectID); err != nil {
+			return err
+		}
+		origin, _, err := revision(ctx, s.db, p.OrganizationID, srcProjectID, srcRevisionID)
+		if err != nil {
+			return err
+		}
+		if origin.Category != "character" {
+			return contentError(fieldPath, "source project is not character")
+		}
+		root, _, err := s.readCharacterDocument(ctx, p, origin, srcRevisionID)
+		if err != nil {
+			return err
+		}
+		char := objectOf(root["character"])
+		if char == nil {
+			return contentError(fieldPath, "source revision has no character content")
+		}
+		approved, err := approvedCharacterFiles(char, origin)
+		if err != nil {
+			return err
+		}
+		originFiles := map[string]File{}
+		for _, f := range origin.Files {
+			originFiles[f.ID] = f
+		}
+		entry = &characterSourceCacheEntry{origin: origin, files: originFiles, approved: approved}
+		cache[cacheKey] = entry
+	}
+	for _, fid := range refIDs {
+		originFile, exists := entry.files[fid]
+		if !exists {
+			return contentError(fieldPath, "reference file not in fixed source revision")
+		}
+		approvedEntry, isApproved := entry.approved[fid]
+		if !isApproved {
+			return contentError(fieldPath, "reference file is not approved in fixed source revision")
+		}
+		version, err := s.content.Metadata(ctx, p, originFile.Content, Access{ProjectID: srcProjectID, RevisionID: srcRevisionID})
+		if err != nil {
+			return err
+		}
+		if version.ContentRef != approvedEntry.ContentRef || version.OrganizationID != p.OrganizationID || version.SHA256 != approvedEntry.SHA256 || !isImageMIME(version.MIME) || version.Size <= 0 {
+			return contentError(fieldPath, "reference file digest or media type does not match approval")
+		}
+	}
+	return nil
+}
+
 func (s *Service) checkDramaCharacterSources(ctx context.Context, p Principal, m Manifest, priorDrama, currentDrama contentObject) error {
 	if currentDrama == nil {
 		return nil
@@ -374,12 +482,7 @@ func (s *Service) checkDramaCharacterSources(ctx context.Context, p Principal, m
 			return err
 		}
 	}
-	type sourceCacheEntry struct {
-		origin   Manifest
-		files    map[string]File
-		approved map[string]CharacterReviewFile
-	}
-	cache := map[string]*sourceCacheEntry{}
+	cache := map[string]*characterSourceCacheEntry{}
 	for _, raw := range listOf(currentDrama["globals"]) {
 		g := objectOf(raw)
 		key := str(g["key"])
@@ -394,67 +497,8 @@ func (s *Service) checkDramaCharacterSources(ctx context.Context, p Principal, m
 		if prior := priorGlobals[key]; prior != nil && contentEqual(prior["character_source"], cs) {
 			continue
 		}
-		srcProjectID := str(cs["project_id"])
-		srcRevisionID := str(cs["revision_id"])
-		if !ValidID(srcProjectID) || !ValidID(srcRevisionID) || srcProjectID == m.ProjectID {
-			return contentError("globals/"+key+"/character_source", "invalid source locator")
-		}
-		rawRefs := listOf(cs["reference_file_ids"])
-		refIDs := make([]string, 0, len(rawRefs))
-		for _, item := range rawRefs {
-			refIDs = append(refIDs, str(item))
-		}
-		if !validUniqueIDs(refIDs, maxCharacterBridgeFiles) {
-			return contentError("globals/"+key+"/character_source", "invalid reference_file_ids")
-		}
-		cacheKey := srcProjectID + ":" + srcRevisionID
-		entry, ok := cache[cacheKey]
-		if !ok {
-			if _, err := role(ctx, s.db, p, srcProjectID); err != nil {
-				return err
-			}
-			origin, _, err := revision(ctx, s.db, p.OrganizationID, srcProjectID, srcRevisionID)
-			if err != nil {
-				return err
-			}
-			if origin.Category != "character" {
-				return contentError("globals/"+key+"/character_source", "source project is not character")
-			}
-			root, _, err := s.readCharacterDocument(ctx, p, origin, srcRevisionID)
-			if err != nil {
-				return err
-			}
-			char := objectOf(root["character"])
-			if char == nil {
-				return contentError("globals/"+key+"/character_source", "source revision has no character content")
-			}
-			approved, err := approvedCharacterFiles(char, origin)
-			if err != nil {
-				return err
-			}
-			originFiles := map[string]File{}
-			for _, f := range origin.Files {
-				originFiles[f.ID] = f
-			}
-			entry = &sourceCacheEntry{origin: origin, files: originFiles, approved: approved}
-			cache[cacheKey] = entry
-		}
-		for _, fid := range refIDs {
-			originFile, exists := entry.files[fid]
-			if !exists {
-				return contentError("globals/"+key+"/character_source", "reference file not in fixed source revision")
-			}
-			approvedEntry, isApproved := entry.approved[fid]
-			if !isApproved {
-				return contentError("globals/"+key+"/character_source", "reference file is not approved in fixed source revision")
-			}
-			version, err := s.content.Metadata(ctx, p, originFile.Content, Access{ProjectID: srcProjectID, RevisionID: srcRevisionID})
-			if err != nil {
-				return err
-			}
-			if version.ContentRef != approvedEntry.ContentRef || version.OrganizationID != p.OrganizationID || version.SHA256 != approvedEntry.SHA256 || !isImageMIME(version.MIME) || version.Size <= 0 {
-				return contentError("globals/"+key+"/character_source", "reference file digest or media type does not match approval")
-			}
+		if err := s.validateCharacterSource(ctx, p, m.ProjectID, "globals/"+key+"/character_source", cs, cache); err != nil {
+			return err
 		}
 	}
 	return nil

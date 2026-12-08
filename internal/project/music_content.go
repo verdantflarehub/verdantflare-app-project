@@ -20,24 +20,37 @@ func musicOwners(music contentObject) map[string]contentObject {
 	return out
 }
 
-// Legacy music documents remain readable. Production metadata opts into the
-// central schema and fixed version checks; sources belong to their own revision.
+func musicHasSchemaOptIn(music contentObject) bool {
+	for _, group := range []string{"models", "songs", "mvs"} {
+		values := music[group]
+		if group == "models" {
+			values = objectOf(music["voice"])[group]
+		}
+		for _, value := range listOf(values) {
+			item := objectOf(value)
+			if _, ok := item["production"]; ok {
+				return true
+			}
+			if _, ok := item["cast"]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Legacy music documents remain readable. Production or MV cast metadata opts into
+// the central schema and fixed version/source checks.
 func decodeMusicContent(data []byte, m Manifest) (contentObject, error) {
 	var root contentObject
 	if json.Unmarshal(data, &root) != nil {
 		return nil, contentError("music", "invalid JSON")
 	}
 	music := objectOf(root["music"])
-	owners := musicOwners(music)
-	hasProduction := false
-	for _, owner := range owners {
-		if _, ok := owner["production"]; ok {
-			hasProduction = true
-		}
-	}
-	if !hasProduction {
+	if !musicHasSchemaOptIn(music) {
 		return music, nil
 	}
+	owners := musicOwners(music)
 	for _, group := range []string{"models", "songs", "mvs", "recordings"} {
 		values := music[group]
 		if group == "models" || group == "recordings" {
@@ -56,6 +69,14 @@ func decodeMusicContent(data []byte, m Manifest) (contentObject, error) {
 	}
 	if schema.Validate(root) != nil {
 		return nil, contentError("music", "schema validation failed")
+	}
+	for _, value := range listOf(music["mvs"]) {
+		mv := objectOf(value)
+		if mv["cast"] != nil {
+			if _, err := indexObjects(mv["cast"], "music/mvs/"+str(mv["key"])+"/cast"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	files := map[string]File{}
 	for _, f := range m.Files {
@@ -237,6 +258,54 @@ func (s *Service) checkMusicRevision(ctx context.Context, p Principal, m Manifes
 						return contentError(path, "source file missing from fixed manifest")
 					}
 				}
+			}
+		}
+	}
+	return s.checkMusicCastSources(ctx, p, m, prior, current)
+}
+
+func (s *Service) checkMusicCastSources(ctx context.Context, p Principal, m Manifest, prior, current contentObject) error {
+	if current == nil {
+		return nil
+	}
+	priorCastByMV := map[string]map[string]contentObject{}
+	for _, rawMV := range listOf(prior["mvs"]) {
+		mv := objectOf(rawMV)
+		mvKey := str(mv["key"])
+		if mv["cast"] == nil {
+			continue
+		}
+		indexed, err := indexObjects(mv["cast"], "music/mvs/"+mvKey+"/cast")
+		if err != nil {
+			return err
+		}
+		priorCastByMV[mvKey] = indexed
+	}
+	cache := map[string]*characterSourceCacheEntry{}
+	for _, rawMV := range listOf(current["mvs"]) {
+		mv := objectOf(rawMV)
+		mvKey := str(mv["key"])
+		if mv["cast"] == nil {
+			continue
+		}
+		if _, err := indexObjects(mv["cast"], "music/mvs/"+mvKey+"/cast"); err != nil {
+			return err
+		}
+		priorCast := priorCastByMV[mvKey]
+		for _, rawMember := range listOf(mv["cast"]) {
+			member := objectOf(rawMember)
+			castKey := str(member["key"])
+			cs := objectOf(member["character_source"])
+			if cs == nil {
+				continue
+			}
+			// Preserve unchanged bindings on unrelated edits even if source was revoked or deleted.
+			if prev := priorCast[castKey]; prev != nil && contentEqual(prev["character_source"], cs) {
+				continue
+			}
+			fieldPath := "music/mvs/" + mvKey + "/cast/" + castKey + "/character_source"
+			if err := s.validateCharacterSource(ctx, p, m.ProjectID, fieldPath, cs, cache); err != nil {
+				return err
 			}
 		}
 	}
