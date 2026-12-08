@@ -82,9 +82,13 @@ func TestPackageAcceptsReviewPolicyAndRejectsUnrecognizedPolicies(t *testing.T) 
 		{"project-dashboard-v1", true},
 		{"project-set-review-v1", true},
 		{"project-character-bridge-v1", true},
+		{"project-character-cards-v1", true},
 		{"world-set-review-v1", false},
+		{"world-character-cards-v1", false},
 		{"project-set-review-v2", false},
 		{"project-set-review-v1-extra", false},
+		{"project-character-cards-v2", false},
+		{"project-character-cards-v1-extra", false},
 		{"", false},
 	} {
 		t.Run(test.policy, func(t *testing.T) {
