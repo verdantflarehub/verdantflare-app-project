@@ -10,6 +10,7 @@ import CreateFromPromptPage from './pages/CreateFromPromptPage.vue'
 import { connectHost, disconnectHost } from './platform/host'
 import { canonicalRoute } from './platform/route-links'
 import { createProjectHistory } from './platform/project-history'
+import { hostNavigation } from './platform/host-navigation'
 import './base.css'
 
 const root = document.querySelector<HTMLElement>('#app')!
@@ -37,28 +38,30 @@ async function mount() {
   let disposed = false, revision = sdk.navigation.get().revision
   const hostPaths = new Set<string>()
   const stopTheme = sdk.theme.subscribe(theme => { if (!disposed) document.body.dataset.theme = theme })
+  function followHost(path: string) {
+    if (path === router.currentRoute.value.fullPath) return
+    hostPaths.add(path)
+    void router.replace(path).finally(() => hostPaths.delete(path))
+  }
+  const navigation = hostNavigation(
+    path => sdk.navigation.request({ target: 'app', path }),
+    () => followHost(canonicalRoute('project', sdk.navigation.get().path)),
+  )
   const stopRoute = sdk.navigation.subscribe(route => {
     if (disposed || route.revision <= revision) return
     revision = route.revision
     const path = canonicalRoute('project', route.path)
-    if (path === router.currentRoute.value.fullPath) return
-    hostPaths.add(path)
-    void router.replace(path).finally(() => hostPaths.delete(path))
+    if (navigation.accept(path)) followHost(path)
   })
   const stopAfter = router.afterEach((to, _from, failure) => {
-    if (failure || disposed || hostPaths.has(to.fullPath) || to.fullPath === sdk.navigation.get().path) return
-    void sdk.navigation.request({ target: 'app', path: to.fullPath }).catch(() => {
-      if (disposed) return
-      const path = sdk.navigation.get().path
-      hostPaths.add(path)
-      void router.replace(path).finally(() => hostPaths.delete(path))
-    })
+    if (failure || disposed || hostPaths.has(to.fullPath)) return
+    void navigation.request(to.fullPath)
   })
   const resize = new ResizeObserver(() => { if (!disposed) host.resize(Math.ceil(root.getBoundingClientRect().height)) })
   resize.observe(root)
   const stopLifecycle = sdk.lifecycle.subscribe(event => {
     if (event !== 'dispose' || disposed) return
-    disposed = true; resize.disconnect(); stopTheme(); stopRoute(); stopAfter(); stopLifecycle(); app.unmount(); disconnectHost()
+    disposed = true; navigation.stop(); resize.disconnect(); stopTheme(); stopRoute(); stopAfter(); stopLifecycle(); app.unmount(); disconnectHost()
   })
   host.ready()
   host.setDirty(false)
