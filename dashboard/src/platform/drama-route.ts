@@ -290,7 +290,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   if (!view.projectId) return items
   const work = { label: names.work || '作品', to: { projectId: view.projectId, tab: 'overview', query: { revision: view.query.revision } } }
   items.push(work)
-  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '配乐' }
+  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '项目配乐' }
   if (view.tab === 'overview') return items
   if (shared.has(view.tab)) {
     const filters = view.tab === 'files' ? { q: view.query.q, fileType: view.query.fileType } : {}
@@ -343,6 +343,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
     return items
   }
   const kind = view.kind && kinds.has(view.kind) ? view.kind : view.tab
+  if (kind === 'music') items.push({ label:'剪辑', to:{projectId:view.projectId, tab:'production', view:'editing', query:{}} })
   const matRecall = recalledDramaListContext({ projectId: view.projectId, tab: kind, kind, query: { revision: view.query.revision } })
   const matQuery = { revision: view.query.revision, q: view.query.q || matRecall?.q, status: view.query.status || matRecall?.status }
   items.push({ label: tabLabel[kind] || '场景', to: { projectId: view.projectId, tab: kind, kind, query: matQuery } })

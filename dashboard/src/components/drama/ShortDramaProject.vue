@@ -181,6 +181,10 @@ function jumpScene(ep: string, sceneKey: string) {
 const human = (text?: string | null) => dramaText(text, drama.value).replace(/\*\*/g, '').replace(/^\s*\||\|\s*$/g, '').replace(/\s*\|\s*/g, ' · ').trim()
 
 function cardStatus(g: DramaGlobal) {
+  if (g.kind === 'character' && (g.versions.length || g.file_ids.length || g.character_source)) {
+    const looks = g.states.length ? g.states.length + ' 个形象' : '人物资料'
+    return g.character_source ? looks + ' · 已选角色设计' : looks
+  }
   const children = drama.value.globals.filter(child => child.kind === g.kind && child.input_global_keys.includes(g.key))
   if (!g.versions.length && !g.file_ids.length && children.length) return `素材组 · ${children.length} 项独立素材`
   return g.versions.length
@@ -313,8 +317,8 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 
       <DramaEditPanel ref="dialogPanel" v-if="editChoices.length" :shot-detail="tab === 'production' && !!shot"  :key="JSON.stringify([project.project_id, project.revision_id, route.fullPath])"
         :reader="reader" :choices="editChoices" @saved="emit('saved')" />
-      <ScoreStart v-if="!q('version')&&!material&&((tab==='script'&&activeKind==='script'&&(!q('episode')||episode)&&(!q('scene')||scene))||(tab==='materials'&&activeKind==='music'))"
-        :key="JSON.stringify([project.project_id,project.revision_id,route.fullPath])" :reader="reader" :episode="q('episode')" :scene="q('scene')" @saved="emit('saved')"/>
+      <ScoreStart v-if="!q('version') && !material && tab === 'materials' && activeKind === 'music'"
+        :key="JSON.stringify([project.project_id,project.revision_id,route.fullPath])" :reader="reader" @saved="emit('saved')"/>
       <DramaMaterialDetail
         v-if="q('lighting') || (q('material') && !biography)"
         :reader="reader"
@@ -372,7 +376,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               <DramaDocument v-if="drama.script_file_id && !q('episode')" :reader="reader" :file-id="drama.script_file_id" title="全剧完整原稿" :editable="canEditFile(drama.script_file_id)" @edit="openDocument" />
               <details v-for="ep in visibleEpisodes" :key="route.fullPath + ep.key" class="manuscript manuscript-chapter"
                 :open="chapterOpen(ep.key)" @toggle="rememberChapter(ep.key, $event)">
-                <summary>第 {{ drama.episodes.indexOf(ep) + 1 }} 集　{{ ep.title }}　<small>{{ ep.scenes.length }} 场</small></summary>
+                <summary><template v-if="!/^第\s*[〇零一二三四五六七八九十百千两0-9]+\s*集/.test(ep.title)">第 {{ drama.episodes.indexOf(ep) + 1 }} 集　</template>{{ ep.title }}　<small>{{ ep.scenes.length }} 场</small></summary>
                 <DramaProse v-if="ep.overview" :text="ep.overview" :drama="drama" />
                 <section v-for="sc in ep.scenes.filter(row => !q('scene') || row.key === q('scene'))" :key="sc.key"
                   :data-episode="ep.key" :data-scene="sc.key" tabindex="-1">
@@ -407,6 +411,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
           </nav>
           <article v-if="material?.kind === 'character'" class="manuscript">
             <h2>{{ material.name }}</h2>
+            <RouterLink class="related-link" :to="materialLink(material)">{{ material.character_source ? '查看饰演形象与角色设计' : '查看人物与选角' }}</RouterLink>
             <DramaProse :text="material.description" :drama="drama" />
             <DramaDocument v-for="(r,i) in material.definition_refs" :key="i" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" title="人物小传原文" :editable="canEditFile(r.file_id)" @edit="openDocument" initially-expanded />
             <div class="looks-heading">
@@ -504,9 +509,9 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               <div class="material-copy">
                 <span class="muted">{{ tab === 'materials' ? cardStatus(g) : activeName }}</span>
                 <h3>{{ g.name }}</h3>
-                <span v-if="tab === 'materials' && materialPreview(g).version" class="preview-status">{{ previewStatus(g) }}</span>
+                <span v-if="tab === 'materials' && g.kind !== 'character' && materialPreview(g).version" class="preview-status">{{ previewStatus(g) }}</span>
                 <p>{{ human(g.description) || '查看设定与关联内容' }}</p>
-                <span class="read-more">{{ tab === 'materials' ? '查看设定与素材' : '阅读全文' }} →</span>
+                <span v-if="g.kind !== 'character'" class="read-more">{{ tab === 'materials' ? '查看设定与素材' : '阅读全文' }} →</span>
               </div>
             </RouterLink>
             <p v-if="!filtered.length" class="empty">暂无匹配资料，请调整名称或筛选条件。</p>
@@ -528,6 +533,14 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 </template>
 
 <style scoped>
+.material-grid.kind-character .material-card {border-radius:12px;box-shadow:var(--vf-shadow-card)}
+.material-grid.kind-character .media-thumb {aspect-ratio:1}
+.material-grid.kind-character .media-thumb :deep(img) {object-fit:contain;object-position:center}
+.material-grid.kind-character .material-copy h3 {order:-1;margin:0 0 4px}
+.material-grid.kind-character .material-copy p {margin-top:8px;line-height:1.7;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.material-grid.kind-music .material-card .media-thumb {aspect-ratio:3}
+
+
 .looks-heading { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-block:18px 10px }
 .looks-heading h3 { margin:0 }
 .material-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 16px}.material-toolbar label{display:grid;gap:6px;font-size:12px;color:var(--muted)}.material-toolbar select,.toolbar-select{height:36px;padding:0 12px;border:0.5px solid var(--vf-hairline-outer,var(--line));border-radius:8px;background:var(--panel);color:var(--ink);box-shadow:var(--vf-shadow-card);max-width:100%}.toolbar-btn{height:36px;padding:0 14px;white-space:nowrap}.toolbar-count{padding:0 4px;white-space:nowrap}.toolbar-spaces-link{margin-left:auto}.material-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;align-items:stretch}.material-grid.kind-location{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.material-card{display:flex;flex-direction:column;background:var(--shell-panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;height:100%}.material-card:hover{border-color:var(--accent)}.material-card .media-thumb{width:100%;aspect-ratio:3/4;height:auto;display:flex;align-items:center;justify-content:center;background:var(--subtle);padding:0;position:relative;overflow:hidden}.material-grid.kind-location .material-card .media-thumb{aspect-ratio:16/10}.material-copy{padding:14px 16px;display:flex;flex-direction:column;flex:1;min-width:0}.material-copy .muted{font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.material-copy h3{font-size:16px;margin:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.material-copy .preview-status{font-size:12px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.material-copy p{font-size:13px;color:var(--muted);margin:6px 0 10px;line-height:1.6;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}

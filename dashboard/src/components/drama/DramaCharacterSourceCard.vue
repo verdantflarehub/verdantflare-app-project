@@ -96,8 +96,6 @@ const primaryFileId = computed(() => props.source?.reference_file_ids[0] || null
         <strong>来源不可访问</strong>
         <p class="muted">已保留历史定位，本剧其他资料仍可继续查看与编辑。</p>
         <dl class="locator-kv">
-          <dt>来源项目</dt><dd class="mono">{{ source.project_id }}</dd>
-          <dt>固定修订</dt><dd class="mono">{{ source.revision_id }}</dd>
           <dt>所选参考</dt><dd class="tabular-nums">{{ source.reference_file_ids.length }} 张</dd>
         </dl>
         <button type="button" class="btn" @click="loadSource">重试读取</button>
@@ -118,8 +116,6 @@ const primaryFileId = computed(() => props.source?.reference_file_ids[0] || null
         </div>
         <dl class="locator-kv">
           <dt>角色设计</dt><dd>{{ sourceReader.project.manifest.name }}</dd>
-          <dt>来源项目</dt><dd class="mono">{{ source.project_id }}</dd>
-          <dt>固定修订</dt><dd class="mono">{{ source.revision_id }}</dd>
           <dt>参考绑定</dt>
           <dd>
             固定修订参考（{{ source.reference_file_ids.length }} 张）

@@ -807,7 +807,35 @@ test('approved production navigation opens eight distinct stages and preserves a
     if(path.endsWith('/editing'))assert.match(stage,/剪辑表与后期工程/)
     if(path.endsWith('/delivery'))assert.match(stage,/文件.*运行.*资产引用/s)
     if(path.endsWith('/script/body'))assert.match(stage,/人物小传/)
-    if(path.endsWith('/materials/character'))assert.match(stage,/服装造型.*道具.*场景.*声音.*配乐/s)
+    if(path.endsWith('/materials/character')) {
+      assert.match(stage,/服装造型.*道具.*场景.*声音/s)
+      assert.doesNotMatch(stage.split('aria-label="阶段内容"')[1].split('</nav>')[0],/配乐/)
+    }
     if(!path.includes('/script/'))assert.doesNotMatch(stage,/MCP 对话/)
   }
+})
+
+test('writable screenplay never starts a score, editing owns music and preserves the existing cue path', async () => {
+  const view=renderer(), reader=dramaReader()
+  Object.assign(reader.project,{can_write:true,head_revision_id:reader.project.revision_id})
+  const render=(path:string)=>view.render('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+reader.projectID+path)
+  for (const path of ['/script/body','/script/character','/materials/character']) {
+    assert.doesNotMatch(await render(path),/open-score|继续配乐|开始配乐/)
+  }
+  const editing=await render('/production/editing')
+  assert.match(editing,/materials\/music[^>]*>项目配乐/)
+  const score=await render('/materials/music')
+  assert.match(score,/data-testid="open-score"/)
+  assert.match(score,/aria-current="step"[^>]*>.*剪辑/s)
+  assert.match(score,/aria-current="page"[^>]*>项目配乐/)
+})
+
+test('empty drama cast never requests the shared character catalogue',async()=>{
+  const reader=dramaReader()
+  reader.content.ai_short_drama!.globals=[]
+  const calls:string[]=[]
+  const view=renderer({read:async name=>{calls.push(name);return {items:[]}}})
+  const page=await view.render('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+reader.projectID+'/materials/character')
+  assert.doesNotMatch(page,/character-designs|已有角色设计|MCP 对话|open-score/)
+  assert.ok(!calls.includes('project.list'))
 })

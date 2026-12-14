@@ -5,7 +5,6 @@ import {accessStatus} from '../../platform/client'
 import {commitID} from '../../platform/asset-import'
 import {useHost} from '../../platform/host'
 import {createProjectEditor, verifyEditReadback} from '../../platform/project-edit'
-import {dramaHref} from '../../platform/drama-route'
 const props=defineProps<{reader:ProjectReader;episode?:string;scene?:string}>()
 const emit=defineEmits<{saved:[]}>()
 const {appSDK,dashboardHost}=useHost()
@@ -16,12 +15,10 @@ const outdated=ref(false),lostAccess=ref(false)
 const title=ref(''),episode=ref(props.episode||''),scene=ref(props.scene||''),message=ref('')
 const current=computed(()=>drama?.episodes.find(e=>e.key===episode.value))
 const valid=computed(()=>(!episode.value||!!current.value)&&(!scene.value||!!current.value?.scenes.some(s=>s.key===scene.value)))
-const cues=computed(()=>!drama?[]:drama.globals.filter(g=>g.kind==='music'&&(!episode.value||drama.usages.some(u=>u.global_key===g.key&&u.target.episode_key===episode.value&&(!scene.value||u.target.scene_key===scene.value)))))
 let editor:ReturnType<typeof createProjectEditor>|undefined,alive=true
-function toggle(){
+function start(){
   if(busy.value)return
-  open.value=!open.value
-  if(!open.value)return
+  open.value=true
   try{
     editor??=createProjectEditor(appSDK,window.localStorage,project.project_id)
     const record=editor.pending()?.request
@@ -36,6 +33,15 @@ function toggle(){
       pending.value=true
     }
   }catch{disabled.value=true;message.value='无法核对本地保存记录，请检查浏览器存储。'}
+}
+function cancel(){
+  if (busy.value) return
+  open.value=false
+  if (!pending.value) {
+    title.value=''
+    episode.value=props.episode||''
+    scene.value=props.scene||''
+  }
 }
 async function save(){
   if(!editor||busy.value||disabled.value||!alive)return
@@ -89,10 +95,10 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
  <p v-if="lostAccess" role="alert">配乐保存权限已变化，原记录已保留。请重新打开项目核对。</p>
  <p v-else-if="project.can_write&&project.revision_id===project.head_revision_id&&!drama" class="muted">登记剧本后可按集场添加配乐。</p>
  <section v-else-if="drama&&project.can_write&&project.revision_id===project.head_revision_id" class="score">
-  <button class="btn" :aria-expanded="open" :disabled="busy" data-testid="open-score" @click="toggle">{{open?'收起配乐':cues.length?'继续配乐':'开始配乐'}}</button>
-  <div v-if="open" class="workspace-score">
-   <strong>{{project.manifest.name}} · 配乐</strong>
-   <small v-if="!pending">加入本剧只登记名称和使用范围，不会生成音乐或扣费。</small>
+  <button v-if="!open" type="button" class="btn primary" data-testid="open-score" @click="start">{{pending?'核对保存结果':'新增配乐'}}</button>
+  <div v-else class="workspace-score" @keydown.esc="cancel">
+   <strong>{{pending?'核对保存结果':'新增配乐'}}</strong>
+   <small v-if="!pending">只登记名称和使用范围，不会生成音乐或扣费。</small>
    <div class="fields">
     <select data-testid="score-episode" v-model="episode" aria-label="配乐集数" :disabled="busy||pending||disabled" @change="scene=''">
      <option value="">全片</option><option v-for="ep in drama.episodes" :key="ep.key" :value="ep.key">{{ep.title}}</option>
@@ -101,12 +107,10 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
      <option value="">整集</option><option v-for="sc in current.scenes" :key="sc.key" :value="sc.key">{{sc.title}}</option>
     </select>
    </div>
-   <nav v-if="cues.length" aria-label="继续配乐">
-    <RouterLink v-for="cue in cues" :key="cue.key" :to="dramaHref({projectId:project.project_id,tab:'music',kind:'music',material:cue.key,query:{}})">{{cue.name}}</RouterLink>
-   </nav>
    <div class="fields">
     <input data-testid="score-name" aria-label="新配乐名称" v-model="title" maxlength="120" placeholder="新配乐名称" :disabled="busy||pending||disabled">
-    <button data-testid="save-score" class="btn primary" :disabled="busy||disabled||(!pending&&(!valid||!title.trim()))" @click="save">{{terminal?'重读项目':pending?retry?'重试原提交':'查询保存结果':'加入本剧'}}</button>
+    <button type="button" class="btn" data-testid="cancel-score" :disabled="busy" @click="cancel">{{pending?'稍后核对':'取消'}}</button>
+    <button type="button" @click="save" data-testid="save-score" class="btn primary" :disabled="busy||disabled||(!pending&&(!valid||!title.trim()))">{{terminal?'重读项目':pending?retry?'重试原提交':'查询保存结果':'加入本剧'}}</button>
    </div>
    <small v-if="!valid">当前集场已变化，请核对使用范围。</small>
    <p v-if="message" role="status">{{message}}</p>
@@ -116,7 +120,6 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
 <style scoped>
 .score {margin:12px 0}
 .workspace-score {padding:16px;display:grid;gap:12px;background:var(--shell-panel);border:1px solid var(--line);border-radius:12px;margin-top:8px}
-.fields,nav {display:flex;flex-wrap:wrap;gap:8px}
+.fields {display:flex;flex-wrap:wrap;gap:8px}
 select,input {flex:1;min-width:0;max-width:100%;color:inherit;background:var(--panel);font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px}
-nav a {color:var(--accent);overflow-wrap:anywhere}
 </style>

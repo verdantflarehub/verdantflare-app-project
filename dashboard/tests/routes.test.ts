@@ -37,11 +37,16 @@ test('drama breadcrumbs match top-level business tabs, include historical versio
   rememberDramaListContext(listView)
   assert.deepEqual(dramaBreadcrumb(listView, { work: '密室样片' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '场景'])
 
-  for (const [kind, label] of [['character', '人物'], ['wardrobe', '服装造型'], ['prop', '道具'], ['location', '场景'], ['sound', '声音'], ['music', '配乐']] as const) {
+  for (const [kind, label] of [['character', '人物'], ['wardrobe', '服装造型'], ['prop', '道具'], ['location', '场景'], ['sound', '声音']] as const) {
     const kView = parseDramaPath(`/ai_short_drama/${a}/materials/${kind}?revision=${b}`)!
     assert.deepEqual(dramaBreadcrumb(kView, { work: '密室样片' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', label])
   }
 
+  for (const [path, labels] of [['music',['剪辑','项目配乐']]] as const) {
+    const url = `/ai_short_drama/${a}/materials/${path}`
+    assert.equal(canonicalRoute('project',url),url)
+    assert.deepEqual(dramaBreadcrumb(parseDramaPath(url)!, {}).slice(-2).map(item => item.label), labels)
+  }
   const detailView = parseDramaPath(`/ai_short_drama/${a}/materials/location/bath/day?revision=${b}&version=v2`)!
   const crumbs = dramaBreadcrumb(detailView, { work: '密室样片', material: '废弃浴室', state: '日景', version: 'V2' })
   assert.deepEqual(crumbs.map(c => c.label), ['项目管理', '短剧制作', '密室样片', '场景', '废弃浴室', '日景', 'V2'])

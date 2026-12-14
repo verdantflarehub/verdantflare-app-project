@@ -204,7 +204,9 @@ const dramaSubtitle = computed(() => {
   if (dramaDeliverable.value) return [dramaDeliverable.value.versions.find(v => v.key === dramaDeliverable.value?.selected_version_key)?.label || '当前选用未整理', dramaDeliverable.value.delivery_record_file_ids.length ? '有交付记录' : '尚未登记实际交付回执', dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
   const scenes = drama.value.episodes.reduce((n, e) => n + e.scenes.length, 0)
   const shots = drama.value.episodes.reduce((n, e) => n + e.scenes.reduce((n, s) => n + s.shots.length, 0), 0)
-  const base = `${drama.value.episodes.length} 集 · ${scenes} 场 · ${shots} 镜 · ${dramaLocation.value?.tab === 'overview' ? '概览' : (activeTab.value?.label || '概览')}`
+  const section = dramaLocation.value?.tab === 'music' ? '项目配乐' :
+    dramaLocation.value?.tab === 'overview' ? '概览' : (activeTab.value?.label || '概览')
+  const base = `${drama.value.episodes.length} 集 · ${scenes} 场 · ${shots} 镜 · ${section}`
   if (dramaParam('view') === 'spaces') return `${base} · 场景白模与灯光`
   if (dramaScene.value) return [base, dramaEpisode.value?.title, dramaScene.value.title].filter(Boolean).join(' · ')
   return base
@@ -422,7 +424,10 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           <RouterLink to="/projects">项目管理</RouterLink><span>/</span>
           <template v-if="projectID">
           <template v-if="fromProject"><RouterLink :to="link({ category: sourceReturnCategory(query('fromCategory')), project: fromProject.id, revision: fromProject.revision, tab: fromSourceReference ? 'references' : 'cast', item: fromSourceReference ? undefined : query('fromItem') || undefined, reference: fromSourceReference, from: undefined, fromRevision: undefined, fromName: undefined, fromItem: undefined, fromReference: undefined, fromCategory: undefined })">{{ fromProject.name }}</RouterLink><span>/</span></template>
-          <RouterLink :to="{ ...listLink, query: { ...listLink.query, category: project?.manifest.category || filter || undefined } }">{{ categoryName(project?.manifest.category || filter) }}</RouterLink><span>/</span>
+          <template v-if="fromDramaReturn"><RouterLink to="/ai_short_drama">短剧制作</RouterLink><span>/</span>
+            <RouterLink data-testid="return-to-drama-character" :to="fromDramaReturn">短剧人物</RouterLink><span>/</span>
+          </template>
+          <RouterLink v-else :to="{ ...listLink, query: { ...listLink.query, category: project?.manifest.category || filter || undefined } }">{{ categoryName(project?.manifest.category || filter) }}</RouterLink><span>/</span>
           <template v-if="objectDetail"><RouterLink :to="link({ item: undefined, material: undefined, shot: undefined, scene: undefined, continuity: undefined, deliverable: undefined, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, state: undefined, version: undefined, compare: undefined, tab: undefined, kind: undefined, extFilter: undefined })">{{ project?.manifest.name || '项目' }}</RouterLink><span>/</span><RouterLink :to="link({ item: undefined, material: undefined, shot: undefined, scene: undefined, continuity: undefined, deliverable: undefined, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, state: undefined, version: undefined, compare: undefined })">{{ activeTab?.label }}</RouterLink><span>/</span><span aria-current="page">{{ objectTitle || '详情' }}</span></template>
           <span v-else aria-current="page">{{ project?.manifest.name || '项目' }}</span>
           </template>
@@ -465,7 +470,6 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <div v-if="navigationError" class="state error" role="alert">{{ navigationError }}</div>
         <section v-if="project.manifest.asset_refs?.length" class="panel"><h2>数字世界引用</h2><div class="reference-row"><button v-for="ref in project.manifest.asset_refs" :key="`${ref.asset_id}:${ref.asset_version_id}:${ref.purpose}`" class="btn" @click="openWorld(ref)">{{ ref.purpose }} · 查看固定版本</button></div></section>
         <RouterLink v-if="musicReturnRoute(route.query.fromMusic)" class="btn" :to="musicReturnRoute(route.query.fromMusic)!">返回来源作品</RouterLink>
-        <RouterLink v-if="fromDramaReturn" class="btn" data-testid="return-to-drama-character" :to="fromDramaReturn">← 返回原短剧人物</RouterLink>
         <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" />
         <nav v-else-if="!objectDetail || image" class="business-tabs" aria-label="项目业务"><RouterLink v-for="tab in tabs" :key="tab.key" :class="{ active: activeTab?.key === tab.key }" :aria-current="activeTab?.key === tab.key ? 'page' : undefined" :to="menuLink(tab.key)">{{ tab.label }}</RouterLink></nav>
         <ProjectShared v-if="shared" :reader="reader" :tab="activeTab!.key" />

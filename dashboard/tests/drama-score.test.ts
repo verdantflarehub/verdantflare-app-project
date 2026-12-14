@@ -29,7 +29,7 @@ test('global score entry requests existing writable dramas only and links withou
 test('read-only and older revisions cannot start a new score',async()=>{
  for (const change of [{can_write:false},{head_revision_id:id(77)}]){
   const html=await renderer().render(path,{reader:{...reader,project:{...project,...change}}})
-  assert.doesNotMatch(html,/开始配乐/)
+  assert.doesNotMatch(html,/open-score|新增配乐/)
  }
 })
 function scoreStorage(t:test.TestContext){
@@ -104,17 +104,21 @@ test('score readback verifies the title and exact scope in the new drama revisio
 test('a project without a drama document keeps a readable next step',async()=>{
  const html=await renderer().render(path,{reader:{project,content:null}})
  assert.match(html,/登记剧本后/)
- assert.doesNotMatch(html,/开始配乐/)
+ assert.doesNotMatch(html,/open-score|新增配乐/)
 })
-test('existing scores follow episode and scene ownership for continuation',async t=>{
+test('existing scores are never duplicated inside the add form',async t=>{
+ scoreStorage(t)
  const music=[{key:'intro',kind:'music',name:'开场'},{key:'ending',kind:'music',name:'片尾'}]
  const current={project,content:{ai_short_drama:{...drama,globals:music,usages:[{global_key:'intro',target:{episode_key:'one',scene_key:'door'}}]}}}
  const view=renderer()
  const page=await view.mount(path,{reader:current,episode:'one',scene:'door'})
  t.after(()=>page.unmount())
  await page.click('open-score')
- assert.match(page.html(),/materials\/music\/intro/)
- assert.doesNotMatch(page.html(),/片尾/)
+ assert.doesNotMatch(page.html(),/开场|片尾|收起配乐|继续配乐/)
+ assert.match(page.html(),/score-scene/)
+ await page.click('cancel-score')
+ assert.match(page.html(),/新增配乐/)
+ assert.doesNotMatch(page.html(),/score-name/)
 })
 
 for(const reason of ['stale','revoked','unknown'] as const){

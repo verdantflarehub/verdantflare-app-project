@@ -17,13 +17,15 @@ const stage=computed(()=>{
   const {tab,view}=props.location
   if(tab==='production')return view && ['quality','boards','editing'].includes(view)?view:'shoot'
   if(tab==='overview'||tab==='script')return tab
+  if(tab==='music')return 'editing'
   if(tab==='continuity')return 'quality'
   if(['files','runs','references','delivery'].includes(tab))return 'delivery'
   return 'materials'
 })
 const groups:Record<string,string[][]>={
   script:[['script','全剧剧本'],['bio','人物小传']],
-  materials:[['character','人物'],['wardrobe','服装造型'],['prop','道具'],['location','场景'],['sound','声音'],['music','配乐']],
+  materials:[['character','人物'],['wardrobe','服装造型'],['prop','道具'],['location','场景'],['sound','声音']],
+  editing:[['editing','剪辑与后期'],['music','项目配乐']],
   quality:[['quality','镜头选用'],['continuity','逐镜连续性']],
   delivery:[['delivery','成果与交付'],['files','文件'],['runs','运行'],['references','资产引用']]
 }
@@ -33,7 +35,7 @@ function path(key:string,tab=key) {
   const view:DramaView={projectId:props.location.projectId,tab,query:{}}
   if (key==='bio') { view.tab='script';view.kind='character' }
   if (['boards','quality','editing'].includes(key)) { view.tab='production';view.view=key }
-  if (groups.materials.some(([id])=>id===tab)) view.kind=tab
+  if (tab==='music' || groups.materials.some(([id])=>id===tab)) view.kind=tab
   return dramaHref(view)
 }
 </script>
