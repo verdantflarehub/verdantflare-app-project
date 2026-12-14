@@ -2,13 +2,17 @@
 import { computed, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
+import { useSceneScope } from '../../platform/scene-scope'
 import {
   buildProjectViewerOpenTarget,
   classifyViewerOpenError,
   detectProjectSetPackages,
+  boundSetPackage,
   type ViewerLaunchOutcome,
 } from '../../platform/set-viewer-entry'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
+import { stagePreview } from '../../platform/drama-presentation'
+import { shotRunLink } from '../../platform/production-runs'
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
@@ -29,10 +33,25 @@ const drama = computed(() => projectContentView(project.value, props.reader.cont
 const episode = computed(() => props.q('episode') ? drama.value.episodes.find(e => e.key === props.q('episode')) : drama.value.episodes[0])
 const scene = computed(() => episode.value?.scenes.find(s => s.key === props.q('scene')))
 const shot = computed(() => scene.value?.shots.find(s => s.key === props.q('shot')))
+const stage = computed(() => props.q('view'))
+const scoped = computed(() => stage.value === 'boards' || stage.value === 'quality')
+const preview = computed(() => {
+  if (!shot.value || (!scoped.value && shot.value.versions.length)) return
+  const paths = new Map(project.value.manifest.files.map(f => [f.file_id, f.path]))
+  return stagePreview(shot.value, stage.value, id => paths.get(id))
+})
+const legacyResults = computed(() => {
+  if (!shot.value || shot.value.versions.length || stage.value === 'boards') return []
+  return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId)
+})
+const runLink = computed(() => shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref))
 const usages = computed(() => drama.value.usages.filter(u => shot.value ? u.target.episode_key === episode.value?.key && (!u.target.scene_key || u.target.scene_key === scene.value?.key) && (!u.target.shot_key || u.target.shot_key === shot.value.key) : false))
 const availableSetPackages = computed(() => detectProjectSetPackages(project.value?.manifest.files))
 const viewerOutcome = ref<ViewerLaunchOutcome | 'idle'>('idle')
 const viewerBusy = ref(false)
+const sceneSignal = useSceneScope(appSDK,
+  () => [props.reader, project.value.revision_id, stage.value, props.q('episode'), props.q('scene'), props.q('shot'), props.q('version')],
+  () => { viewerBusy.value = false; viewerOutcome.value = 'idle' })
 
 function setupOf(u: DramaUsage): DramaLocationSetup | undefined {
   if (!u.setup_key) return undefined
@@ -41,9 +60,12 @@ function setupOf(u: DramaUsage): DramaLocationSetup | undefined {
 }
 
 async function openShotSetupInViewer(u: DramaUsage) {
-  if (viewerBusy.value) return
+  const signal = sceneSignal()
+  if (!signal || viewerBusy.value) return
   const setup = setupOf(u)
-  const setId = setup?.set_package_id || availableSetPackages.value[0]?.setId
+  const pkg = setup && boundSetPackage(availableSetPackages.value, setup.set_package_id)
+  if (!pkg) { viewerOutcome.value = 'failed'; return }
+  const setId = pkg.setId
   const cameraId = u.camera_key || setup?.primary_camera_key || setup?.camera_keys[0] || 'C1'
   viewerBusy.value = true
   viewerOutcome.value = 'idle'
@@ -54,12 +76,12 @@ async function openShotSetupInViewer(u: DramaUsage) {
       setId,
       cameraId,
     })
-    await appSDK.capabilities.call('navigation.openApp', target)
-    viewerOutcome.value = 'opened'
+    await appSDK.capabilities.call('navigation.openApp', target, {signal})
+    if (!signal.aborted) viewerOutcome.value = 'opened'
   } catch (cause) {
-    viewerOutcome.value = classifyViewerOpenError(cause)
+    if (!signal.aborted) viewerOutcome.value = classifyViewerOpenError(cause)
   } finally {
-    viewerBusy.value = false
+    if (!signal.aborted) viewerBusy.value = false
   }
 }
 
@@ -93,7 +115,14 @@ function usageMaterial(u: DramaUsage) {
     <p v-if="!shot" class="empty">当前修订没有这个镜头。</p>
     <div v-else class="production-cols">
       <div class="stack">
-        <section v-if="!shot.versions.length" class="panel">
+        <DramaVersions v-if="preview?.version || (!scoped && shot.versions.length)" :reader="reader"
+          :versions="shot.versions" :selections="shot.selected_versions" :preview-key="preview?.version?.key" />
+        <section v-else-if="preview?.fileId" class="panel">
+          <h2>{{ preview.badge }}</h2>
+          <DramaFile :reader="reader" :file-id="preview.fileId" :label="shot.title" />
+        </section>
+        <section v-else-if="scoped" class="panel"><p class="empty">{{ preview?.badge }}</p></section>
+        <section v-else class="panel">
           <h2>制作准备</h2>
           <p class="empty">尚无制作候选，先核对素材选版、场景白模与灯光依据。</p>
           <div class="row">
@@ -106,10 +135,11 @@ function usageMaterial(u: DramaUsage) {
             <p class="muted">本镜段落固定相应状态；具体工程灯值与曝光以实际试光记录为准。</p>
           </div>
         </section>
-        <DramaVersions v-else :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" />
 
         <section class="panel">
           <h2>镜头说明与依据</h2>
+          <RouterLink v-if="runLink" class="related-link" :to="runLink">查看关联任务</RouterLink>
+          <RouterLink :to="link({ tab: 'script', kind: 'script', shot: undefined, version: undefined })">阅读本场剧本</RouterLink>
           <DramaProse :text="shot.overview || '镜头说明尚未填写。'" :drama="drama" />
           <p class="muted">{{ shot.duration_seconds == null ? '剧本时长未填写' : `剧本预算 ${shot.duration_seconds} 秒` }}</p>
           <DramaDocument v-for="(r, i) in shot.definition_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :title="`剧本与连续性依据 ${i + 1}`" />
@@ -117,10 +147,10 @@ function usageMaterial(u: DramaUsage) {
           <div v-for="s in [...shot.segments].sort((a, b) => a.order - b.order)" :key="s.key" class="row">{{ s.order }} · {{ s.label }}</div>
         </section>
 
-        <section v-if="!shot.versions.length && shot.result_file_ids.length" class="panel">
+        <section v-if="legacyResults.length" class="panel">
           <h2>已有结果 · 版本关系未整理</h2>
           <div class="thumb-grid">
-            <DramaFile v-for="(id, i) in shot.result_file_ids" :key="id" thumbnail :reader="reader" :file-id="id" :label="`镜头结果 ${i + 1}`" />
+            <DramaFile v-for="(id, i) in legacyResults" :key="id" thumbnail :reader="reader" :file-id="id" :label="`镜头结果 ${i + 1}`" />
           </div>
         </section>
       </div>
@@ -157,6 +187,9 @@ function usageMaterial(u: DramaUsage) {
               在查看器中核对本镜机位 →
             </button>
           </div>
+          <p v-if="viewerOutcome === 'failed'" class="muted" role="alert">无法核对本镜机位，请检查当前布景关联的片场包和机位。</p>
+          <p v-else-if="viewerOutcome === 'forbidden'" class="muted" role="alert">当前账号无权打开此片场。</p>
+          <p v-else-if="viewerOutcome === 'not_installed'" class="muted" role="alert">当前工作站的片场查看器不可用。</p>
         </section>
         <section v-if="shot.continuity_keys.length" class="panel">
           <h2>连续性核对</h2>

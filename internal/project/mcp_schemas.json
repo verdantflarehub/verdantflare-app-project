@@ -15,6 +15,11 @@
         "entry_text"
       ],
       "properties": {
+        "group_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "Use a group returned by project.list with include_creation_groups. Only a verified administrator session can omit this for a personal project."
+        },
         "commit_id": {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -44,7 +49,7 @@
   },
   {
     "name": "project.list",
-    "description": "List projects visible to the authenticated subject.",
+    "description": "List visible projects. To choose a destination for project.create, request include_creation_groups even when no projects exist.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "title": "ProjectListRequest",
@@ -52,6 +57,10 @@
       "additionalProperties": false,
       "required": [],
       "properties": {
+        "include_creation_groups": {
+          "type": "boolean",
+          "description": "Also return only the caller’s eligible project creation groups, with group_id and name."
+        },
         "require_write": {
           "type": "boolean",
           "description": "Only list projects where the authenticated subject is currently an owner or editor. Defaults to false."
@@ -71,7 +80,7 @@
         },
         "deleted": {
           "type": "boolean",
-          "description": "List deleted projects owned by the authenticated subject only. Defaults to false."
+          "description": "List only deleted projects the caller can restore. Check can_delete for this session and is_owner for ownership. Defaults to false."
         }
       }
     }
@@ -699,7 +708,7 @@
   },
   {
     "name": "project.delete",
-    "description": "Delete a project (owner only), preserving revisions and shared content. Save change_id and recover unknown results with lifecycle_status. PROJECT_BUSY means retry after current operations finish.",
+    "description": "Delete a project, preserving revisions and shared content. Short dramas require the owner. Other categories require verified organization administration and project write access. Save change_id and recover unknown results with lifecycle_status. PROJECT_BUSY means retry after current operations finish.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -733,7 +742,7 @@
   },
   {
     "name": "project.restore",
-    "description": "Restore a deleted project with its existing ID, revisions and members (owner only).",
+    "description": "Restore a deleted project with its existing ID, revisions and members. Requires the same permission as delete. Use can_delete from the deleted list.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -767,7 +776,7 @@
   },
   {
     "name": "project.lifecycle_status",
-    "description": "Recover the original completed delete or restore result for a stable change_id (owner only).",
+    "description": "Recover your own completed delete or restore by its original change_id. Current lifecycle permission is required.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1212,7 +1221,7 @@
   },
   {
     "name": "project.crew_task",
-    "description": "Dispatch, claim and review generation-bound crew work. All writes require stable event_id; all except dispatch require generation.",
+    "description": "Dispatch, claim and review generation-bound crew work. Registering a run keeps active work open. Submit kind wait_external with its run reference to suspend active time; claim resumes the same assignment. Status includes external_wait_ms. All writes require stable event_id; all except dispatch require generation.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1262,6 +1271,10 @@
             "brief": {
               "type": "string"
             },
+            "stage": {"type":"string","enum":["script", "preparation", "storyboard", "shooting", "quality", "editing", "delivery"]},
+            "specialists": {"type":"array","maxItems":8,"uniqueItems":true,"items":{"type":"string","enum":["story", "character", "costume", "props", "set", "lighting", "camera", "acting", "movement", "dialogue", "continuity", "storyboard", "shot", "sound", "editing", "style", "review", "director", "music"]}},
+            "episode_key": {"type":"string","minLength":1,"maxLength":64},
+            "scene_key": {"type":"string","minLength":1,"maxLength":64},
             "target_kind": {
               "enum": ["shot", "scene", "edit"]
             },
@@ -1325,7 +1338,17 @@
           "type": "object",
           "properties": {
             "kind": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "progress",
+                "opinion",
+                "run",
+                "wait_external",
+                "candidate",
+                "qc",
+                "selection",
+                "result"
+              ]
             },
             "note": {
               "type": "string"
@@ -1380,9 +1403,14 @@
               "type": "string",
               "format": "uuid"
             },
+            "service_id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            },
             "run_id": {
               "type": "string",
-              "format": "uuid"
+              "minLength": 1,
+              "maxLength": 256
             },
             "timeout_seconds": {
               "type": "integer",
@@ -1423,14 +1451,44 @@
     }
   },
   {
+    "name": "project.drama_rewrite",
+    "description": "Preview a text revision of one shot, material or delivery description using the configured organization service. Requires edit access. Does not save the proposal. Retry the identical request only with its original operation_id.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id","expected_revision_id","operation_id","target","instruction"],
+      "properties": {
+        "project_id": {"type":"string","format":"uuid"},
+        "expected_revision_id": {"type":"string","format":"uuid"},
+        "operation_id": {"type":"string","format":"uuid"},
+        "target": {
+          "type":"object",
+          "additionalProperties":false,
+          "required":["kind","key"],
+          "properties":{
+            "kind":{"type":"string","enum":["shot","material","deliverable"]},
+            "episode":{"type":"string","maxLength":64},
+            "scene":{"type":"string","maxLength":64},
+            "key":{"type":"string","minLength":1,"maxLength":64}
+          }
+        },
+        "instruction":{"type":"string","minLength":1,"maxLength":4000}
+      }
+    }
+  },
+  {
     "name": "project.crew_task_list",
-    "description": "List authorized craft consultation summaries for one project without exposing worker leases or collector identities.",
+    "description": "List authorized craft consultations and optionally production summaries for one project without exposing worker leases or collector identities.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "project_id": {
           "type": "string",
           "format": "uuid"
+        },
+        "include_production": {
+          "type": "boolean",
+          "description": "Include production tasks and summary fields alongside consultation tasks."
         },
         "cursor": {
           "type": "string",

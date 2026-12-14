@@ -5,11 +5,13 @@ package project
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/verdantflarehub/verdantflare-app-project/internal/coordination"
 	"github.com/verdantflarehub/verdantflare-app-project/internal/testdb"
 	"github.com/verdantflarehub/verdantflare-app-project/migrations"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,10 +89,102 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	r.Assignment = &assignment
 	first := call(owner, r, nil)
 	base.Generation = first.Generation
+	plain, err := svc.CrewTaskList(ctx, owner, CrewTaskListRequest{ProjectID: projectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := plain.(map[string]any)
+	if len(legacy["items"].([]CrewTaskSummary)) != 0 || legacy["head_revision_id"] != nil {
+		t.Fatal("default task query changed")
+	}
+	full, err := svc.CrewTaskList(ctx, owner, CrewTaskListRequest{ProjectID: projectID, IncludeProduction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := full.(map[string]any)
+	rows := result["items"].([]CrewTaskSummary)
+	if result["project_id"] != projectID || result["head_revision_id"] != created.RevisionID || len(rows) != 1 || rows[0].Generation != first.Generation ||
+		len(rows[0].InputFiles) != 1 || rows[0].InputFiles[0] != (CrewFile{FileID: file.FileID, VersionID: file.VersionID}) {
+		t.Fatal("input binding missing or changed")
+	}
+
 	call(worker, req("claim"), nil)
 	run := req("submit")
-	run.Submission = &CrewSubmission{Kind: "run", Run: newID(), Timeout: 60}
+	const nativeRun = "video_task_715c8798634a44b4b95fed500686ae49"
+	run.Submission = &CrewSubmission{Kind: "run", Service: "video", Run: nativeRun, Timeout: 60}
 	call(worker, run, nil)
+	call(worker, run, nil)
+	t.Run("external wait and resumed work keep independent clocks", func(t *testing.T) {
+		status := func() map[string]any {
+			t.Helper()
+			v, err := svc.CrewTask(ctx, owner, CrewRequest{Action: "status", ProjectID: projectID, TaskID: base.TaskID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v.(map[string]any)
+		}
+		readClock := func(key string) int64 { return status()[key].(int64) }
+		progress := req("submit")
+		progress.Submission = &CrewSubmission{Kind: "progress", Note: "Independent work while the video renders"}
+		call(worker, progress, nil)
+		wait := req("submit")
+		wait.Submission = &CrewSubmission{Kind: "wait_external", Service: "image", Run: nativeRun}
+		call(worker, wait, ErrForbidden)
+		wait.Submission.Service = "video"
+		first := call(worker, wait, nil)
+		if first.Phase != "waiting_external" {
+			t.Fatalf("phase %s", first.Phase)
+		}
+		call(worker, wait, nil)
+		paused := status()
+		a := paused["active_ms"].(int64)
+		w := paused["external_wait_ms"].(int64)
+		time.Sleep(300 * time.Millisecond)
+		later := status()
+		state := later["state"].(CrewState)
+		if state.Wait == nil || state.Wait.Run != nativeRun || state.Wait.Service != "video" || later["active_ms"] != a || later["external_wait_ms"].(int64)-w < 250 {
+			t.Fatalf("wait clocks or binding inconsistent")
+		}
+		t.Logf("pure wait: active +%d ms, external wait +%d ms", later["active_ms"].(int64)-a, later["external_wait_ms"].(int64)-w)
+		progress.Event = newID()
+		call(worker, progress, ErrConflict)
+		call(owner, req("resume"), ErrConflict)
+		call(worker, req("claim"), nil)
+		resumed := status()
+		time.Sleep(50 * time.Millisecond)
+		if readClock("external_wait_ms") != resumed["external_wait_ms"] || readClock("active_ms") <= a {
+			t.Fatal("clocks after resuming work")
+		}
+		call(worker, progress, nil)
+	})
+	sameID := req("submit")
+	sameID.Submission = &CrewSubmission{Kind: "run", Service: "image", Run: nativeRun, Timeout: 60}
+	call(worker, sameID, nil)
+	duplicate := req("submit")
+	duplicate.Submission = run.Submission
+	call(worker, duplicate, ErrConflict)
+	takeA, takeB := "first take", "replacement take"
+	changes := []FileUpdate{
+		{Path: "takes/a.txt", Role: "candidate", MIME: "text/plain", Text: &takeA},
+		{Path: "takes/b.txt", Role: "candidate", MIME: "text/plain", Text: &takeB},
+	}
+	delivered, err := svc.Commit(ctx, owner, CommitRequest{ProjectID: projectID, CommitID: newID(), ExpectedRevisionID: created.RevisionID, Changes: &Changes{UpsertFiles: &changes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveries, _, err := revision(ctx, db, owner.OrganizationID, projectID, delivered.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	takes := map[string]CrewFile{}
+	for _, f := range deliveries.Files {
+		takes[f.Path] = CrewFile{FileID: f.ID, VersionID: f.Content.VersionID}
+	}
+	originalTake, replacementTake := takes["takes/a.txt"], takes["takes/b.txt"]
+	if !ValidID(originalTake.VersionID) || !ValidID(replacementTake.VersionID) || originalTake.VersionID == replacementTake.VersionID {
+		t.Fatal("two distinct project file versions required")
+	}
+	assignment.Revision = delivered.RevisionID
 	assignment.Worker = replacement.SubjectID
 	assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(nextToken)))
 	r = req("reassign")
@@ -100,10 +194,10 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	stale.Submission = &CrewSubmission{Kind: "progress", Note: "old run done"}
 	call(worker, stale, ErrForbidden)
 	late := req("recover")
-	late.Submission = &CrewSubmission{Kind: "result", Run: run.Submission.Run, File: &file}
+	late.Submission = &CrewSubmission{Kind: "result", Service: "audio", Run: nativeRun, File: &originalTake}
+	call(collector, late, ErrForbidden)
+	late.Submission.Service = "video"
 	call(worker, late, ErrForbidden)
-	call(collector, late, nil)
-	call(collector, late, nil)
 	base.Generation = next.Generation
 	call(worker, req("claim"), ErrForbidden)
 	claim := req("claim")
@@ -137,7 +231,7 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	call(replacement, req("pause"), nil)
 	call(owner, req("resume"), nil)
 	candidate := req("submit")
-	candidate.Submission = &CrewSubmission{Kind: "candidate", File: &file, Inputs: assignment.Inputs}
+	candidate.Submission = &CrewSubmission{Kind: "candidate", File: &replacementTake, Inputs: assignment.Inputs}
 	fastRun := req("submit")
 	fastRun.Submission = &CrewSubmission{Kind: "run", Run: newID(), Timeout: 1}
 	call(replacement, fastRun, nil)
@@ -149,10 +243,15 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	timedOut.Submission = &CrewSubmission{Kind: "result", Run: fastRun.Submission.Run, File: &file}
 	call(collector, timedOut, nil)
 	newRun := req("submit")
-	newRun.Submission = &CrewSubmission{Kind: "run", Run: newID(), Timeout: 60}
+	newRun.Submission = &CrewSubmission{Kind: "run", Service: "video", Run: nativeRun, Timeout: 60}
 	call(replacement, newRun, nil)
 	candidate.Submission.Run = newRun.Submission.Run
-	call(replacement, candidate, nil)
+	candidate.Submission.Service = "image"
+	call(replacement, candidate, ErrForbidden)
+	candidate.Submission.Service = "video"
+	if receipt := call(replacement, candidate, nil); receipt.OutputRevision != delivered.RevisionID {
+		t.Fatal("candidate receipt lost the delivery revision", receipt)
+	}
 	selectReq := req("select")
 	selectReq.Submission = &CrewSubmission{Kind: "selection", Candidate: candidate.Event}
 	call(owner, selectReq, ErrConflict)
@@ -162,11 +261,136 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	call(owner, selectReq, ErrForbidden)
 	owner.ReviewOrigin = "human_interactive"
 	call(owner, selectReq, nil)
+
+	t.Run("late callback after selection preserves replacement take", func(t *testing.T) {
+		for i := 0; i < 2; i++ {
+			receipt := call(collector, late, nil)
+			if receipt.Generation != first.Generation || receipt.Event != late.Event || receipt.OutputRevision != delivered.RevisionID {
+				t.Fatal("late receipt changed", receipt)
+			}
+		}
+		replayed := late
+		replayed.Event = newID()
+		call(collector, replayed, ErrConflict)
+		result, err := svc.CrewTask(ctx, owner, req("status"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := result.(map[string]any)
+		state := status["state"].(CrewState)
+		if state.Generation != next.Generation || state.Selected != candidate.Event || state.QC != qc.Event || state.Phase != "selected" {
+			t.Fatal("selected replacement lost", state)
+		}
+		oldResults, chosen := 0, 0
+		for _, raw := range status["events"].([]json.RawMessage) {
+			var event struct {
+				ID         string         `json:"event_id"`
+				Generation string         `json:"generation"`
+				Submission CrewSubmission `json:"submission"`
+			}
+			if err := json.Unmarshal(raw, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.ID == state.Selected {
+				chosen++
+				if event.Generation != next.Generation || event.Submission.File == nil || *event.Submission.File != replacementTake {
+					t.Fatal("selected event points to wrong take", event)
+				}
+			}
+			if event.Generation == first.Generation && event.Submission.Kind == "result" {
+				oldResults++
+				if event.ID != late.Event || event.Submission.File == nil || *event.Submission.File != originalTake {
+					t.Fatal("old attachment mismatch", event)
+				}
+			}
+		}
+		if oldResults != 1 || chosen != 1 {
+			t.Fatalf("old attachments %d, selected results %d", oldResults, chosen)
+		}
+	})
 	var count int
 	if err = db.QueryRow(ctx, "SELECT count(*) FROM studio.project_crew_events WHERE task_id=$1 AND action='recover'", base.TaskID).Scan(&count); err != nil || count != 2 {
 		t.Fatal("callback count", count, err)
 	}
+	t.Run("distinct fixed delivery from the same late run", func(t *testing.T) {
+		second := late
+		second.Event = newID()
+		payload := *late.Submission
+		payload.File = &replacementTake
+		second.Submission = &payload
+		call(collector, second, nil)
+		call(collector, second, nil)
+		second.Event = newID()
+		call(collector, second, ErrConflict)
+	})
 
+	t.Run("expiry and reassignment preserve waiting time", func(t *testing.T) {
+		base = CrewRequest{ProjectID: projectID, TaskID: newID()}
+		assignment.Worker = worker.SubjectID
+		assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+		dispatch := req("dispatch")
+		dispatch.Assignment = &assignment
+		base.Generation = call(owner, dispatch, nil).Generation
+		call(worker, req("claim"), nil)
+		r := req("submit")
+		r.Submission = &CrewSubmission{Kind: "run", Run: newID(), Timeout: 1}
+		call(worker, r, nil)
+		wait := req("submit")
+		wait.Submission = &CrewSubmission{Kind: "wait_external", Run: r.Submission.Run}
+		call(worker, wait, nil)
+		time.Sleep(1100 * time.Millisecond)
+		late := req("recover")
+		late.Submission = &CrewSubmission{Kind: "result", Run: r.Submission.Run, File: &originalTake}
+		call(collector, late, nil)
+		reopened, err := svc.CrewTask(ctx, worker, CrewRequest{Action: "status", ProjectID: projectID, TaskID: base.TaskID, LeaseToken: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := reopened.(map[string]any)
+		external := view["external_wait_ms"].(int64)
+		active := view["active_ms"].(int64)
+		if external < 1000 || view["state"].(CrewState).Wait.Run != r.Submission.Run {
+			t.Fatal("waiting run missing on reopen")
+		}
+		oldGeneration := base.Generation
+		assignment.Worker = replacement.SubjectID
+		assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(nextToken)))
+		r = req("reassign")
+		r.Assignment = &assignment
+		base.Generation = call(owner, r, nil).Generation
+		stale := req("claim")
+		stale.Generation = oldGeneration
+		call(worker, stale, ErrForbidden)
+		result, err := svc.CrewTask(ctx, owner, req("status"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assigned := result.(map[string]any)
+		if assigned["active_ms"] != active || assigned["external_wait_ms"].(int64) < external || assigned["state"].(CrewState).Wait != nil {
+			t.Fatal("reassignment lost accrued clock")
+		}
+		call(replacement, req("claim"), nil)
+		r = req("submit")
+		r.Submission = &CrewSubmission{Kind: "run", Run: newID(), Timeout: 60}
+		call(replacement, r, nil)
+		wait = req("submit")
+		wait.Submission = &CrewSubmission{Kind: "wait_external", Run: r.Submission.Run}
+		call(replacement, wait, nil)
+		call(owner, req("cancel"), nil)
+		a, err := svc.CrewTask(ctx, owner, req("status"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+		b, err := svc.CrewTask(ctx, owner, req("status"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := b.(map[string]any)
+		if end["state"].(CrewState).Wait != nil || end["external_wait_ms"] != a.(map[string]any)["external_wait_ms"] || end["state"].(CrewState).Phase != "cancelled" {
+			t.Fatal("cancel failed to stop waiting clock")
+		}
+	})
 	t.Run("same task budget survives shrinking, extending and cancellation", func(t *testing.T) {
 		base = CrewRequest{ProjectID: projectID, TaskID: newID()}
 		status := func() map[string]any {
@@ -211,6 +435,27 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		base.Generation = call(owner, req("cancel"), nil).Generation
 		cancelled := status()
+		var budgets []int64
+		for _, raw := range cancelled["events"].([]json.RawMessage) {
+			var event struct {
+				Action string
+				Budget *int64 `json:"execution_seconds"`
+			}
+			if err := json.Unmarshal(raw, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Action == "dispatch" || event.Action == "reassign" {
+				if event.Budget == nil {
+					t.Fatalf("%s event missing its execution budget", event.Action)
+				}
+				budgets = append(budgets, *event.Budget)
+			} else if event.Budget != nil {
+				t.Fatalf("unexpected execution budget on %s", event.Action)
+			}
+		}
+		if !slices.Equal(budgets, []int64{10, 1, 10}) {
+			t.Fatalf("execution budgets after cancellation: %v", budgets)
+		}
 		total := cancelled["active_ms"].(int64)
 		if total <= used || cancelled["remaining_ms"] != 10000-total {
 			t.Fatalf("last working interval missing at cancellation: %d -> %d", used, total)
@@ -263,5 +508,106 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 			t.Fatalf("legacy overtime charged on extension: %v ms left", got)
 		}
 
+	})
+	t.Run("pause for human review after an input is superseded", func(t *testing.T) {
+		base = CrewRequest{ProjectID: projectID, TaskID: newID()}
+		nextToken = strings.Repeat("7", 64)
+		assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(nextToken)))
+		assignment.Budget = 60
+		order := req("dispatch")
+		order.Assignment = &assignment
+		base.Generation = call(owner, order, nil).Generation
+		call(replacement, req("claim"), nil)
+
+		brief := "# Revised by director"
+		updates := []FileUpdate{{ID: file.FileID, Path: "brief.md", Role: m.Files[0].Role, MIME: "text/markdown", Text: &brief}}
+		revised, err := svc.Commit(ctx, owner, CommitRequest{ProjectID: projectID, ExpectedRevisionID: delivered.RevisionID, CommitID: newID(), Changes: &Changes{UpsertFiles: &updates}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call(replacement, req("pause"), nil)
+		status := func() map[string]any {
+			query := base
+			query.Action = "status"
+			status, err := svc.CrewTask(ctx, owner, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return status.(map[string]any)
+		}
+		paused := status()
+		call(owner, req("resume"), ErrConflict)
+		newRun := req("submit")
+		newRun.Submission = &CrewSubmission{Kind: "run", Run: newID(), Timeout: 5}
+		call(replacement, newRun, ErrConflict)
+		time.Sleep(60 * time.Millisecond)
+		still := status()
+		if still["state"].(CrewState).Phase != "waiting_human" || still["active_ms"] != paused["active_ms"] || still["remaining_ms"] != paused["remaining_ms"] {
+			t.Fatal("stale input kept consuming active time")
+		}
+		for _, updated := range revised.Manifest.Files {
+			if updated.ID == file.FileID {
+				assignment.Inputs = []CrewFile{{FileID: updated.ID, VersionID: updated.Content.VersionID, Purpose: file.Purpose}}
+			}
+		}
+		if assignment.Inputs[0].VersionID == file.VersionID {
+			t.Fatal("input version did not change")
+		}
+		assignment.Revision = revised.RevisionID
+		nextToken = strings.Repeat("8", 64)
+		assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(nextToken)))
+		rebind := req("reassign")
+		rebind.Assignment = &assignment
+		base.Generation = call(owner, rebind, nil).Generation
+		call(replacement, req("claim"), nil)
+		current := status()
+		found := make(map[string]CrewFile)
+		for _, raw := range current["events"].([]json.RawMessage) {
+			var event struct {
+				Action     string
+				Generation string
+				Revision   string `json:"input_revision_id"`
+				Inputs     []CrewFile
+			}
+			if err := json.Unmarshal(raw, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Action != "dispatch" && event.Action != "reassign" {
+				continue
+			}
+			wantRevision, wantInput := delivered.RevisionID, file
+			if event.Action == "reassign" {
+				wantRevision, wantInput = revised.RevisionID, assignment.Inputs[0]
+			}
+			if event.Revision != wantRevision || len(event.Inputs) != 1 || event.Inputs[0] != wantInput {
+				t.Fatalf("%s history lost assigned revision or fixed input", event.Action)
+			}
+			found[event.Generation] = event.Inputs[0]
+		}
+		if len(found) != 2 || found[base.Generation] != assignment.Inputs[0] {
+			t.Fatal("could not distinguish old and active assignment inputs")
+		}
+		readerQuery := CrewRequest{Action: "status", ProjectID: projectID, TaskID: base.TaskID,
+			Generation: base.Generation, LeaseToken: nextToken}
+		readerStatus, err := svc.CrewTask(ctx, replacement, readerQuery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range readerStatus.(map[string]any)["events"].([]json.RawMessage) {
+			var event struct {
+				Generation string
+				Inputs     []CrewFile
+				Revision   string `json:"input_revision_id"`
+			}
+			if err := json.Unmarshal(raw, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Generation != base.Generation || event.Inputs != nil || event.Revision != "" {
+				t.Fatal("unexpected director history in worker event")
+			}
+		}
+		newRun.Generation = base.Generation
+		call(replacement, newRun, nil)
+		t.Logf("frozen active_ms=%v remaining_ms=%v; new attempt accepted after rebinding", still["active_ms"], still["remaining_ms"])
 	})
 }

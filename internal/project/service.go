@@ -18,6 +18,7 @@ import (
 )
 
 type Service struct {
+	rewriter  *textRewriter
 	cacheOnce sync.Once
 	cache     *contentcache.Cache
 	derived   *contentcache.Cache
@@ -156,6 +157,39 @@ func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Res
 		if _, e = tx.Exec(ctx, "INSERT INTO studio.project_members(organization_id,project_id,subject_id,role) VALUES($1,$2,$3,'owner')", p.OrganizationID, id, p.SubjectID); e != nil {
 			return Result{}, e
 		}
+		if r.GroupID != "" {
+			if !ValidID(r.GroupID) {
+				return Result{}, ErrInvalid
+			}
+			if e = advisory(ctx, tx, "groups:"+p.OrganizationID); e != nil {
+				return Result{}, e
+			}
+			groups, err := groupsFor(ctx, tx, p.OrganizationID)
+			if err != nil {
+				return Result{}, err
+			}
+			var target *Group
+			for i := range groups {
+				if groups[i].ID == r.GroupID {
+					target = &groups[i]
+					break
+				}
+			}
+			if target == nil || target.Members[p.SubjectID] != "creator" {
+				return Result{}, ErrForbidden
+			}
+			target.Grants[id] = "editor"
+			if _, e = tx.Exec(ctx, "UPDATE studio.project_groups SET grants=$3,revision=revision+1 WHERE organization_id=$1 AND group_id=$2", p.OrganizationID, target.ID, target.Grants); e != nil {
+				return Result{}, e
+			}
+			for member := range target.Members {
+				if member != p.SubjectID {
+					if e = s.syncGroup(ctx, tx, p, groups, id, member); e != nil {
+						return Result{}, e
+					}
+				}
+			}
+		}
 		if _, e = tx.Exec(ctx, "INSERT INTO studio.project_create_requests(organization_id,subject_id,commit_id,project_id,request_sha256) VALUES($1,$2,$3,$4,$5)", p.OrganizationID, p.SubjectID, r.CommitID, id, hash); e != nil {
 			return Result{}, e
 		}
@@ -180,13 +214,16 @@ func (s *Service) commit(ctx context.Context, p Principal, r CommitRequest, publ
 	return s.commitWithPreparation(ctx, p, r, publication, changed)
 }
 func (s *Service) commitWithPreparation(ctx context.Context, p Principal, r CommitRequest, publication bool, prepare func(Manifest, CommitRequest) (preparePlan, error)) (Result, error) {
+	return s.commitPrepared(ctx, p, r, r, publication, prepare)
+}
+func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitRequest, original any, publication bool, prepare func(Manifest, CommitRequest) (preparePlan, error)) (Result, error) {
 	if !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) {
 		return Result{}, ErrInvalid
 	}
 	if e := writable(ctx, s.db, p, r.ProjectID); e != nil {
 		return Result{}, e
 	}
-	data, e := json.Marshal(r)
+	data, e := json.Marshal(original)
 	maxRequest := MaxManifestBytes
 	if publication {
 		maxRequest = 2*MaxManifestBytes + 4096
@@ -194,7 +231,7 @@ func (s *Service) commitWithPreparation(ctx context.Context, p Principal, r Comm
 	if e != nil || len(data) > maxRequest {
 		return Result{}, ErrInvalid
 	}
-	hash, e := digest(r)
+	hash, e := digest(original)
 	if e != nil {
 		return Result{}, ErrInvalid
 	}
@@ -646,7 +683,7 @@ func (s *Service) Status(ctx context.Context, p Principal, id, commit string) (C
 	return status, nil
 }
 func (s *Service) Open(ctx context.Context, p Principal, id, selected string) (OpenResult, error) {
-	member, e := role(ctx, s.db, p, id)
+	_, e := role(ctx, s.db, p, id)
 	if e != nil {
 		return OpenResult{}, e
 	}
@@ -654,8 +691,7 @@ func (s *Service) Open(ctx context.Context, p Principal, id, selected string) (O
 		return OpenResult{}, ErrInvalid
 	}
 	var head string
-	var lifecycleVersion int64
-	e = s.db.QueryRow(ctx, "SELECT COALESCE(head_revision_id::text,''),lifecycle_version FROM studio.projects WHERE organization_id=$1 AND project_id=$2 AND NOT deleted", p.OrganizationID, id).Scan(&head, &lifecycleVersion)
+	e = s.db.QueryRow(ctx, "SELECT COALESCE(head_revision_id::text,'') FROM studio.projects WHERE organization_id=$1 AND project_id=$2 AND NOT deleted", p.OrganizationID, id).Scan(&head)
 	if e != nil {
 		return OpenResult{}, e
 	}
@@ -687,7 +723,11 @@ func (s *Service) Open(ctx context.Context, p Principal, id, selected string) (O
 	if e = s.db.QueryRow(ctx, "SELECT COALESCE(parent_revision_id::text,''),created_at FROM studio.project_revisions WHERE organization_id=$1 AND project_id=$2 AND revision_id=$3", p.OrganizationID, id, selected).Scan(&parent, &created); e != nil {
 		return OpenResult{}, e
 	}
-	return OpenResult{Result: Result{ProjectID: id, RevisionID: selected, ManifestRef: ref, Manifest: m, Invalidated: []string{}}, HeadRevisionID: head, ParentRevisionID: parent, CreatedAt: created.UTC(), CanWrite: member == "owner" || member == "editor", CanDelete: member == "owner", LifecycleVersion: lifecycleVersion}, nil
+	out := OpenResult{Result: Result{ProjectID: id, RevisionID: selected, ManifestRef: ref, Manifest: m, Invalidated: []string{}}, ParentRevisionID: parent, CreatedAt: created.UTC()}
+	if e = s.currentOpenAccess(ctx, p, id, &out); e != nil {
+		return OpenResult{}, e
+	}
+	return out, nil
 }
 func (s *Service) List(ctx context.Context, p Principal, r ListRequest) (ListResult, error) {
 	out := ListResult{Items: []ListItem{}}
@@ -701,22 +741,45 @@ func (s *Service) List(ctx context.Context, p Principal, r ListRequest) (ListRes
 	if r.Limit < 1 || r.Limit > 100 || (r.Cursor != "" && !ValidID(r.Cursor)) || (r.Category != "" && !tokenPattern.MatchString(r.Category)) {
 		return out, ErrInvalid
 	}
-	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role IN ('owner','editor') AND NOT p.deleted,m.role='owner',p.lifecycle_version FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND p.deleted=$7 AND (NOT $7 OR m.role='owner') AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted)
+	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role,p.owner_id=$2::uuid,p.lifecycle_version FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND p.deleted=$7 AND (NOT $7 OR CASE WHEN p.category='ai_short_drama' THEN m.role='owner' AND p.owner_id=$2::uuid ELSE $8 AND m.role IN ('owner','editor') END) AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted, lifecycleAdmin(ctx, p))
 	if e != nil {
 		return out, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item ListItem
-		if e = rows.Scan(&item.ProjectID, &item.HeadRevisionID, &item.Name, &item.Category, &item.Status, &item.CreatedAt, &item.UpdatedAt, &item.CanWrite, &item.CanDelete, &item.LifecycleVersion); e != nil {
+		var member string
+		if e = rows.Scan(&item.ProjectID, &item.HeadRevisionID, &item.Name, &item.Category, &item.Status, &item.CreatedAt, &item.UpdatedAt, &member, &item.IsOwner, &item.LifecycleVersion); e != nil {
 			return out, e
 		}
+		item.IsOwner = item.IsOwner && member == "owner"
+		item.CanWrite = !deleted && (member == "owner" || member == "editor")
+		item.CanDelete = canChangeLifecycle(item.Category, member, item.IsOwner, lifecycleAdmin(ctx, p))
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.UpdatedAt = item.UpdatedAt.UTC()
 		out.Items = append(out.Items, item)
 	}
 	if e = rows.Err(); e != nil {
 		return out, e
+	}
+	if r.IncludeCreationGroups != nil && *r.IncludeCreationGroups {
+		choices, err := s.db.Query(ctx, `SELECT group_id::text,name FROM studio.project_groups WHERE organization_id=$1 AND members->>($2::text)='creator' ORDER BY name,group_id`, p.OrganizationID, p.SubjectID)
+		if err != nil {
+			return ListResult{}, err
+		}
+		defer choices.Close()
+		eligible := []CreationGroup{}
+		for choices.Next() {
+			var group CreationGroup
+			if err = choices.Scan(&group.ID, &group.Name); err != nil {
+				return ListResult{}, err
+			}
+			eligible = append(eligible, group)
+		}
+		if err = choices.Err(); err != nil {
+			return ListResult{}, err
+		}
+		out.CreationGroups = &eligible
 	}
 	if len(out.Items) > r.Limit {
 		out.Items = out.Items[:r.Limit]

@@ -83,6 +83,7 @@ func TestPackageAcceptsReviewPolicyAndRejectsUnrecognizedPolicies(t *testing.T) 
 		{"project-set-review-v1", true},
 		{"project-character-bridge-v1", true},
 		{"project-character-cards-v1", true},
+		{"project-production-v1", true},
 		{"world-set-review-v1", false},
 		{"world-character-cards-v1", false},
 		{"project-set-review-v2", false},
@@ -232,6 +233,17 @@ func TestPackageAcceptsImageNavigationAndRejectsTampering(t *testing.T) {
 	if _, err := Load(root, "0.1.0"); err != nil {
 		t.Fatal("current navigation declaration rejected", err)
 	}
+	children[0] = map[string]any{"entryId": "projects", "title": "全部项目", "route": "/projects", "accessRuleRef": "project-read", "order": 0}
+	write()
+	if _, err := Load(root, "0.1.0"); err != nil {
+		t.Fatal("project directory rejected", err)
+	}
+	children[0]["route"] = "/character"
+	write()
+	if _, err := Load(root, "0.1.0"); err == nil {
+		t.Fatal("project directory redirected to a character archive")
+	}
+	children[0]["route"] = "/projects"
 	image := children[len(children)-1]
 	for _, field := range []string{"route", "entryId", "title", "accessRuleRef", "order"} {
 		old := image[field]

@@ -180,3 +180,26 @@ export function documentSection(text: string, anchor?: string): string {
   while (end < lines.length && !new RegExp(`^#{1,${level}}\\s+`).test(lines[end])) end++
   return lines.slice(start, end).filter(line => !/^\s*<a\s+(?:id|name)=["'][^"']+["']\s*>\s*<\/a>\s*$/.test(line)).join('\n').trim()
 }
+
+
+// Reviews and boards must not inherit unrelated previews from the shooting wall.
+export function stagePreview(shot:DramaShot, stage:string, path:(file:string)=>string|undefined):ShotPreview {
+  if (stage!=='boards' && stage!=='quality') return shotPreview(shot,path)
+  const boards=stage==='boards'
+  const versions=(shot.versions||[]).filter(v=>boards ? ['storyboard','keyframe'].includes(v.purpose||'') : v.purpose==='shot_video')
+  const selected=versions.filter(v=>shot.selected_versions?.some(s=>s.version_key===v.key))
+  if (!boards && shot.selected_result_file_id && path(shot.selected_result_file_id)) {
+    const version=selected.find(v=>v.file_refs.some(f=>f.purpose==='video' && f.file_id===shot.selected_result_file_id))
+    return {tier:'ready',kind:'video',fileId:shot.selected_result_file_id,version,selected:true,badge:'整镜已选用'}
+  }
+  for (const version of [...selected,...versions.slice().reverse()]) {
+    const ref=version.file_refs.find(f=>path(f.file_id) && (boards || f.purpose==='video') &&
+      resolveVisualKind(f.file_id,f.purpose,path)===(boards?'image':'video'))
+    if (ref) return {tier:'ready',kind:boards?'image':'video',fileId:ref.file_id,version,
+      selected:selected.includes(version),badge:boards?(version.purpose==='storyboard'?'分镜图':'关键帧'):
+        selected.includes(version)?'已选用镜头版本':'已有镜头结果'}
+  }
+  const file=boards?shot.image_file_id:shot.result_file_ids?.find(id=>path(id))
+  if (file && path(file)) return {tier:'ready',kind:boards?'image':'video',fileId:file,selected:false,badge:boards?'分镜图':'已有镜头结果'}
+  return {tier:'missing',kind:null,selected:false,badge:boards?'待补分镜':'尚无镜头结果'}
+}

@@ -24,6 +24,23 @@ function fixture() {
   }
 }
 
+test('propagates explicit Studio capability denials and ignores failures from an old session', async () => {
+  const f = fixture()
+  let code = 'CONTENT_DENIED'
+  const client = createReadClient({...f.sdk, capabilities: {call: async () => { throw Object.assign(Error(), {code}) }}}, domain)
+  const read = () => client.call('artifact.read', {mode:'download'})
+  for (const key of ['CONTENT_DENIED','DASHBOARD_DENIED','CAPABILITY_DENIED','SESSION_EXPIRED','SESSION_REVOKED']) {
+    code = key
+    await assert.rejects(read(), e => e instanceof MCPRequestError && e.status === (key.startsWith('SESSION') ? 401 : 403) && e.code === key)
+  }
+  code = 'CONTENT_UNAVAILABLE'
+  await assert.rejects(read(), e => !(e instanceof MCPRequestError) && e.code === code)
+  code = 'CONTENT_DENIED'
+  const late = read()
+  f.changeScope()
+  await assert.rejects(late, {name:'AbortError'})
+})
+
 test('reads only the current application API and rejects a foreign domain or write', async () => {
   const f = fixture(), client = createReadClient(f.sdk, domain)
   await client.call(domain + '.list', { limit: 50 })

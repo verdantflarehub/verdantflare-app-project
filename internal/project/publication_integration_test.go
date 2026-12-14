@@ -15,7 +15,13 @@ import (
 
 // Runs only against disposable 5090 databases. Artifact and World are controlled
 // in-memory clients; this is not a real Artifact/World transport acceptance test.
-func TestPublicationLargeDocumentRestartAndAssociationRecovery(t *testing.T) {
+func setupPublicationIntegration(t *testing.T) (publicationFixture, *integrationArtifact, *publicationAssets, func() *Service) {
+	t.Helper()
+	return setupPublicationSource(t, newPublicationFixture(t))
+}
+
+func setupPublicationSource(t *testing.T, f publicationFixture) (publicationFixture, *integrationArtifact, *publicationAssets, func() *Service) {
+	t.Helper()
 	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
 	ctx := context.Background()
 	db := testdb.New(t)
@@ -25,7 +31,6 @@ func TestPublicationLargeDocumentRestartAndAssociationRecovery(t *testing.T) {
 	if err := migrations.ActivateFresh(ctx, db); err != nil {
 		t.Fatal("fresh gate failed")
 	}
-	f := newPublicationFixture(t)
 	f.root["overview"] = strings.Repeat("synthetic ", 125000)
 	data := publicationJSON(t, f.root)
 	if len(data) <= 1<<20 || len(data) >= MaxManifestBytes {
@@ -39,7 +44,7 @@ func TestPublicationLargeDocumentRestartAndAssociationRecovery(t *testing.T) {
 	content := &integrationArtifact{versions: map[ContentRef]ContentVersion{}, bytes: f.data}
 	for _, file := range f.source.Manifest.Files {
 		mime := "application/json"
-		if file.ID == f.source.Manifest.EntryDocumentID {
+		if file.ID == f.source.Manifest.EntryDocumentID || file.Role == "script" {
 			mime = "text/markdown"
 		}
 		content.versions[file.Content] = ContentVersion{ContentRef: file.Content, OrganizationID: f.principal.OrganizationID, Source: Source{Kind: "user_edit", ProjectID: f.source.ProjectID}, MIME: mime}
@@ -75,7 +80,14 @@ func TestPublicationLargeDocumentRestartAndAssociationRecovery(t *testing.T) {
 		}
 		return s
 	}
+	return f, content, assets, newService
+}
+
+func TestPublicationLargeDocumentRestartAndAssociationRecovery(t *testing.T) {
+	ctx := context.Background()
+	f, content, assets, newService := setupPublicationIntegration(t)
 	s := newService()
+	db := s.db
 	if _, err := s.checkContents(ctx, f.principal, f.source.Manifest, f.source.RevisionID); err != nil {
 		t.Fatalf("source content fixture invalid: %s", publicationErrorLabel(err))
 	}
@@ -158,4 +170,147 @@ func publicationErrorLabel(err error) string {
 		}
 	}
 	return "other_error"
+}
+
+func TestDeliveryImportRecoversWithSingleNewFile(t *testing.T) {
+	ctx := t.Context()
+	f, content, _, newService := setupPublicationIntegration(t)
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	request := deliveryImport{ProjectID: f.source.ProjectID, Revision: f.source.RevisionID, Commit: newID(), Filename: "剪辑工程.xml", Kind: "edit", SHA256: strings.Repeat("e", 64), Ref: ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}}
+	content.versions[request.Ref] = ContentVersion{SchemaVersion: 2, ContentRef: request.Ref, Size: 10, MIME: "application/xml", OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, SHA256: request.SHA256, Source: Source{ProjectID: request.ProjectID, Kind: "user_import"}}
+	first, err := newService().importDelivery(ctx, p, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newService()
+	repeated, err := svc.importDelivery(ctx, p, request)
+	if err != nil || repeated.RevisionID != first.RevisionID {
+		t.Fatal("lost receipt did not recover", err)
+	}
+	doc, err := svc.publicationDocument(ctx, p, request.ProjectID, first.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := doc.Opened.Manifest
+	if doc.Opened.ParentRevisionID != request.Revision || len(m.Files) != len(f.source.Manifest.Files)+1 || !contentEqual(m.Selections, f.source.Manifest.Selections) {
+		t.Fatal("unrelated inventory changed")
+	}
+	file := m.Files[len(m.Files)-1]
+	entries := listOf(objectOf(doc.Root["ai_short_drama"])["deliverables"])
+	if len(entries) == 0 || file.Content != request.Ref {
+		t.Fatal("delivery missing")
+	}
+	output := objectOf(entries[len(entries)-1])
+	ids := listOf(output["file_ids"])
+	if len(ids) != 1 || ids[0] != file.ID || output["review"] != nil || output["delivery_record_file_ids"] != nil {
+		t.Fatal("invalid import projection")
+	}
+	request.Filename = "changed.xml"
+	if _, err = svc.importDelivery(ctx, p, request); !errors.Is(err, ErrIdempotency) {
+		t.Fatal("reused operation accepted", err)
+	}
+}
+
+func TestManuscriptSaveRecoveryAndStaleEdit(t *testing.T) {
+	ctx := t.Context()
+	fixture, file, req := manuscriptFixture(t)
+	f, content, _, restart := setupPublicationSource(t, fixture)
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	result, err := restart().dashboardDramaEdit(ctx, p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := restart().Status(ctx, p, req.ProjectID, req.CommitID)
+	hash, _ := digest(req)
+	if err != nil || status.State != "committed" || status.Result == nil || status.Result.RevisionID != result.RevisionID || status.RequestHash != hash {
+		t.Fatal("wrong edit receipt")
+	}
+	again, err := restart().dashboardDramaEdit(ctx, p, req)
+	if err != nil || again.RevisionID != result.RevisionID {
+		t.Fatal("retry did not preserve original edit")
+	}
+	doc, err := restart().publicationDocument(ctx, p, req.ProjectID, result.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := req.Changes.Text.manuscriptFile(doc)
+	if err != nil || updated.ID != file.ID || updated.Content == file.Content || string(content.bytes[updated.Content]) != req.Changes.Text.Text || string(content.bytes[file.Content]) != "日出。" {
+		t.Fatal("incorrect fixed source or changed history")
+	}
+	req.CommitID = newID()
+	req.Changes.Text.Text = "旧稿覆盖"
+	if _, err = restart().dashboardDramaEdit(ctx, p, req); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale edit must conflict", err)
+	}
+}
+
+func TestDashboardScoreSaveAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	f, _, _, restart := setupPublicationIntegration(t)
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	request := dramaEditRequest{CommitID: newID(), ProjectID: f.source.ProjectID, ExpectedRevisionID: f.source.RevisionID}
+	request.Changes.Text = dramaTextEdit{Kind: "score", Key: "score_" + strings.ReplaceAll(request.CommitID, "-", ""), Text: "归来"}
+	created, err := restart().dashboardDramaEdit(ctx, p, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := restart().dashboardDramaEdit(ctx, p, request)
+	if err != nil || again.RevisionID != created.RevisionID {
+		t.Fatal("retry created another score", err)
+	}
+	doc, err := restart().publicationDocument(ctx, p, request.ProjectID, created.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := uniqueDramaObject(objectOf(doc.Root["ai_short_drama"])["globals"], request.Changes.Text.Key)
+	if str(g["kind"]) != "music" || str(g["name"]) != "归来" || g["music_source"] != nil || len(listOf(g["file_ids"])) != 0 {
+		t.Fatal("score readback")
+	}
+}
+
+func TestDashboardLookSaveAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	fixture := newPublicationFixture(t)
+	drama := objectOf(fixture.root["ai_short_drama"])
+	drama["globals"] = append(listOf(drama["globals"]), contentObject{"key": "lead", "name": "主角", "kind": "character", "description": "小传", "states": []any{contentObject{"key": "young", "name": "11岁", "marks": []any{}, "definition_refs": []any{}}}})
+	f, _, _, restart := setupPublicationSource(t, fixture)
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	revision := f.source.RevisionID
+	first := newID()
+	key := "look_" + strings.ReplaceAll(first, "-", "")
+	for i, edit := range []dramaTextEdit{
+		{Kind: "new_look", Key: "lead", Text: "22岁"},
+		{Kind: "look_note", Key: "lead", State: key, Text: "短发"},
+		{Kind: "state_mark", Key: "lead", State: key, Mark: "look_note", Text: "长发"},
+	} {
+		req := dramaEditRequest{ProjectID: f.source.ProjectID, ExpectedRevisionID: revision, CommitID: newID()}
+		if i == 0 {
+			req.CommitID = first
+		}
+		req.Changes.Text = edit
+		result, err := restart().dashboardDramaEdit(ctx, p, req)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		again, err := restart().dashboardDramaEdit(ctx, p, req)
+		if err != nil || result.RevisionID != again.RevisionID {
+			t.Fatal("receipt mismatch", i, err)
+		}
+		revision = result.RevisionID
+	}
+	doc, err := restart().publicationDocument(ctx, p, f.source.ProjectID, revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := uniqueDramaObject(objectOf(doc.Root["ai_short_drama"])["globals"], "lead")
+	adult := uniqueDramaObject(person["states"], key)
+	if len(listOf(person["states"])) != 2 || person["description"] != "小传" || adult["name"] != "22岁" ||
+		len(listOf(uniqueDramaObject(person["states"], "young")["marks"])) != 0 ||
+		uniqueDramaObject(adult["marks"], "look_note")["description"] != "长发" {
+		t.Fatal("look save touched another object")
+	}
 }

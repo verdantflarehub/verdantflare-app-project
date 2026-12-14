@@ -181,3 +181,94 @@ test('the create route is preserved and historical files landing reaches the pro
   assert.equal(canonicalRoute('project', '/create'), '/create')
   assert.deepEqual(legacyStudioTarget('/projects?view=files'), { appId: 'project', path: '/projects' })
 })
+
+import {creationDestinations,chooseDestination,personalDestination} from '../src/platform/project-create.ts'
+
+test('one allowed destination is automatic, multiple organizations and personal work require a choice',()=>{
+ const a={group_id:'01900000-0000-7000-8000-000000000001',name:'制片'}
+ const b={group_id:'01900000-0000-7000-8000-000000000002',name:'后期'}
+ const options=(groups:unknown[],personal=false)=>creationDestinations({creation_groups:groups,can_create_personal:personal})
+ assert.equal(chooseDestination(options([]),''),'')
+ assert.equal(chooseDestination(options([],true),''),personalDestination)
+ assert.equal(chooseDestination(options([a]),''),a.group_id)
+ assert.equal(chooseDestination(options([a,b]),''),'')
+ assert.equal(chooseDestination(options([a],true),''),'')
+ assert.equal(chooseDestination(options([a,b]),b.group_id),b.group_id)
+ assert.equal(chooseDestination(options([a]),b.group_id),'')
+ assert.equal(chooseDestination(options([a]),personalDestination),'')
+ assert.throws(()=>options([a,a]))
+ assert.throws(()=>options([{...b,group_id:'personal'}]))
+ assert.throws(()=>creationDestinations({creation_groups:[a],can_create_personal:'true'}))
+})
+
+import {renderer} from './vue-render.ts'
+test('general creation never defaults to a character archive, role creation stays inside a work',async t=>{
+  const f=fixture()
+  const old=Object.getOwnPropertyDescriptor(globalThis,'window')
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{localStorage:f.storage}})
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'window',old);else Reflect.deleteProperty(globalThis,'window')})
+  const render=renderer()
+  const form=await render.render('pages/CreateProjectPage.vue',{},'/create?category=character')
+  assert.match(form,/请选择作品类型/)
+  assert.match(form,/短剧制作/)
+  assert.doesNotMatch(form,/角色设计|value="character"|music-mv/)
+  const role=await render.render('pages/CreateProjectPage.vue',{modal:true,initialCategory:'character',returnToCaller:true},'/projects')
+  assert.match(role,/角色设计/)
+  assert.doesNotMatch(role,/短剧制作/)
+})
+test('membership removed while entering a project name cannot silently transfer it to the remaining group',async t=>{
+  const f=fixture()
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'document')
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{activeElement:null}})
+  t.after(()=>{if(prior)Object.defineProperty(globalThis,'document',prior);else Reflect.deleteProperty(globalThis,'document')})
+  const old=Object.getOwnPropertyDescriptor(globalThis,'window')
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{localStorage:f.storage}})
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'window',old);else Reflect.deleteProperty(globalThis,'window')})
+  const a={group_id:id(51),name:'美术'},b={group_id:id(52),name:'制作'}
+  let groups=[a,b]
+  const sent:any[]=[]
+  const view=renderer({request:async(args:any)=>{
+    if(args.path==='/api/v1/project/list'){
+      assert.deepEqual(args.body,{include_creation_groups:true,limit:1})
+      return {status:200,data:{creation_groups:groups,can_create_personal:false}}
+    }
+    sent.push(args)
+    return {status:503,data:{}}
+  }})
+  const form=await view.mount('pages/CreateProjectPage.vue',{modal:true,initialCategory:'ai_short_drama'},'/projects',{routerView:true})
+  t.after(()=>form.unmount())
+  await form.fill('project-name','朝暮')
+  await form.submit('submit-project')
+  assert.equal(sent.length,0)
+  await form.change('creation-destination',a.group_id)
+  groups=[b]
+  await form.submit('submit-project')
+  assert.equal(sent.length,0)
+  assert.match(form.html(),/原归属的建项权限已变化/)
+  assert.equal(f.records.size,0)
+  await form.change('creation-destination',b.group_id)
+  await form.submit('submit-project')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].body.group_id,b.group_id)
+  assert.equal(sent[0].body.name,'朝暮')
+  assert.match(form.html(),/原创建|恢复/)
+})
+
+test('lost creation receipt always keeps the original group and immutable request',async()=>{
+  const f=fixture()
+  const creator=createProjectCreator(f.sdk,f.storage)
+  const group_id=id(82)
+  await creator.begin({...input,group_id})
+  f.lose()
+  await assert.rejects(creator.submit(),/Lost response/)
+  const original=creator.pending()!
+  creator.dispose()
+  const reopened=createProjectCreator(f.sdk,f.storage)
+  assert.deepEqual(reopened.pending(),original)
+  assert.equal((await reopened.submit()).state,'committed')
+  assert.equal((await reopened.status()).state,'committed')
+  assert.equal(f.calls[0].body.group_id,group_id)
+  assert.deepEqual(f.calls[1].body,f.calls[0].body)
+  assert.equal(f.creates.size,1)
+  reopened.dispose()
+})

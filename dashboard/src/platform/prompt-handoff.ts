@@ -1,7 +1,7 @@
 import type { AppSDK } from './types.ts'
 import type { RecoveryStorage } from './asset-import.ts'
 import { createAssetImport, ImportError, commitID } from './asset-import.ts'
-import { createProjectCreator, createCategories, createRequestHash, createError, type CreateResult } from './project-create.ts'
+import { createProjectCreator, createCategories, workCategories, createRequestHash, createError, type CreateResult } from './project-create.ts'
 import { createReadClient } from './client.ts'
 import { promptReviewContext } from './prompt-review-context.ts'
 import { downloadPromptSource } from './prompt-source-download.ts'
@@ -81,7 +81,7 @@ export function promptEntry(selection:PromptSelection,goal:string):string{
  if(new TextEncoder().encode(body).length>900*1024)fail('提示词配置超出项目初始文档大小，请拆分后交接。')
  return body
 }
-interface HandoffRecord{schemaVersion:1;source:PromptSource;name:string;category:string;entry:string;created?:CreateResult;result?:CreateResult}
+interface HandoffRecord{schemaVersion:1;group_id?:string;commit_id?:string;source:PromptSource;name:string;category:string;entry:string;created?:CreateResult;result?:CreateResult}
 const purpose='world_prompt_creation'
 export function createPromptProject(sdk:AppSDK,storage:RecoveryStorage,source:PromptSource){
  source=parsePromptSource(source)
@@ -98,6 +98,8 @@ export function createPromptProject(sdk:AppSDK,storage:RecoveryStorage,source:Pr
   if(!raw)return
   if(raw.length>1024*1024)fail('交接恢复记录过大。')
   const r=object(JSON.parse(raw));if(r.schemaVersion!==1||!same(parsePromptSource(object(r.source)),source)||!text(r.name,256)||!createCategories.some(c=>c.key===r.category)||!text(r.entry,1024*1024))fail('交接恢复记录不完整。')
+  for(const k of ['group_id','commit_id'])if(k in r && (typeof r[k]!=='string'||!uuid.test(r[k])))fail('原项目归属或提交号不完整。')
+  if(r.group_id&&!r.commit_id)fail('组织项目缺少原提交号。')
   for(const k of ['created','result'])if(r[k]!==undefined){const v=object(r[k]);if(typeof v.project_id!=='string'||typeof v.revision_id!=='string'||!uuid.test(v.project_id)||!uuid.test(v.revision_id))fail()}
   if(r.result&&(!r.created||object(r.result).project_id!==object(r.created).project_id))fail()
   return r as unknown as HandoffRecord
@@ -123,10 +125,10 @@ export function createPromptProject(sdk:AppSDK,storage:RecoveryStorage,source:Pr
   live();if(!record||!same(read(),record))fail('未找到一致的交接恢复记录。')
   if(record.result){await verify(record.result);return clone(record.result)}
   if(!record.created){
-   const input={name:record.name,category:record.category,entry_path:'world-prompt-input.md',entry_text:record.entry}
-   if(!creator.pending())await creator.begin(input)
+   const input={name:record.name,category:record.category,entry_path:'world-prompt-input.md',entry_text:record.entry,...(record.group_id?{group_id:record.group_id}:{})}
+   if(!creator.pending())await creator.begin(input,record.commit_id)
    const pending=creator.pending()!
-   if(pending.request.name!==input.name||pending.request.category!==input.category||pending.request.entry_path!==input.entry_path||pending.request.entry_text!==input.entry_text)fail('还有其他项目创建待恢复，未覆盖原记录。')
+   if((record.commit_id && pending.request.commit_id!==record.commit_id)||pending.request.group_id!==record.group_id||pending.request.name!==input.name||pending.request.category!==input.category||pending.request.entry_path!==input.entry_path||pending.request.entry_text!==input.entry_text)fail('还有其他项目创建待恢复，未覆盖原记录。')
    const created=await creator.submit();if(created.state!=='committed'||!created.result)fail('项目创建尚未确认，请恢复原操作。')
    save({...record,created:created.result})
   }
@@ -147,18 +149,19 @@ export function createPromptProject(sdk:AppSDK,storage:RecoveryStorage,source:Pr
   return clone(result)
  }
  async function resume(){if(working)fail('交接正在执行。');working=true;try{return await run()}finally{working=false}}
- async function begin(selection:PromptSelection,name:string,category:string,goal:string){
+ async function begin(selection:PromptSelection,name:string,category:string,goal:string,groupID=''){
   live();if(working||record||read())fail('请先恢复已有交接。')
-  if(!same(parsePromptSource(selection.source),source)||!text(name.trim(),256)||!createCategories.some(c=>c.key===category))fail('请填写项目名称并选择类型。')
+  if(!same(parsePromptSource(selection.source),source)||!text(name.trim(),256)||!workCategories.some(c=>c.key===category))fail('请填写项目名称并选择类型。')
   if(creator.pending())fail('还有其他项目创建待恢复，未覆盖原记录。')
   if(importer.pending())fail('此资产还有其他引用待恢复，未覆盖原记录。')
   working=true
   try{
    const entry=promptEntry(selection,goal)
-   // Validate the exact escaped request before journaling; this ID is never submitted.
-   try{await createRequestHash({commit_id:commitID(),name:name.trim(),category,entry_path:'world-prompt-input.md',entry_text:entry})}catch(error){fail(createError(error))}
+   // Persist the same identity and destination before the creator writes its own journal.
+   const binding={commit_id:commitID(),...(groupID?{group_id:groupID}:{})}
+   try{await createRequestHash({...binding,name:name.trim(),category,entry_path:'world-prompt-input.md',entry_text:entry})}catch(error){fail(createError(error))}
    live();if(read()||creator.pending()||importer.pending())fail('其他交接操作已开始，请先恢复原记录。')
-   save({schemaVersion:1,source,name:name.trim(),category,entry})
+   save({schemaVersion:1,source,name:name.trim(),category,entry,...binding})
    return await run()
   }finally{working=false}
  }
@@ -168,7 +171,7 @@ export function createPromptProject(sdk:AppSDK,storage:RecoveryStorage,source:Pr
   try{
    await verify(record.result)
    const cp=creator.pending()
-   if(cp&&cp.request.entry_text===record.entry&&cp.result?.project_id===record.created?.project_id){await creator.submit();await creator.clearTerminal()}
+   if(cp&&(!record.commit_id||cp.request.commit_id===record.commit_id)&&cp.request.group_id===record.group_id&&cp.request.entry_text===record.entry&&cp.result?.project_id===record.created?.project_id){await creator.submit();await creator.clearTerminal()}
    const ip=importer.pending()
    if(ip&&ip.request.project_id===record.created?.project_id&&ip.request.purpose===purpose){const status=await importer.status();if(status.state!=='committed')fail('引用结果尚未确认。');importer.clearTerminal()}
    return clone(record.result)

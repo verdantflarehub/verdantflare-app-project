@@ -150,8 +150,11 @@ test('common lists and object details use the fixed manifest and reject absent r
   assert.match(missingFile, /文件不在当前项目修订/)
   const runs = await render.render('components/ProjectShared.vue', { reader, tab: 'runs' })
   assert.match(runs, /native-run/)
+  assert.match(runs,/视频制作/)
+  assert.doesNotMatch(runs.replace(/<[^>]*>/g,''),/native-run|MCP Token/)
   const run = await render.render('components/ProjectShared.vue', { reader, tab: 'runs' }, '/projects?run=video:native-run')
-  assert.match(run, /原生服务查询/)
+  assert.match(run, /制作进度/)
+  assert.match(run, /视频制作/)
   const reference = await render.render('components/ProjectShared.vue', { reader, tab: 'references' }, `/projects?reference=${id(50)}:${id(51)}:${encodeURIComponent('角色身份')}`)
   assert.match(reference, /角色身份/); assert(reference.includes(id(51)))
   const missingReference = await render.render('components/ProjectShared.vue', { reader, tab: 'references' }, '/projects?reference=missing')
@@ -206,7 +209,8 @@ test('interaction physics tokens, honest audio placeholder, lightbox affine zoom
   const render = renderer(), reader = dramaReader()
   reader.project.manifest.run_refs = [{ service_id: 'video', run_id: 'native-run' }] as never
   const runsHtml = await render.render('components/ProjectShared.vue', { reader, tab: 'runs' })
-  assert.match(runsHtml, /MCP Token 即调用授权/)
+  assert.match(runsHtml, /制作进度/)
+  assert.doesNotMatch(runsHtml, /MCP Token/)
   const css = render.css()
   for (const token of ['--vf-hairline-outer', '--vf-hairline-inner', '--vf-shadow-card', '--vf-shadow-card-hover', '--vf-ease-spring', '--vf-ease-out', '--vf-shimmer', 'tabular-nums']) {
     assert(css.includes(token), `expected ${token} in compiled CSS`)
@@ -412,8 +416,8 @@ test('location and setup details enforce single h1 ownership, 7-level setup brea
   assert.match(emptySetHtml, /data-testid="location-spec-panel"/)
   assert.doesNotMatch(emptySetHtml, /\bclass="set-layer-grid\b/)
   assert.match(emptySetHtml, /data-testid="location-download-package"/)
-  assert.match(emptySetHtml, /下载片场包/)
-  assert.doesNotMatch(emptySetHtml, /准备下载片场包/)
+  assert.match(emptySetHtml, /下载场景模型/)
+  assert.doesNotMatch(emptySetHtml, /下载片场包/)
   assert.doesNotMatch(emptySetHtml, /globals\[kind=location\]|setups\[\]|污损或破损标记/)
   assert.equal(emptySetHtml.split(location.description).length - 1, 1, 'material.description must appear once without duplication')
   assert.match(emptySetHtml, /aria-expanded="false"[^>]*>[\s\S]*?场景状态与空间规范 · spec/)
@@ -456,6 +460,41 @@ test('location and setup details enforce single h1 ownership, 7-level setup brea
   for (const crumb of ['项目管理', '短剧制作', '短剧页面测试', '场景', location.name, '白昼·完整片场', 'S03 · 广场比武']) {
     assert(setupDetailHtml.includes(crumb), `expected 7-level setup breadcrumb segment: ${crumb}`)
   }
+
+  const navigation: { path:string; signal:AbortSignal }[] = []
+  const client = renderer({capability:async (name,target,{signal})=>{
+    assert.equal(name, 'navigation.openApp')
+    navigation.push({path:(target as {path:string}).path,signal})
+    await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))
+  }})
+  const openSetup = () => client.mount('pages/ProjectBrowser.vue', { testReader: {...fullReader, dispose() {}} as never },
+    `/ai_short_drama/${id(1)}/materials/location/${location.key}/day_full/setups/s03_whip`)
+  const opened = await openSetup()
+  await opened.click('setup-open-viewer')
+  assert.equal(navigation[0].path, '/?project='+id(1)+'&revision='+id(2)+'&set=juxianzhuang&cam=C1')
+  client.lifecycle('hidden')
+  assert.equal(navigation[0].signal.aborted,true)
+  await opened.settle()
+  opened.unmount()
+  const nextSetup = await openSetup()
+  await nextSetup.click('setup-open-viewer')
+  nextSetup.unmount()
+  assert.equal(navigation[1].signal.aborted,true)
+
+  // A missing explicit setup must not download an unrelated model from this revision.
+  location.setups[0].set_package_id = 'absent'
+  const missingSetup = await render.render(
+    'pages/ProjectBrowser.vue',
+    { testReader: fullReader as never },
+    `/ai_short_drama/${id(1)}/materials/location/${location.key}/day_full/setups/s03_whip`,
+  )
+  assert.doesNotMatch(missingSetup, /data-testid="setup-download-package"/)
+  const unavailable = await openSetup()
+  await unavailable.click('setup-open-viewer')
+  assert.match(unavailable.html(),/请核对固定片场包和机位/)
+  assert.equal(navigation.length,2)
+  unavailable.unmount()
+  location.setups[0].set_package_id = null
 
   // 3. Category list views do not duplicate h2 section headings under ProjectBrowser h1
   const categoryListHtml = await render.render(
@@ -524,4 +563,251 @@ test('character extension detail breadcrumb clears item and strips revision when
   // T3.3: the extensions tab is the character_cards flat gallery; cards load from the server after mount.
   assert.match(listHtml, /data-testid="character-gallery"/)
   assert.match(listHtml, /data-testid="new-album"[^>]*>新建写真集</)
+})
+
+test('biography stays in the script reader and only an editable current object has an MCP entry', async () => {
+  const render = renderer(), reader = dramaReader()
+  const person = reader.content.ai_short_drama!.globals.find(g => g.kind === 'character')!
+  const base = '/ai_short_drama/' + reader.project.project_id
+  const view = (tab: string, path: string) => render.render('components/drama/ShortDramaProject.vue',{reader,tab},base + path)
+  const bio = () => view('script','/script/character/' + person.key)
+  Object.assign(reader.project, {can_write:true})
+  assert.doesNotMatch(await bio(), /MCP 对话/)
+  Object.assign(reader.project, {head_revision_id:reader.project.revision_id, can_write:false})
+  assert.doesNotMatch(await bio(), /MCP 对话/)
+  Object.assign(reader.project, {can_write:true})
+  const html = await bio()
+  assert.match(html,/人物目录/)
+  assert.match(html,/人物造型/)
+  assert.match(html,/MCP 对话/)
+  assert.doesNotMatch(await view('overview','/overview'),/MCP 对话/)
+  assert.doesNotMatch(await view('script','/script/character'),/MCP 对话/)
+  assert.doesNotMatch(await view('script','/script/character/missing'),/MCP 对话/)
+  assert.doesNotMatch(await view('production','/production/shots'),/MCP 对话/)
+})
+
+test('manual delivery is available only on a writable current delivery list',async()=>{
+  const render=renderer(),reader=dramaReader()
+  const page=()=>render.render('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery')
+  assert.doesNotMatch(await page(),/选择文件上传/)
+  Object.assign(reader.project,{can_write:true,head_revision_id:reader.project.revision_id})
+  const html=await page()
+  assert.match(html,/选择文件上传/)
+  assert.match(html,/后期工程/)
+  assert.doesNotMatch(html,/送审|MCP 对话/)
+  Object.assign(reader.project,{can_write:false})
+  assert.doesNotMatch(await page(),/选择文件上传/)
+})
+
+test('an uploaded project file offers the original without a preview, selection or review gate',async()=>{
+ const reader=dramaReader(),file=reader.project.manifest.files[0]
+ const key='upload_'+id(9).replaceAll('-','')
+ Object.assign(file,{role:'deliverable',path:'deliverables/project/'+id(9)+'/剪辑工程.prproj'})
+ reader.content.ai_short_drama!.deliverables.push({key,title:'剪辑工程.prproj',description:null,episode_key:null,file_ids:[file.file_id],review:{state:'unreviewed',record_file_id:null},versions:[],selected_version_key:null,delivery_record_file_ids:[]})
+ const html=await renderer().render('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery/'+key)
+ assert.match(html,/下载原件/)
+ assert.match(html,/后期工程/)
+ assert.doesNotMatch(html,/准备下载|待审核|送审|查看交付包与回执|MCP 对话/)
+})
+
+test('explicit original export checks the current file and ignores a late response after leaving the delivery',async t=>{
+ const reader=dramaReader(),file=reader.project.manifest.files[0], name='剪辑工程.prproj'
+ const key='upload_'+id(9).replaceAll('-','')
+ Object.assign(file,{role:'deliverable',path:'deliverables/project/'+id(9)+'/'+name})
+ reader.content.ai_short_drama!.deliverables.push({key,title:name,description:null,episode_key:null,file_ids:[file.file_id],review:{state:'unreviewed',record_file_id:null},versions:[],selected_version_key:null,delivery_record_file_ids:[]})
+ const clicks:string[]=[]
+ const doc={body:{appendChild(){}},createElement:()=>({download:'',click(){clicks.push(this.download)},remove(){}})}
+ for(const [k,value] of Object.entries({document:doc,location:{origin:'https://studio.test'}})){
+  const saved=Object.getOwnPropertyDescriptor(globalThis,k)
+  Object.defineProperty(globalThis,k,{value,configurable:true})
+  t.after(()=>{if(saved)Object.defineProperty(globalThis,k,saved);else Reflect.deleteProperty(globalThis,k)})
+ }
+ const descriptor={content_path:'/studio/media/'+'a'.repeat(64)+'/'+'b'.repeat(64)+'/original-v1'}
+ let resolve!:()=>void
+ const wait=new Promise<void>(done=>{resolve=done})
+ let count=0
+ Object.assign(reader,{file:()=>file,downloadOriginal:async(id:string)=>{
+  assert.equal(id,file.file_id)
+  count++
+  if(count===2)await wait
+  return descriptor
+ }})
+ const page=await renderer().mount('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery/'+key)
+ try{
+  await page.click('download-original')
+  assert.deepEqual(clicks,[name])
+  await page.click('download-original')
+  await page.navigate('/ai_short_drama/'+reader.projectID+'/delivery')
+  resolve()
+  await page.settle()
+  assert.equal(count,2)
+  assert.deepEqual(clicks,[name])
+ }finally{resolve();page.unmount()}
+})
+
+test('original manuscript opens its own local editor from the expanded script and respects read-only access',async t=>{
+  const data=new Map<string,string>()
+  const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v),removeItem:(k:string)=>data.delete(k)}
+  for(const [key,value] of Object.entries({window:{localStorage:storage,sessionStorage:storage},document:{activeElement:null}})){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{configurable:true,value})
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else Reflect.deleteProperty(globalThis,key)})
+  }
+  const reader=dramaReader(),file=reader.project.manifest.files[0]
+  const calls:string[]=[]
+  let status=200
+  Object.assign(reader.project,{can_write:true,head_revision_id:reader.project.revision_id})
+  Object.assign(file,{role:'script'})
+  reader.content.ai_short_drama!.script_file_id=file.file_id
+  reader.document=async()=>({text:'第一场\n灯光渐暗。',mime:'text/markdown'})
+  const render=renderer({request:async args=>{
+    calls.push(args.path)
+    return {status,data:{project_id:reader.projectID,revision_id:reader.project.revision_id,available:false}}
+  }})
+  const path='/ai_short_drama/'+reader.projectID+'/script/script'
+  const mount=()=>render.mount('components/drama/ShortDramaProject.vue',{reader,tab:'script'},path)
+  const page=await mount()
+  await page.click('read-source')
+  await page.click('edit-source')
+  await page.click('direct-text')
+  await page.fill('manual-draft','第一场\n灯光熄灭。')
+  await page.click('preview-text')
+  assert.match(page.html(),/灯光熄灭/)
+  assert.match(page.html(),/采用到当前对象/)
+  assert.equal(calls.length,1)
+  await page.click('toggle-text')
+  status=403
+  await page.click('edit-source')
+  assert.doesNotMatch(page.html(),/edit-source|采用到当前对象|MCP 对话/)
+  assert.match(page.html(),/重新打开项目/)
+  page.unmount()
+  Object.assign(reader.project,{can_write:false})
+  const locked=await mount()
+  assert.doesNotMatch(locked.html(),/MCP 对话|read-source|edit-source/)
+  locked.unmount()
+})
+
+test('drama overview shows only the caller’s current grants, no delete or redundant back button',async()=>{
+  const view=renderer(), reader=dramaReader()
+  const page=()=>view.render('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+reader.projectID+'/overview')
+  Object.assign(reader.project,{head_revision_id:reader.project.revision_id,can_write:true,can_delete:true,access_sources:[{kind:'ownership',role:'owner'}]})
+  const owner=await page()
+  assert.match(owner,/我的权限 · 所有者/)
+  assert.doesNotMatch(owner,/删除项目|返回上一页|MCP 对话/)
+  Object.assign(reader.project,{can_delete:false,access_sources:[{kind:'direct',role:'reader'},{kind:'group',role:'editor',name:'后期组'}]})
+  const editor=await page()
+  assert.match(editor,/直接邀请 · 可查看/)
+  assert.match(editor,/后期组 · 可编辑/)
+  assert.match(editor,/我的权限 · 可编辑/)
+  Object.assign(reader.project,{can_write:false})
+  const readerPage=await page()
+  assert.doesNotMatch(readerPage,/后期组 · 可编辑|删除项目|重命名/)
+  assert.match(readerPage,/我的权限 · 可查看/)
+  Object.assign(reader.project,{access_sources:undefined})
+  assert.match(await page(),/未返回授权来源/)
+})
+
+function lookReader() {
+  const reader = dramaReader()
+  Object.assign(reader.project, {can_write:true, head_revision_id:reader.project.revision_id})
+  const owner = reader.content.ai_short_drama!.globals[0]
+  Object.assign(owner,{kind:'character',key:'lead',name:'主角',description:'人物经历',versions:[],selected_versions:[],
+    states:['young','adult'].map((key,i)=>({key,name:i?'22岁':'11岁',definition_refs:[],marks:[]}))
+  })
+  return {reader, owner, base:'/ai_short_drama/'+reader.projectID}
+}
+
+test('current material state exposes only scoped edits across the six preparation menus',async()=>{
+  const view = renderer()
+  for (const tab of ['character','wardrobe','prop','location','sound','music']) {
+    const {reader,owner,base} = lookReader()
+    Object.assign(owner,{kind:tab})
+    const render=(suffix:string)=>view.render('components/drama/ShortDramaProject.vue',{reader,tab},base+'/materials/'+tab+'/lead/'+suffix)
+    assert.match(await render('young'),/MCP 对话/,tab)
+    assert.doesNotMatch(await render('missing'),/MCP 对话/)
+    assert.doesNotMatch(await render('adult?version=old'),/MCP 对话/)
+    reader.project.head_revision_id=id(4)
+    assert.doesNotMatch(await render('young'),/MCP 对话/)
+    Object.assign(reader.project,{can_write:false,head_revision_id:reader.project.revision_id})
+    assert.doesNotMatch(await render('young'),/MCP 对话/)
+  }
+})
+
+test('new look and switching ages keep local edits separate even if a text service is advertised', async t=>{
+  const data=new Map<string,string>()
+  const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v),removeItem:(k:string)=>data.delete(k)}
+  for(const [key,value] of Object.entries({window:{localStorage:storage,sessionStorage:storage},document:{activeElement:null,addEventListener(){},removeEventListener(){}}})){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{configurable:true,value})
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else Reflect.deleteProperty(globalThis,key)})
+  }
+  const {reader,base}=lookReader(), calls:string[]=[]
+  const view=renderer({request:async args=>{
+    calls.push(args.path)
+    return {status:200,data:{project_id:reader.projectID,revision_id:reader.project.revision_id,available:true}}
+  }})
+  const component='components/drama/ShortDramaProject.vue'
+  const bio=await view.mount(component,{reader,tab:'script'},base+'/script/character/lead')
+  await bio.click('add-look')
+  await bio.fill('manual-draft','11岁')
+  await bio.click('preview-text')
+  assert.match(bio.html(),/名称已存在/)
+  await bio.fill('manual-draft','17岁')
+  await bio.click('preview-text')
+  assert.match(bio.html(),/采用到当前对象/)
+  bio.unmount()
+  const path=base+'/materials/character/lead'
+  const page=await view.mount(component,{reader,tab:'character'},path)
+  assert.match(page.router.currentRoute.value.path,/lead\/young$/)
+  await page.click('toggle-text')
+  await page.fill('edit-object','1')
+  await page.fill('request-draft','改为：双辫')
+  await page.click('preview-text')
+  assert.match(page.html(),/双辫/)
+  assert.doesNotMatch(page.html(),/小传摘要|发送至已配置/)
+  await page.navigate(path+'/adult')
+  await page.click('toggle-text')
+  await page.fill('edit-object','1')
+  await page.click('preview-text')
+  assert.doesNotMatch(page.html(),/双辫|采用到当前对象/)
+  await page.navigate(path+'/young')
+  await page.click('toggle-text')
+  await page.fill('edit-object','1')
+  await page.click('preview-text')
+  assert.match(page.html(),/双辫/)
+  page.unmount()
+  assert.deepEqual(calls,Array(4).fill('/api/v1/project/drama_rewrite_available'))
+})
+
+test('overview offers eight labeled graphic links with actual counts and no full-page dialog',async()=>{
+  const reader=dramaReader()
+  const html=await renderer().render('components/drama/ShortDramaProject.vue',{reader,tab:'overview'},'/ai_short_drama/'+reader.projectID+'/overview')
+  const grid=html.split('class="document-grid"')[1].split('</div>')[0]
+  assert.equal((grid.match(/<svg/g)||[]).length,8)
+  assert.equal((grid.match(/section-count/g)||[]).length,8)
+  assert.match(grid,/script\/character/)
+  assert.match(grid,/materials\/wardrobe/)
+  assert.doesNotMatch(html,/doc-symbol|MCP 对话/)
+})
+
+test('approved production navigation opens eight distinct stages and preserves access to nested menus',async()=>{
+  const view=renderer(),reader=dramaReader()
+  const base='/ai_short_drama/'+reader.projectID
+  const render=(url:string)=>view.render('pages/ProjectBrowser.vue',{testReader:reader},url)
+  const page=await render(base)
+  const nav=page.split('aria-label="短剧制作阶段"')[1].split('</nav>')[0]
+  const paths=Array.from(nav.matchAll(/href="([^"]+)"/g),m=>m[1])
+  assert.equal(new Set(paths).size,8)
+  assert.equal((nav.match(/<svg/g)||[]).length,8)
+  for(const path of paths) {
+    const stage=await render(path)
+    const current=stage.split('aria-label="短剧制作阶段"')[1].split('</nav>')[0]
+    assert.equal((current.match(/aria-current="step"/g)||[]).length,1)
+    if(path!==base)assert.ok(stage.includes('href="'+base+'"'))
+    if(path.endsWith('/editing'))assert.match(stage,/剪辑表与后期工程/)
+    if(path.endsWith('/delivery'))assert.match(stage,/文件.*运行.*资产引用/s)
+    if(path.endsWith('/script/body'))assert.match(stage,/人物小传/)
+    if(path.endsWith('/materials/character'))assert.match(stage,/服装造型.*道具.*场景.*声音.*配乐/s)
+    if(!path.includes('/script/'))assert.doesNotMatch(stage,/MCP 对话/)
+  }
 })

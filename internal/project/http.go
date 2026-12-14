@@ -32,6 +32,11 @@ func (s *Service) HTTPHandler(serviceToken string, _ ...string) (http.Handler, e
 	return s.HTTPHandlerWithCallers(serviceToken, nil)
 }
 
+func allowPersonalCreation(primary bool, headers http.Header) bool {
+	values := headers.Values("X-VF-Group-Admin")
+	return primary && len(values) == 1 && values[0] == "1"
+}
+
 func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCaller) (http.Handler, error) {
 	if len(serviceToken) < 32 || strings.ContainsAny(serviceToken, " \r\n\t") {
 		return nil, ErrInvalid
@@ -75,6 +80,12 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		if len(origins) == 1 {
 			p.ReviewOrigin = origins[0]
 		}
+		switch r.URL.Path {
+		case "/internal/v1/project/list", "/internal/v1/project/open", "/internal/v1/project/delete", "/internal/v1/project/restore", "/internal/v1/project/lifecycle_status":
+			if allowPersonalCreation(primaryOK, r.Header) {
+				r = r.WithContext(withLifecycleAdmin(r.Context(), p))
+			}
+		}
 		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != "POST" || r.URL.RawQuery != "" || err != nil || mt != "application/json" || r.Header.Get("Content-Encoding") != "" {
 			httpError(w, p, ErrInvalid)
@@ -94,6 +105,13 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		}
 		var result any
 		switch r.URL.Path {
+		case "/internal/v1/project/collaboration":
+			var req GroupRequest
+			if !decode(&req) {
+				return
+			}
+			groups := r.Header.Values("X-VF-Group-Admin")
+			result, err = s.Collaboration(r.Context(), p, primaryOK && len(groups) == 1 && groups[0] == "1", req)
 		case "/internal/v1/project/crew_task_opinions":
 			var req CrewTaskOpinionsRequest
 			if !decode(&req) {
@@ -106,6 +124,16 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				return
 			}
 			result, err = s.CrewTaskList(r.Context(), p, req)
+		case "/internal/v1/project/dashboard_decision":
+			var req CrewRequest
+			if !decode(&req) {
+				return
+			}
+			if !req.dashboardDecision(p) {
+				err = ErrForbidden
+				break
+			}
+			result, err = s.CrewTask(r.Context(), p, req)
 		case "/internal/v1/project/crew_task":
 			var req CrewRequest
 			if !decode(&req) {
@@ -180,13 +208,23 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			if !decode(&req) {
 				return
 			}
+			if req.GroupID == "" && !allowPersonalCreation(primaryOK, r.Header) {
+				err = ErrForbidden
+				break
+			}
 			result, err = s.Create(r.Context(), p, req)
 		case "/internal/v1/project/list":
 			var req ListRequest
 			if !decode(&req) {
 				return
 			}
-			result, err = s.List(r.Context(), p, req)
+			var list ListResult
+			list, err = s.List(r.Context(), p, req)
+			if err == nil && list.CreationGroups != nil {
+				personal := allowPersonalCreation(primaryOK, r.Header)
+				list.CanCreatePersonal = &personal
+			}
+			result = list
 		case "/internal/v1/project/open":
 			var req OpenRequest
 			if !decode(&req) {
@@ -207,7 +245,71 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			if err == nil {
 				result, err = s.Commit(r.Context(), p, req)
 			}
+		case "/internal/v1/project/delivery_import":
+			var req deliveryImport
+			if !decode(&req) {
+				return
+			}
+			result, err = s.importDelivery(r.Context(), p, req)
+		case "/internal/v1/project/shot_input":
+			var req shotInput
+			if !decode(&req) {
+				return
+			}
+			result, err = s.inspectShot(r.Context(), p, req)
+		case "/internal/v1/project/run_status":
+			var req struct {
+				Project  string `json:"project_id"`
+				Revision string `json:"revision_id"`
+				Offset   int    `json:"offset"`
+			}
+			if !decode(&req) {
+				return
+			}
+			if !ValidID(req.Project) || !ValidID(req.Revision) || req.Offset < 0 {
+				err = ErrInvalid
+				break
+			}
+			var opened OpenResult
+			opened, err = s.Open(r.Context(), p, req.Project, req.Revision)
+			if err != nil {
+				break
+			}
+			refs := opened.Manifest.RunRefs
+			if req.Offset > len(refs) {
+				err = ErrInvalid
+				break
+			}
+			result = map[string]any{"project_id": req.Project, "revision_id": req.Revision, "offset": req.Offset, "total": len(refs), "items": refs[req.Offset:min(req.Offset+6, len(refs))]}
+		case "/internal/v1/project/drama_rewrite_available":
+			var req struct {
+				Project  string `json:"project_id"`
+				Revision string `json:"revision_id"`
+			}
+			if !decode(&req) {
+				return
+			}
+			if !ValidID(req.Project) || !ValidID(req.Revision) {
+				err = ErrInvalid
+				break
+			}
+			if s.db == nil {
+				err = ErrDependency
+				break
+			}
+			result, err = s.rewriteCapability(r.Context(), s.db, p, req.Project, req.Revision)
+		case "/internal/v1/project/drama_rewrite":
+			var req rewriteRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.rewriteDrama(r.Context(), p, req)
 		case "/internal/v1/project/edit":
+			var edit dramaEditRequest
+			if strictjson.Decode(bytes.NewReader(data), 1<<20, &edit) == nil && edit.Changes.Text.Kind != "" {
+				result, err = s.dashboardDramaEdit(r.Context(), p, edit)
+				break
+			}
 			var req CommitRequest
 			req, err = decodeCommit(data)
 			if err == nil {

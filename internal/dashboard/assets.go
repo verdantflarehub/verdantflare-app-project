@@ -73,7 +73,7 @@ func Load(root, version string) (*Assets, error) {
 	if strictjson.Decode(bytes.NewReader(d), 64<<10, &metadata) != nil || metadata.SchemaVersion != 1 || metadata.AppID != "project" || metadata.AppVersion != version ||
 		metadata.Dashboard.EntryRef != "dashboard/index.html" || metadata.Dashboard.Adapter != "wujie" || metadata.Dashboard.SDKMajor != 1 ||
 		metadata.Dashboard.MinimumSDKVersion != "1.1.0" ||
-		(metadata.Dashboard.AppAPIPolicyRef != "project-dashboard-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-set-review-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-character-bridge-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-character-cards-v1") || metadata.Dashboard.ArtifactDigest != "sha256:"+hash(index) {
+		(metadata.Dashboard.AppAPIPolicyRef != "project-dashboard-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-set-review-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-character-bridge-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-character-cards-v1" && metadata.Dashboard.AppAPIPolicyRef != "project-production-v1") || metadata.Dashboard.ArtifactDigest != "sha256:"+hash(index) {
 		return nil, errors.New("invalid dashboard declaration")
 	}
 	var entries struct {
@@ -142,6 +142,11 @@ func validProjectNavigation(schema int, route string, children *[]navigationChil
 	// Keep immutable four-category releases readable while accepting the
 	// current image category only at its declared path and position.
 	if len(*children) == 5 {
+		// The current directory replaces the standalone character entry.
+		// Published releases still need their exact previous child declaration.
+		if (*children)[0].EntryID == "projects" {
+			expected[0] = navigationChild{"projects", "全部项目", "/projects", "project-read", 0}
+		}
 		expected = append(expected, navigationChild{"image", "图像创作", "/image", "project-read", 4})
 	}
 	for i, child := range *children {

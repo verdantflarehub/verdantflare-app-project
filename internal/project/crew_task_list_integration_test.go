@@ -71,6 +71,78 @@ func TestCraftTaskListIsScopedAndRedacted(t *testing.T) {
 		}
 		return taskID
 	}
+	t.Run("production revision note survives resubmission", func(t *testing.T) {
+		taskID := newID()
+		actor := owner
+		actor.ReviewOrigin = "human_interactive"
+		generation := ""
+		run := func(p Principal, req CrewRequest) crewReceipt {
+			t.Helper()
+			req.TaskID, req.ProjectID, req.Generation = taskID, projectID, generation
+			if req.Event == "" {
+				req.Event = newID()
+			}
+			if p.SubjectID == worker.SubjectID {
+				req.LeaseToken = token
+			}
+			result, e := svc.CrewTask(ctx, p, req)
+			if e != nil {
+				t.Fatal(req.Action, e)
+			}
+			return result.(crewReceipt)
+		}
+		generation = run(owner, CrewRequest{Action: "dispatch", Assignment: &CrewAssignment{
+			LeaseSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(token))), Worker: worker.SubjectID, Collector: collector.SubjectID,
+			Revision: created.RevisionID, Kind: "crew", Brief: "核对镜头", TargetKind: "shot", TargetKey: "s1", EpisodeKey: "e1", SceneKey: "c1",
+			Inputs: []CrewFile{}, Human: true, Budget: 60}}).Generation
+		run(worker, CrewRequest{Action: "claim"})
+		file := created.Manifest.Files[0]
+		submit := func(sub CrewSubmission) string {
+			return run(worker, CrewRequest{Action: "submit", Submission: &sub}).Event
+		}
+		propose := func() string {
+			event := submit(CrewSubmission{Kind: "candidate", File: &CrewFile{FileID: file.ID, VersionID: file.Content.VersionID}})
+			submit(CrewSubmission{Kind: "qc", Candidate: event, Note: "通过", Verdict: "pass"})
+			return event
+		}
+		first := propose()
+		req := CrewRequest{Action: "revise", ExpectedRevision: created.RevisionID, Event: newID(), Submission: &CrewSubmission{Kind: "revision", Candidate: first, Note: "缩短片尾"}}
+		run(actor, req)
+		submit(CrewSubmission{Kind: "progress", Note: "调整中"})
+		next := propose()
+		run(actor, req)
+		list, e := svc.CrewTaskList(ctx, actor, CrewTaskListRequest{ProjectID: projectID, IncludeProduction: true})
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, row := range list.(map[string]any)["items"].([]CrewTaskSummary) {
+			if row.TaskID != taskID {
+				continue
+			}
+			if row.CandidateID != next || row.LastRevisionNote != "缩短片尾" || row.LastRevisionAt == nil || row.Progress != "调整中" || row.Opinion != nil || row.ProductionRevision != created.RevisionID {
+				t.Fatal("lost current generation feedback or candidate")
+			}
+			if run(actor, CrewRequest{Action: "select", ExpectedRevision: created.RevisionID, Submission: &CrewSubmission{Kind: "selection", Candidate: next}}).Phase != "selected" {
+				t.Fatal("selection")
+			}
+			latest, e := svc.CrewTaskList(ctx, actor, CrewTaskListRequest{ProjectID: projectID, IncludeProduction: true})
+			if e != nil {
+				t.Fatal(e)
+			}
+			for _, adopted := range latest.(map[string]any)["items"].([]CrewTaskSummary) {
+				if adopted.TaskID != taskID {
+					continue
+				}
+				if adopted.SelectedID != next || adopted.SelectedFile == nil || adopted.SelectedFile.FileID != file.ID || adopted.CandidateID != "" || adopted.Phase != "selected" {
+					t.Fatal("selection did not survive reopening")
+				}
+				return
+			}
+			t.Fatal("selection missing")
+		}
+		t.Fatal("missing production task")
+	})
+
 	firstTaskID := makeTask("S02")
 	makeTask("S03")
 	first, err := svc.CrewTaskList(ctx, owner, CrewTaskListRequest{ProjectID: projectID, Limit: 1})

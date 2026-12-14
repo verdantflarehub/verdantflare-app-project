@@ -24,7 +24,7 @@ function memoryOps() {
   const remove = (child: Node) => { const parent = child.parent; if (parent) { parent.children.splice(parent.children.indexOf(child), 1); child.parent = undefined } }
   return {
     // Element refs may call common DOM methods during mount/unmount (e.g. dialog.close()); keep them inert.
-    createElement: (tag: string) => Object.assign(node(tag), { options: [], selectedIndex: -1, value: '', close() {}, showModal() {}, focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }),
+    createElement: (tag: string) => Object.assign(node(tag), { options: [], selectedIndex: -1, value: '', close() {}, showModal() {}, querySelector(this:Node, tag:string) { return this.children.find(el=>el.tag===tag) ?? null }, pause() {}, focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }),
     createText: (text: string) => node('#text', text),
     createComment: (text: string) => node('#comment', text),
     setText: (n: Node, text: string) => { n.text = text },
@@ -48,10 +48,13 @@ function serialize(n: Node): string {
   return `<${n.tag}${attrs}>${inner}</${n.tag}>`
 }
 
-export function renderer(options: { read?: HostRead; scroll?: { get: () => number; restore: (top: number) => void } } = {}) {
+export function renderer(options: { capability?: (name:string,target:unknown,options:{signal:AbortSignal})=>Promise<unknown>; request?: (args: unknown) => Promise<unknown>; read?: HostRead; scroll?: { get: () => number; restore: (top: number) => void } } = {}) {
   const cache = new Map<string, any>(), styles = new Map<string, string>()
   const pageHost = options.scroll ? { ...host, dashboardHost: { ...host.dashboardHost, getScroll: options.scroll.get, restoreScroll: options.scroll.restore } } : host
-  const hostModule = { useHost: () => pageHost, read: options.read || (() => Promise.reject(new Error('测试未提供读取。'))) }
+  const listeners = new Set<(event:string)=>void>()
+  const lifecycle = {subscribe(fn:(event:string)=>void){listeners.add(fn);return ()=>listeners.delete(fn)}}
+  const scopedHost = { ...pageHost, appSDK: { ...pageHost.appSDK, lifecycle, capabilities:{ call:options.capability }, app: { request: options.request } } }
+  const hostModule = { useHost: () => scopedHost, read: options.read || (() => Promise.reject(new Error('测试未提供读取。'))) }
   function load(filename: string, ssr = true): any {
     const cacheKey = (ssr ? 'ssr:' : 'dom:') + filename
     if (cache.has(cacheKey)) return cache.get(cacheKey)
@@ -84,6 +87,7 @@ export function renderer(options: { read?: HostRead; scroll?: { get: () => numbe
     return module.exports
   }
   return {
+    lifecycle(event:string) { for(const fn of listeners) fn(event) },
     async render(component: string, props: Record<string, unknown>, path = '/projects') {
       const view = load(resolve(frontend, 'src', component)).default
       const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
@@ -112,8 +116,27 @@ export function renderer(options: { read?: HostRead; scroll?: { get: () => numbe
         ;(target.props.onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} })
         await settle()
       }
+      async function fill(testid: string, value: string) {
+        const target = find(testid)
+        const update = target?.props['onUpdate:modelValue']
+        if (typeof update !== 'function' || target?.props.disabled) throw Error('Missing writable input: ' + testid)
+        update(value)
+        await settle(2)
+      }
+      async function change(testid:string,value:string) {
+        const el=find(testid)
+        if (!el || el.props.disabled || typeof el.props.onChange!=='function') throw Error('No enabled selector: '+testid)
+        el.props.onChange({target:{value}})
+        await settle(3)
+      }
+      async function submit(testid:string) {
+        const form=find(testid)
+        if (typeof form?.props.onSubmit!=='function') throw Error('No form: '+testid)
+        form.props.onSubmit({preventDefault(){}})
+        await settle()
+      }
       async function navigate(to: string) { await router.push(to); await settle() }
-      return { html: () => serialize(root), settle, click, navigate, unmount: () => app.unmount(), router }
+      return { html: () => serialize(root), settle, click, fill, change, submit, navigate, unmount: () => app.unmount(), router }
     },
     /** The client-mode instance of a source module, e.g. to throw the same MCPRequestError class the page checks. */
     module(path: string) { return load(resolve(frontend, 'src', path), false) },

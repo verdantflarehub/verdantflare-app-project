@@ -3,9 +3,9 @@ const keyPattern = /^[A-Za-z0-9_-]+$/
 const kinds = new Set(['character', 'wardrobe', 'prop', 'location', 'sound', 'music'])
 const scriptKinds = new Set(['character', 'location', 'wardrobe', 'prop', 'continuity', 'sound', 'music'])
 const shared = new Set(['files', 'runs', 'references'])
-const queryKeys = ['revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference'] as const
+const queryKeys = ['revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference', 'candidate', 'file', 'fileType', 'run'] as const
 
-export interface DramaQuery { revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string }
+export interface DramaQuery { revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string; candidate?: string; file?: string; fileType?: string; run?: string }
 export interface DramaView {
   projectId?: string
   review?: boolean
@@ -42,6 +42,9 @@ export function dramaQuery(params: URLSearchParams): DramaQuery {
     if (key === 'shown' && !/^\d{1,6}$/.test(value)) continue
     if (key === 'deleted' && value !== 'true') continue
     if (key === 'q' && value.length > 256) continue
+    if (key === 'run' && !/^[a-z][a-z0-9_-]{0,63}:[^\x00-\x1f\x7f]+$/.test(value)) continue
+    if (key === 'fileType' && !['image','video','audio','document','file'].includes(value)) continue
+    if (key === 'candidate' && !isDramaKey(value)) continue
     query[key] = value
   }
   const find = one(params, 'find')
@@ -79,6 +82,7 @@ export function parseDramaPath(path: string): DramaView | undefined {
 function parseScript(projectId: string, parts: string[], query: DramaQuery): DramaView {
   if (!parts.length || parts[0] === 'body' && parts.length === 1) return { projectId, tab: 'script', kind: 'script', query }
   if (parts[0] === 'body' && parts.slice(1).every(isDramaKey)) return { projectId, tab: 'script', kind: 'script', episode: parts[1], scene: parts[2], query }
+  if (parts[0] === 'character' && parts.length === 2 && isDramaKey(parts[1])) return { projectId, tab: 'script', kind: 'character', material: parts[1], query }
   if (parts[0] === 'continuity' && parts.length === 2 && isDramaKey(parts[1])) return { projectId, tab: 'continuity', kind: 'continuity', continuity: parts[1], query }
   if (parts.length === 1 && scriptKinds.has(parts[0])) return { projectId, tab: parts[0] === 'continuity' ? 'continuity' : 'script', kind: parts[0], query }
   return { projectId, tab: 'script', kind: 'script', query }
@@ -98,7 +102,9 @@ function parseMaterial(projectId: string, parts: string[], query: DramaQuery): D
 
 function parseProduction(projectId: string, parts: string[], query: DramaQuery): DramaView {
   if (parts[0] === 'spaces' && parts.length === 1) return { projectId, tab: 'production', view: 'spaces', query }
-  if (parts[0] !== 'shots' || parts.slice(1).some(part => !isDramaKey(part))) return { projectId, tab: 'production', query }
+  if (parts[0]==='editing' && parts.length===1) return {projectId,tab:'production',view:'editing',query}
+  if (!['shots','boards','quality'].includes(parts[0]) || parts.length>4 || parts.slice(1).some(part => !isDramaKey(part))) return { projectId, tab: 'production', query }
+  if (parts[0]!=='shots') return {projectId,tab:'production',view:parts[0],episode:parts[1],scene:parts[2],shot:parts[3],query}
   return { projectId, tab: 'production', episode: parts[1], scene: parts[2], shot: parts[3], query }
 }
 
@@ -108,7 +114,7 @@ function parseDelivery(projectId: string, parts: string[], query: DramaQuery): D
 }
 
 const materialTabs = new Set(['character', 'wardrobe', 'prop', 'location', 'sound', 'music'])
-const extraQueryKeys = ['file', 'fixed', 'run', 'reference', 'candidate', 'find', 'fileType'] as const
+const extraQueryKeys = ['fixed'] as const
 
 function dramaFromProjects(path: string): DramaView | undefined {
   if (!path.startsWith('/projects?') && path !== '/projects') return
@@ -142,8 +148,8 @@ export function dramaBrowserTarget(currentPath: string, change: Record<string, s
   if (('material' in change || 'state' in change) && !('setup' in change)) view.setup = undefined
   if (view.projectId && materialTabs.has(view.tab)) view.kind = view.tab
   if ('q' in change) view.query.q = change.q || undefined
-  else if (change.find) view.query.q = change.find
-  for (const key of ['revision', 'version', 'status', 'sort', 'shown', 'deleted'] as const) {
+  else if ('find' in change) view.query.q = change.find || undefined
+  for (const key of ['revision', 'version', 'status', 'sort', 'shown', 'deleted', 'file', 'fileType', 'reference', 'candidate', 'run'] as const) {
     if (key in change) view.query[key] = change[key] || undefined
   }
   if (!view.projectId) {
@@ -166,7 +172,15 @@ export function dramaBrowserTarget(currentPath: string, change: Record<string, s
 export function dramaHref(view: DramaView): string {
   const params = new URLSearchParams()
   for (const key of queryKeys) if ((key !== 'revision' || view.review) && view.query[key] && (view.review || !['state','target'].includes(key))) params.set(key, view.query[key]!)
-  if (view.tab !== 'references') params.delete('reference')
+  if (view.tab !== 'references') {
+    params.delete('reference')
+    params.delete('candidate')
+  }
+  if (view.tab !== 'files') {
+    params.delete('file')
+    params.delete('fileType')
+  }
+  if (view.tab !== 'runs') params.delete('run')
   const search = params.toString()
   return dramaPath(view) + (search ? '?' + search : '')
 }
@@ -180,9 +194,12 @@ export function dramaPath(view: DramaView): string {
   if (view.tab === 'production' && view.view === 'spaces') return `${base}/production/spaces`
   if (view.tab === 'production') {
     const parts = [view.episode, view.scene, view.shot].filter(Boolean)
-    return `${base}/production/shots${parts.length ? '/' + parts.join('/') : ''}`
+    if (view.view==='editing') return base+'/production/editing'
+    const mode=view.view==='boards'||view.view==='quality'?view.view:'shots'
+    return `${base}/production/${mode}${parts.length ? '/' + parts.join('/') : ''}`
   }
   if (view.kind === 'continuity' || view.tab === 'continuity') return view.continuity ? `${base}/script/continuity/${view.continuity}` : `${base}/script/continuity`
+  if (view.tab === 'script' && view.kind === 'character' && view.material) return `${base}/script/character/${view.material}`
   if (view.tab === 'script' && view.kind && scriptKinds.has(view.kind) && view.kind !== 'script' && !view.material) return `${base}/script/${view.kind}`
   if (view.tab === 'script' || view.kind === 'script') {
     const parts = [view.episode, view.scene].filter(Boolean)
@@ -201,14 +218,15 @@ export function dramaPath(view: DramaView): string {
 const legacyParamKeys = ['project', 'tab', 'kind', 'material', 'state', 'setup', 'episode', 'scene', 'shot', 'deliverable', 'continuity', 'lighting', 'package', 'view', 'compare', 'returnMaterial', 'find'] as const
 const savedListQueries = new Map<string, { q?: string; status?: string; focusKey?: string }>()
 
-function listMemoryKey(projectId: string | undefined, tab: string, kind?: string): string {
+function listMemoryKey(projectId: string | undefined, tab: string, kind?: string, mode?: string): string {
+  if(tab==='production') return [projectId,tab,mode||'shots'].join('|')
   const normalizedTab = kinds.has(tab) || tab === 'materials' ? `materials:${kind || tab}` : tab
   return `${projectId || 'list'}|${normalizedTab}`
 }
 
 export function rememberDramaListContext(view: DramaView, focusKey?: string) {
   if (view.material || view.shot || view.deliverable || view.continuity || view.lighting || view.package) return
-  const key = listMemoryKey(view.projectId, view.tab, view.kind)
+  const key = listMemoryKey(view.projectId, view.tab, view.kind, view.view)
   const prev = savedListQueries.get(key)
   savedListQueries.set(key, {
     q: view.query.q,
@@ -219,7 +237,7 @@ export function rememberDramaListContext(view: DramaView, focusKey?: string) {
 
 export function recalledDramaListContext(view: DramaView): { q?: string; status?: string; focusKey?: string } | undefined {
   if (view.material || view.shot || view.deliverable || view.continuity || view.lighting || view.package) return undefined
-  return savedListQueries.get(listMemoryKey(view.projectId, view.tab, view.kind))
+  return savedListQueries.get(listMemoryKey(view.projectId, view.tab, view.kind, view.view))
 }
 
 /** Old short-drama query addresses become pure paths. Other categories stay unchanged. */
@@ -272,22 +290,30 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   if (!view.projectId) return items
   const work = { label: names.work || '作品', to: { projectId: view.projectId, tab: 'overview', query: { revision: view.query.revision } } }
   items.push(work)
-  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '运行', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '配乐' }
+  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '配乐' }
   if (view.tab === 'overview') return items
   if (shared.has(view.tab)) {
-    items.push({ label: tabLabel[view.tab], to: { projectId: view.projectId, tab: view.tab, query: { revision: view.query.revision } } })
+    const filters = view.tab === 'files' ? { q: view.query.q, fileType: view.query.fileType } : {}
+    items.push({ label: tabLabel[view.tab], to: { projectId: view.projectId, tab: view.tab, query: { revision: view.query.revision, ...filters } } })
     if (names.detail) items.push({ label: names.detail, to: view })
     return items
   }
   if (view.tab === 'production') {
-    const prodRecall = recalledDramaListContext({ projectId: view.projectId, tab: 'production', query: { revision: view.query.revision } })
-    items.push({ label: '镜头制作', to: { projectId: view.projectId, tab: 'production', query: { revision: view.query.revision, q: view.query.q || prodRecall?.q, status: view.query.status || prodRecall?.status } } })
+    if(view.view==='editing'){
+      items.push({label:'剪辑',to:view})
+      return items
+    }
+    const mode=view.view==='boards'||view.view==='quality'?view.view:undefined
+    const section=mode==='boards'?'分镜设计':mode==='quality'?'质检与选用':'镜头制作'
+    const prodRecall = recalledDramaListContext({ projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), query: { revision: view.query.revision } })
+    const filters={ revision: view.query.revision, q: view.query.q || prodRecall?.q, status: view.query.status || prodRecall?.status }
+    items.push({ label: section, to: { projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), query: filters } })
     if (view.view === 'spaces') {
       items.push({ label: '场景白模与灯光', to: view })
       return items
     }
-    if ((view.episode || view.scene || view.shot) && names.episode) items.push({ label: names.episode, to: { projectId: view.projectId, tab: 'production', episode: view.episode, query: { revision: view.query.revision } } })
-    if ((view.scene || view.shot) && names.scene) items.push({ label: names.scene, to: { projectId: view.projectId, tab: 'production', episode: view.episode, scene: view.scene, query: { revision: view.query.revision } } })
+    if ((view.episode || view.scene || view.shot) && names.episode) items.push({ label: names.episode, to: { projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), episode: view.episode, query: filters } })
+    if ((view.scene || view.shot) && names.scene) items.push({ label: names.scene, to: { projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), episode: view.episode, scene: view.scene, query: filters } })
     if (view.shot && names.shot) items.push({ label: names.shot, to: { ...view, query: { revision: view.query.revision } } })
     if (view.shot && names.shot && names.version) items.push({ label: names.version, to: view })
     return items
@@ -308,7 +334,8 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   if (view.tab === 'script') {
     items.push({ label: '剧本正文', to: { projectId: view.projectId, tab: 'script', kind: 'script', query: { revision: view.query.revision } } })
     if (view.kind && view.kind !== 'script') {
-      items.push({ label: tabLabel[view.kind] || view.kind, to: view })
+      items.push({ label: view.kind === 'character' ? '人物小传' : tabLabel[view.kind] || view.kind, to: { ...view, material: undefined } })
+      if (view.material && names.material) items.push({ label: names.material, to: view })
       return items
     }
     if ((view.episode || view.scene) && names.episode) items.push({ label: names.episode, to: { projectId: view.projectId, tab: 'script', kind: 'script', episode: view.episode, query: { revision: view.query.revision } } })

@@ -32,6 +32,20 @@ func MCPTools() []MCPTool {
 	return tools
 }
 
+// EnabledMCPTools is the startup catalog shared by registration, discovery
+// and dispatch. Keep the full schema available for release compatibility tests.
+func (s *Service) EnabledMCPTools() []MCPTool {
+	tools := MCPTools()
+	if s.rewriter == nil {
+		for i, tool := range tools {
+			if tool.Name == "project.drama_rewrite" {
+				return append(tools[:i], tools[i+1:]...)
+			}
+		}
+	}
+	return tools
+}
+
 // MCPHandler shares HTTP parsing and persistent operations.
 func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 	h, e := s.HTTPHandler(token)
@@ -39,7 +53,7 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 		return nil, e
 	}
 	wanted := sha256.Sum256([]byte("Bearer " + token))
-	tools := MCPTools()
+	tools := s.EnabledMCPTools()
 	routes := map[string]string{}
 	for _, tool := range tools {
 		routes[tool.Name] = "/internal/v1/" + strings.Replace(tool.Name, ".", "/", 1)

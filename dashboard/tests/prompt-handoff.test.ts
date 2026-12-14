@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPromptProject, parsePromptSource, loadPromptSelection, promptEntry, type PromptSelection } from '../src/platform/prompt-handoff.ts'
+import { renderer } from './vue-render.ts'
 import { canonicalRoute } from '../src/platform/route-links.ts'
 import { createRequestHash } from '../src/platform/project-create.ts'
 import { requestHash } from '../src/platform/asset-import.ts'
@@ -64,6 +65,96 @@ test('source read checks exact version, hash and model revision; denied access n
 test('source text stays data and snapshot cannot claim production already executed',()=>{
  const body=promptEntry(selection,'New goal');assert.equal((body.match(/```/g)||[]).length,2)
  const data=JSON.parse(body.split('```json\n')[1].split('\n```')[0]);assert.equal(data.source_variant.prompt_text,variant.prompt_text);assert.equal(data.production_submitted,false);assert.equal(data.source_evidence_scope,'source_only')
+})
+test('organization and commit survive a lost receipt, even if the nested create record is unavailable',async()=>{
+ const f=fixture(),group=id(81)
+ let c=createPromptProject(f.sdk,f.storage,source)
+ f.lose('create')
+ await assert.rejects(c.begin(selection,'New project','image','Goal',group),/lost response/)
+ const saved=c.pending()!
+ assert.equal(saved.group_id,group)
+ assert.ok(f.operations.has(saved.commit_id!))
+ const key=[...f.records.keys()].find(k=>k.startsWith('project.create.v1:'))!
+ assert.equal(JSON.parse(f.records.get(key)!).request.group_id,group)
+ c.dispose()
+ f.records.delete(key)
+ c=createPromptProject(f.sdk,f.storage,source)
+ await c.resume()
+ assert.deepEqual(f.count(),{createCount:1,useCount:1})
+ assert.equal(JSON.parse(f.records.get(key)!).request.commit_id,saved.commit_id)
+ assert.equal(JSON.parse(f.records.get(key)!).request.group_id,group)
+ await c.finish()
+ c.dispose()
+})
+test('a matching project name and prompt cannot recover another organization’s request',async()=>{
+ const f=fixture()
+ let c=createPromptProject(f.sdk,f.storage,source)
+ f.before('create')
+ await assert.rejects(c.begin(selection,'New project','image','Goal',id(82)))
+ c.dispose()
+ const key=[...f.records.keys()].find(k=>k.startsWith('project.prompt-create.v1:'))!
+ const original=JSON.parse(f.records.get(key)!)
+ for(const change of [{group_id:id(83)},{commit_id:id(92)}]){
+  f.records.set(key,JSON.stringify({...original,...change}))
+  c=createPromptProject(f.sdk,f.storage,source)
+  await assert.rejects(c.resume(),/未覆盖原记录/)
+  assert.deepEqual(f.count(),{createCount:0,useCount:0})
+  c.dispose()
+ }
+})
+test('legacy personal handoff can resume an already journaled personal request',async()=>{
+ const f=fixture()
+ let c=createPromptProject(f.sdk,f.storage,source)
+ f.lose('create')
+ await assert.rejects(c.begin(selection,'New project','image','Goal'))
+ c.dispose()
+ const key=[...f.records.keys()].find(k=>k.startsWith('project.prompt-create.v1:'))!
+ const legacy=JSON.parse(f.records.get(key)!)
+ delete legacy.commit_id
+ f.records.set(key,JSON.stringify(legacy))
+ c=createPromptProject(f.sdk,f.storage,source)
+ await c.resume()
+ assert.deepEqual(f.count(),{createCount:1,useCount:1})
+ c.dispose()
+})
+test('prompt handoff checks destination before create and never switches organizations after withdrawal',async t=>{
+ const f=fixture()
+ const initial=Object.getOwnPropertyDescriptor(globalThis,'window')
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{localStorage:f.storage}})
+ t.after(()=>{if(initial)Object.defineProperty(globalThis,'window',initial);else Reflect.deleteProperty(globalThis,'window')})
+ const a={group_id:id(81),name:'甲组'},b={group_id:id(82),name:'乙组'}
+ let groups=[a,b]
+ const writes:any[]=[]
+ const view=renderer({capability:f.sdk.capabilities.call, request:async(req:any)=>{
+  if(req.path==='/api/v1/project/list'){
+   assert.deepEqual(req.body,{limit:1,include_creation_groups:true})
+   return {status:200,data:{can_create_personal:false,creation_groups:groups}}
+  }
+  if(req.path==='/api/v1/project/create')writes.push(req.body)
+  return f.sdk.app.request(req)
+ }})
+ const page=await view.mount('pages/CreateFromPromptPage.vue',{},'/create/from-prompt?'+new URLSearchParams(source),{routerView:true})
+ try{
+  await page.settle()
+  assert.match(page.html(),/请选择项目归属/)
+  await page.fill('prompt-category','image')
+  await page.submit('prompt-create')
+  assert.equal(writes.length,0)
+  await page.change('creation-destination',a.group_id)
+  groups=[b]
+  await page.submit('prompt-create')
+  assert.match(page.html(),/原归属的建项权限已变化/)
+  assert.equal(writes.length,0)
+  view.lifecycle('hidden');view.lifecycle('active')
+  await page.settle()
+  await page.submit('prompt-create')
+  assert.equal(writes.length,0)
+  await page.change('creation-destination',b.group_id)
+  await page.submit('prompt-create')
+  await page.settle()
+  assert.deepEqual(writes.map(x=>x.group_id),[b.group_id])
+  assert.match(page.html(),/乙组/)
+ }finally{page.unmount()}
 })
 test('creation binds asset, verifies fixed input and cleans only its own underlying journals',async()=>{
  const f=fixture(),c=createPromptProject(f.sdk,f.storage,source)

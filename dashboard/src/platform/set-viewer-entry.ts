@@ -16,11 +16,11 @@ export type ViewerLaunchOutcome = 'opened' | 'not_installed' | 'forbidden' | 'fa
 
 export function detectProjectSetPackages(files: readonly ProjectFile[] | undefined | null): DetectedSetPackage[] {
   if (!Array.isArray(files) || files.length === 0) return []
-  const byPath = new Map<string, ProjectFile>()
+  const byPath = new Map<string, ProjectFile | null>()
   for (const f of files) {
     if (f && typeof f.path === 'string' && typeof f.file_id === 'string') {
       const clean = f.path.replace(/^\/+/, '').trim()
-      if (clean) byPath.set(clean, f)
+      if (clean) byPath.set(clean, byPath.has(clean) || !f.file_id.trim() ? null : f)
     }
   }
 
@@ -32,7 +32,7 @@ export function detectProjectSetPackages(files: readonly ProjectFile[] | undefin
     if (m) {
       const setId = m[1]
       const glb = byPath.get(`sets/${setId}/scene.glb`)
-      if (glb && SET_ID_RE.test(setId) && !seen.has(setId)) {
+      if (file && glb && glb.file_id !== file.file_id && SET_ID_RE.test(setId) && !seen.has(setId)) {
         seen.add(setId)
         results.push({
           setId,
@@ -46,7 +46,8 @@ export function detectProjectSetPackages(files: readonly ProjectFile[] | undefin
 
   const rootSet = byPath.get('set.json')
   const rootGlb = byPath.get('scene.glb')
-  if (rootSet && rootGlb && !seen.has('default')) {
+  if (rootSet && rootGlb && rootSet.file_id !== rootGlb.file_id) {
+    if (seen.has('default')) return results.filter(pkg => pkg.setId !== 'default')
     results.push({
       setId: 'default',
       prefix: '',
@@ -56,6 +57,12 @@ export function detectProjectSetPackages(files: readonly ProjectFile[] | undefin
   }
 
   return results
+}
+
+// An explicit binding must never silently resolve to another location.
+export function boundSetPackage(packages: readonly DetectedSetPackage[], id?: string | null) {
+  const matches = id ? packages.filter(pkg => pkg.setId === id) : packages
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 export function findSetPackageForFile(
@@ -95,13 +102,13 @@ export function buildProjectViewerOpenTarget(params: {
     revision: revisionId,
   })
   const setId = (params.setId || '').trim()
-  if (setId && setId !== 'default' && SET_ID_RE.test(setId)) {
+  if (params.setId !== undefined && !SET_ID_RE.test(setId)) throw Error('片场标识无效。')
+  if (setId && setId !== 'default') {
     q.set('set', setId)
   }
-  const cam = (params.cameraId || 'C1').trim()
-  if (cam && SET_ID_RE.test(cam)) {
-    q.set('cam', cam)
-  }
+  const cam = (params.cameraId ?? 'C1').trim()
+  if (!SET_ID_RE.test(cam)) throw Error('片场机位无效。')
+  q.set('cam', cam)
   return {
     appId: 'viewer',
     path: `/?${q.toString()}`,

@@ -1,20 +1,27 @@
 <script setup lang="ts">
+import {manuscriptIndex} from '../../platform/manuscript'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ProjectReader, projectContentView, type DramaGlobal } from '../../platform/project-reader'
 import ProjectMedia from '../ProjectMedia.vue'
+import DramaEditPanel from './DramaEditPanel.vue'
+import type { DramaChoice } from '../../platform/drama-edit'
+import { useHost } from '../../platform/host'
 import DramaProse from './DramaProse.vue'
 import { materialPreview, dramaText } from '../../platform/drama-presentation'
 import DramaDocument from './DramaDocument.vue'
 import DramaTips from './DramaTips.vue'
+import ScoreStart from './ScoreStart.vue'
 import DramaOverview from './DramaOverview.vue'
 import DramaMaterialDetail from './DramaMaterialDetail.vue'
 import DramaShotDetail from './DramaShotDetail.vue'
+import DramaEditingView from './DramaEditingView.vue'
 import DramaDeliveryView from './DramaDeliveryView.vue'
 import DramaProductionView from './DramaProductionView.vue'
 import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
 import { dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
 
+const emit = defineEmits<{ saved: [] }>()
 const props = defineProps<{ reader: ProjectReader; tab: string; hideCrumb?: boolean }>()
 const tab = computed(() => ['character', 'wardrobe', 'prop', 'location', 'sound', 'music'].includes(props.tab) ? 'materials' : props.tab === 'continuity' ? 'script' : props.tab)
 const route = useRoute(), router = useRouter()
@@ -77,7 +84,8 @@ const scriptKinds = [
   { key: 'music', label: '配乐' },
 ]
 
-const activeKind = computed(() => material.value?.kind || (['character', 'wardrobe', 'prop', 'location', 'continuity', 'sound', 'music'].includes(props.tab) ? props.tab : q('kind')) || (tab.value === 'script' ? 'script' : 'character'))
+const biography = computed(() => tab.value === 'script' && q('kind') === 'character')
+const activeKind = computed(() => biography.value ? 'character' : material.value?.kind || (['character', 'wardrobe', 'prop', 'location', 'continuity', 'sound', 'music'].includes(props.tab) ? props.tab : q('kind')) || (tab.value === 'script' ? 'script' : 'character'))
 const rail = computed(() => tab.value === 'script' ? scriptKinds : kinds.filter(k => k.key !== 'script'))
 const railTitle = computed(() => tab.value === 'script' ? '剧本与设定' : '素材设定')
 const showRail = computed(() => false)
@@ -87,14 +95,90 @@ const filtered = computed(() => drama.value.globals.filter(g => g.kind === activ
 const continuityFiles = computed(() => new Set(drama.value.continuity.flatMap(c => [...c.reference_file_ids, ...c.definition_refs.map(r => r.file_id)])))
 const continuityEntries = computed(() => drama.value.episodes.flatMap(e => e.scenes.flatMap(s => s.shots.map(sh => ({ key: sh.key, title: sh.title, episode: e, scene: s, refs: sh.definition_refs.filter(r => continuityFiles.value.has(r.file_id) && r.anchor) })).filter(x => x.refs.length))))
 const continuityEntry = computed(() => continuityEntries.value.find(e => e.key === q('continuity')))
-const episodeShots = computed(() => episode.value?.scenes.flatMap(s => s.shots) || [])
-const human = (text?: string | null) => dramaText(text, drama.value).replace(/\*\*/g, '').replace(/^\s*\||\|\s*$/g, '').replace(/\s*\|\s*/g, ' · ').trim()
-
-const episodeCharacters = computed(() => {
-  const used = new Set(drama.value.usages.filter(u => u.target.episode_key === episode.value?.key).map(u => u.global_key))
-  for (const g of drama.value.globals) if (used.has(g.key)) for (const key of g.input_global_keys) used.add(key)
-  return drama.value.globals.filter(g => g.kind === 'character' && used.has(g.key))
+const visibleEpisodes = computed(() => q('episode') ? drama.value.episodes.filter(ep => ep.key === q('episode')) : drama.value.episodes)
+const dialogPanel=ref<InstanceType<typeof DramaEditPanel>>()
+const sources = computed(()=>manuscriptIndex(drama.value,project.value))
+const editableIds = computed(()=>new Set(editChoices.value.map(c=>c.documentId)))
+function canEditFile(id:string|null|undefined){return !!id&&!dialogPanel.value?.stale&&editableIds.value.has(id)}
+function openDocument(id:string){dialogPanel.value?.openDocument(id)}
+const editChoices = computed<DramaChoice[]>(() => {
+  const current = project.value
+  if (!current.can_write || current.revision_id !== current.head_revision_id || !props.reader.content ||
+      q('version') || q('setup') || q('lighting') || q('package') || q('continuity')) return []
+  if (biography.value && !q('state') && material.value?.kind === 'character') {
+    return [...sources.value.choice({kind:'biography',key:material.value.key},material.value.name+' · 小传原文'),
+      { target: { kind: 'material', key: material.value.key }, label: material.value.name + ' · 小传摘要', original: material.value.description || '' },
+      { target: {kind:'new_look', key:material.value.key}, label:material.value.name+' · 新增形象', original:'' }]
+  }
+  if (material.value && tab.value === 'materials' && material.value.kind === props.tab) {
+    const owner = material.value
+    const key = owner.key
+    if (!owner.states.length && !q('state'))
+      return [{target: {kind:'material', key}, label:owner.name, original:owner.description || ''}]
+    const currentState = state.value
+    if (!currentState || currentState.key !== q('state')) return []
+    const prefix = owner.name + ' · ' + currentState.name + ' · '
+    const scope = {key, state:currentState.key}
+    const person = owner.kind === 'character'
+    const items: DramaChoice[] = [{
+      target: {kind:'state_name', ...scope},
+      label:prefix + (person?'形象名称':'状态名称'), original:currentState.name
+    }]
+    if (person && !currentState.marks.some(m => m.key === 'look_note' ||
+        (m.kind === '造型设定' && m.part === '整体' && m.side === '不区分'))) {
+      items.push({target:{kind:'look_note', ...scope},label:prefix+'造型设定',original:''})
+    }
+    for (const [i, mark] of currentState.marks.entries()) {
+      const name = [mark.kind, mark.part, mark.side].filter(v => !['整体','不区分','按原文'].includes(v)).join(' · ')
+      items.push({target:{kind:'state_mark', ...scope, mark:mark.key},
+        label:prefix+(currentState.marks.length>1 ? (i+1)+' · ' : '')+(name || '细节'), original:mark.description})
+    }
+    return items
+  }
+  if (delivery.value && tab.value === 'delivery') {
+    return [{ target: { kind: 'deliverable', key: delivery.value.key }, label: delivery.value.title, original: delivery.value.description || '' }]
+  }
+  if (!(tab.value === 'script' && activeKind.value === 'script') && !(tab.value === 'production' && shot.value)) return []
+  const choices: DramaChoice[] = []
+  const manuscript=tab.value==='script'&&!q('scene')&&!q('shot')
+  if(manuscript&&!q('episode'))choices.push(...sources.value.choice({kind:'screenplay',key:'full'},'全剧原稿'))
+  for (const ep of visibleEpisodes.value) {
+    if(manuscript)choices.push(...sources.value.choice({kind:'episode_script',key:ep.key},ep.title+' · 本集原稿'))
+    for (const sc of ep.scenes) {
+      if (q('scene') && sc.key !== q('scene')) continue
+      for (const sh of sc.shots) {
+        if (q('shot') && sh.key !== q('shot')) continue
+        choices.push({ target: { kind: 'shot', episode: ep.key, scene: sc.key, key: sh.key },
+          label: [ep.title, sc.title, sh.title, '镜头说明'].join(' · '), original: sh.overview || '' })
+      }
+    }
+  }
+  return choices
 })
+const { appSDK } = useHost()
+const scope = appSDK.context.get()
+function chapterKey(key: string) {
+  return 'drama.chapter.' + JSON.stringify([scope.userId, scope.organizationId, project.value.project_id, project.value.revision_id, route.fullPath, key])
+}
+function chapterOpen(key: string) {
+  try { return sessionStorage.getItem(chapterKey(key)) !== 'closed' } catch { return true }
+}
+function rememberChapter(key: string, event: Event) {
+  const chapter = event.currentTarget as HTMLDetailsElement
+  if (!chapter.isConnected) return
+  try { sessionStorage.setItem(chapterKey(key), chapter.open ? 'open' : 'closed') } catch { /* The browser retains the current fold. */ }
+}
+const readerRoot = ref<HTMLElement>()
+function jumpScene(ep: string, sceneKey: string) {
+  const target = Array.from(readerRoot.value?.querySelectorAll<HTMLElement>('[data-scene]') || [])
+    .find(node => node.dataset.episode === ep && node.dataset.scene === sceneKey)
+  if (!target) return
+  const chapter = target.closest('details')
+  if (chapter) chapter.open = true
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'start' })
+}
+const human = (text?: string | null) => dramaText(text, drama.value).replace(/\*\*/g, '').replace(/^\s*\||\|\s*$/g, '').replace(/\s*\|\s*/g, ' · ').trim()
 
 function cardStatus(g: DramaGlobal) {
   const children = drama.value.globals.filter(child => child.kind === g.kind && child.input_global_keys.includes(g.key))
@@ -118,6 +202,7 @@ function crumbLink(target: DramaView) {
 }
 
 function categoryLink(kind: string) {
+  if (tab.value === 'script' && kind === 'character') return link({ tab: 'script', kind, material: undefined, episode: undefined, scene: undefined, shot: undefined, find: undefined, version: undefined })
   return link({ tab: kind === 'continuity' ? 'continuity' : kind === 'script' ? 'script' : kind, kind, material: undefined, state: undefined, version: undefined, compare: undefined, scene: undefined, shot: undefined, find: undefined, status: undefined, continuity: undefined, returnMaterial: undefined })
 }
 
@@ -226,8 +311,12 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         </template>
       </nav>
 
+      <DramaEditPanel ref="dialogPanel" v-if="editChoices.length" :shot-detail="tab === 'production' && !!shot"  :key="JSON.stringify([project.project_id, project.revision_id, route.fullPath])"
+        :reader="reader" :choices="editChoices" @saved="emit('saved')" />
+      <ScoreStart v-if="!q('version')&&!material&&((tab==='script'&&activeKind==='script'&&(!q('episode')||episode)&&(!q('scene')||scene))||(tab==='materials'&&activeKind==='music'))"
+        :key="JSON.stringify([project.project_id,project.revision_id,route.fullPath])" :reader="reader" :episode="q('episode')" :scene="q('scene')" @saved="emit('saved')"/>
       <DramaMaterialDetail
-        v-if="q('lighting') || q('material')"
+        v-if="q('lighting') || (q('material') && !biography)"
         :reader="reader"
         :tab="tab"
         :q="q"
@@ -237,7 +326,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaShotDetail
-        v-else-if="q('shot') || (tab === 'delivery' && q('deliverable') && q('version') && !q('package') && false)"
+        v-else-if="q('shot')"
         :reader="reader"
         :q="q"
         :link="link"
@@ -246,6 +335,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaDeliveryView
+        @saved="emit('saved')"
         v-else-if="tab === 'delivery'"
         :reader="reader"
         :q="q"
@@ -254,6 +344,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaOverview
+        @refresh="emit('saved')"
         v-else-if="tab === 'overview'"
         :reader="reader"
         :link="link"
@@ -261,55 +352,79 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 
       <template v-else-if="tab === 'materials' || tab === 'script'">
         <template v-if="tab === 'script' && activeKind === 'script'">
-          <nav v-if="!q('scene')" class="episode-tabs" aria-label="分集">
-            <RouterLink v-for="(e, i) in drama.episodes" :key="e.key" :class="{ active: e.key === episode?.key }" :to="link({ episode: e.key, scene: undefined, shot: undefined })">第 {{ i + 1 }} 集</RouterLink>
-          </nav>
-          <p v-if="q('scene') && !scene" class="empty">当前修订没有此剧本场次。</p>
-          <div v-else-if="episode" class="reader-layout">
-            <article class="manuscript">
-              <div class="chapter-heading">
-                <span class="eyebrow">第 {{ drama.episodes.indexOf(episode) + 1 }} 集</span>
-                <h2>{{ episode.title }}</h2>
-                <p class="muted">{{ episodeShots.length }} 镜 · {{ episodeShots.reduce((n, s) => n + (s.duration_seconds || 0), 0) }} 秒画面预算</p>
-              </div>
-              <DramaProse v-if="episode.overview" :text="episode.overview" :drama="drama" />
-              <template v-for="s in episode.scenes.filter(s => !q('scene') || s.key === q('scene'))" :key="s.key">
-                <h3><RouterLink :to="link({ episode: episode.key, scene: s.key })">{{ s.title }} · 查看场次 →</RouterLink></h3>
-                <section v-for="sh in s.shots" :key="sh.key" class="script-scene">
-                  <header class="scene-heading">
-                    <h3>{{ sh.title }}</h3>
-                    <span class="muted">{{ sh.duration_seconds == null ? '时长待定' : sh.duration_seconds + ' 秒' }}</span>
-                  </header>
-                  <DramaProse hide-production-notes :text="sh.overview" :drama="drama" />
-                  <div class="scene-links">
-                    <RouterLink :to="link({ tab: 'continuity', kind: 'continuity', continuity: sh.key, episode: undefined, scene: undefined, find: undefined })">查看连续性 →</RouterLink>
-                    <RouterLink :to="shotLink(s.key, sh.key, 'production')">查看镜头制作 →</RouterLink>
-                  </div>
-                </section>
-              </template>
-              <nav v-if="!q('scene')" class="chapter-nav" aria-label="前后分集">
-                <RouterLink v-if="drama.episodes.indexOf(episode) > 0" :to="link({ episode: drama.episodes[drama.episodes.indexOf(episode) - 1].key })">← 上一集</RouterLink>
-                <span v-else />
-                <RouterLink v-if="drama.episodes.indexOf(episode) < drama.episodes.length - 1" :to="link({ episode: drama.episodes[drama.episodes.indexOf(episode) + 1].key })">下一集 →</RouterLink>
-              </nav>
-              <DramaDocument :reader="reader" :file-id="episode.script_file_id || drama.script_file_id" title="剧本完整原稿" />
-            </article>
-            <aside class="stack">
-              <section class="panel">
-                <h2>本集人物</h2>
-                <RouterLink v-for="g in episodeCharacters" :key="g.key" class="related-link" :to="materialLink(g, undefined, materialPreview(g).version?.state_key)">{{ g.name }}</RouterLink>
-                <h3>配套设定</h3>
-                <RouterLink v-for="k in scriptKinds.filter(k => ['location', 'wardrobe', 'prop'].includes(k.key))" :key="k.key" class="related-link" :to="categoryLink(k.key)">{{ k.label }}</RouterLink>
-              </section>
+          <p v-if="q('episode') && !episode || q('scene') && !scene" class="empty">{{ q('scene') ? '当前修订没有此剧本场次。' : '当前修订没有此集。' }}</p>
+          <div v-else-if="visibleEpisodes.length" ref="readerRoot" class="script-room">
+            <nav aria-label="集场目录" class="chapter-index">
+              <h2>集场目录</h2>
+              <RouterLink v-if="q('episode')" :to="link({ episode: undefined, scene: undefined })">阅读全剧</RouterLink>
+              <details v-for="(ep, i) in visibleEpisodes" :key="ep.key" :open="i === 0">
+                <summary>{{ ep.title }}</summary>
+                <button v-for="(sc, j) in ep.scenes" :key="sc.key" :aria-current="sc.key === q('scene') ? 'location' : undefined"
+                  @click="q('scene') && q('scene') !== sc.key ? router.push(link({ episode: ep.key, scene: sc.key })) : jumpScene(ep.key, sc.key)">
+                  {{ j + 1 }}　{{ sc.title }}
+                </button>
+              </details>
+              <h3>配套设定</h3>
+              <RouterLink v-for="k in scriptKinds.filter(k => ['character', 'location', 'wardrobe', 'prop'].includes(k.key))" :key="k.key" class="related-link" :to="categoryLink(k.key)">{{ k.label }}</RouterLink>
               <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
-            </aside>
+            </nav>
+            <div>
+              <DramaDocument v-if="drama.script_file_id && !q('episode')" :reader="reader" :file-id="drama.script_file_id" title="全剧完整原稿" :editable="canEditFile(drama.script_file_id)" @edit="openDocument" />
+              <details v-for="ep in visibleEpisodes" :key="route.fullPath + ep.key" class="manuscript manuscript-chapter"
+                :open="chapterOpen(ep.key)" @toggle="rememberChapter(ep.key, $event)">
+                <summary>第 {{ drama.episodes.indexOf(ep) + 1 }} 集　{{ ep.title }}　<small>{{ ep.scenes.length }} 场</small></summary>
+                <DramaProse v-if="ep.overview" :text="ep.overview" :drama="drama" />
+                <section v-for="sc in ep.scenes.filter(row => !q('scene') || row.key === q('scene'))" :key="sc.key"
+                  :data-episode="ep.key" :data-scene="sc.key" tabindex="-1">
+                  <h3><RouterLink :to="link({ episode: ep.key, scene: sc.key })">{{ sc.title }}</RouterLink></h3>
+                  <section v-for="sh in sc.shots" :key="sh.key" class="script-scene">
+                    <header class="scene-heading">
+                      <h3>{{ sh.title }}</h3>
+                      <span class="muted">{{ sh.duration_seconds == null ? '时长待定' : sh.duration_seconds + ' 秒' }}</span>
+                    </header>
+                    <DramaProse hide-production-notes :text="sh.overview" :drama="drama" />
+                    <div class="scene-links">
+                      <RouterLink :to="link({ tab: 'continuity', kind: 'continuity', continuity: sh.key, episode: undefined, scene: undefined, find: undefined })">查看接戏依据</RouterLink>
+                      <RouterLink :to="link({ tab: 'production', episode: ep.key, scene: sc.key, shot: sh.key, version: undefined })">查看镜头</RouterLink>
+                    </div>
+                  </section>
+                </section>
+                <DramaDocument v-if="q('episode') || (ep.script_file_id && ep.script_file_id!==drama.script_file_id)" :reader="reader" :file-id="ep.script_file_id || drama.script_file_id" :title="ep.script_file_id && ep.script_file_id!==drama.script_file_id?'本集原稿':'全剧完整原稿'" :editable="canEditFile(ep.script_file_id)" @edit="openDocument" />
+              </details>
+            </div>
           </div>
           <div v-else class="empty">
             尚未整理分集剧本。
-            <DramaDocument :reader="reader" :file-id="drama.script_file_id" title="剧本正文" />
+            <DramaDocument :reader="reader" :file-id="drama.script_file_id" title="剧本正文" :editable="canEditFile(drama.script_file_id)" @edit="openDocument" />
           </div>
         </template>
 
+        <section v-else-if="biography" class="script-room">
+          <nav class="chapter-index" aria-label="人物目录">
+            <h2>人物小传</h2>
+            <RouterLink v-for="person in drama.globals.filter(g => g.kind === 'character')" :key="person.key"
+              :aria-current="person.key === material?.key ? 'page' : undefined" :to="link({material:person.key, find:undefined})">{{ person.name }}</RouterLink>
+          </nav>
+          <article v-if="material?.kind === 'character'" class="manuscript">
+            <h2>{{ material.name }}</h2>
+            <DramaProse :text="material.description" :drama="drama" />
+            <DramaDocument v-for="(r,i) in material.definition_refs" :key="i" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" title="人物小传原文" :editable="canEditFile(r.file_id)" @edit="openDocument" initially-expanded />
+            <div class="looks-heading">
+              <h3>人物造型</h3>
+              <button v-if="editChoices.some(c=>c.target.kind==='new_look') && !dialogPanel?.stale"
+                class="btn" data-testid="add-look" @click="dialogPanel?.openNewLook()">新增形象</button>
+            </div>
+            <RouterLink v-for="variant in material.states" :key="variant.key" class="related-link" :to="materialLink(material,undefined,variant.key)">{{ variant.name }}</RouterLink>
+            <RouterLink v-if="!material.states.length" class="related-link" :to="materialLink(material)">人物资料</RouterLink>
+          </article>
+          <p v-else-if="q('material')" class="empty">当前剧本没有这位人物。</p>
+          <div v-else class="setting-grid">
+            <RouterLink v-for="person in filtered" :key="person.key" class="setting-card material-copy" :to="link({material:person.key})">
+              <h3>{{ person.name }}</h3><p>{{ human(person.description) || '查看人物小传原文' }}</p>
+            </RouterLink>
+            <p v-if="!filtered.length" class="empty">尚未登记人物小传。</p>
+          </div>
+        </section>
         <template v-else>
           <div class="material-toolbar" role="toolbar" :aria-label="`${activeName}工具栏`">
             <form v-if="!q('continuity')" class="search" @submit.prevent="search">
@@ -399,6 +514,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         </template>
       </template>
 
+      <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'" :reader="reader" :body="drama" :link="link"/>
       <DramaProductionView
         v-else-if="tab === 'production'"
         :reader="reader"
@@ -412,6 +528,8 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 </template>
 
 <style scoped>
+.looks-heading { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-block:18px 10px }
+.looks-heading h3 { margin:0 }
 .material-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 16px}.material-toolbar label{display:grid;gap:6px;font-size:12px;color:var(--muted)}.material-toolbar select,.toolbar-select{height:36px;padding:0 12px;border:0.5px solid var(--vf-hairline-outer,var(--line));border-radius:8px;background:var(--panel);color:var(--ink);box-shadow:var(--vf-shadow-card);max-width:100%}.toolbar-btn{height:36px;padding:0 14px;white-space:nowrap}.toolbar-count{padding:0 4px;white-space:nowrap}.toolbar-spaces-link{margin-left:auto}.material-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;align-items:stretch}.material-grid.kind-location{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.material-card{display:flex;flex-direction:column;background:var(--shell-panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;height:100%}.material-card:hover{border-color:var(--accent)}.material-card .media-thumb{width:100%;aspect-ratio:3/4;height:auto;display:flex;align-items:center;justify-content:center;background:var(--subtle);padding:0;position:relative;overflow:hidden}.material-grid.kind-location .material-card .media-thumb{aspect-ratio:16/10}.material-copy{padding:14px 16px;display:flex;flex-direction:column;flex:1;min-width:0}.material-copy .muted{font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.material-copy h3{font-size:16px;margin:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.material-copy .preview-status{font-size:12px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.material-copy p{font-size:13px;color:var(--muted);margin:6px 0 10px;line-height:1.6;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .material-empty-icon{font-size:36px;color:var(--muted);display:grid;place-items:center;width:100%;height:100%;background:var(--subtle)}.material-card .read-more{display:block;margin-top:12px}
 .location-card-badges{position:absolute;left:10px;right:10px;bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none;z-index:2}
@@ -451,4 +569,21 @@ input,select { border:1px solid var(--line); background:var(--panel); color:var(
 .chapter-nav { display:flex; justify-content:space-between; gap:10px; margin-top:24px; color:var(--accent); font-size:13px; }
 @media(max-width:1250px) { .reader-layout { grid-template-columns:minmax(0,1fr); }.reader-layout > aside { grid-template-columns:repeat(2,minmax(0,1fr)); position:static; } }
 @media(max-width:800px) { .with-rail { grid-template-columns:minmax(0,1fr); gap:20px; }.category-rail { display:flex; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); padding:0 0 16px; gap:3px; }.category-rail h2 { display:none; }.category-rail a { padding:8px; }.category-rail a.active { box-shadow:none; }.setting-grid,.reader-layout > aside { grid-template-columns:minmax(0,1fr); }.section-head { flex-wrap:wrap; }.panel { padding:16px; }.manuscript { padding:24px 18px; }.chapter-heading h2 { font-size:23px; }.scene-heading h3 { font-size:17px; } }
+</style>
+
+<style scoped>
+.script-room { display:grid; grid-template-columns:minmax(176px,220px) minmax(0,800px); gap:clamp(18px,3vw,48px); align-items:start; justify-content:center; container-type:inline-size }
+.chapter-index { position:sticky; top:16px; max-height:calc(100vh - 96px); overflow:auto; padding-right:14px; border-right:1px solid var(--line) }
+.chapter-index h2 { font-size:14px;font-weight:600; color:var(--muted) }
+.chapter-index summary { padding:10px 0; font-weight:600; cursor:pointer }
+.chapter-index button { font:inherit; font-size:13px; background:transparent; color:var(--muted); display:block; padding:7px; text-align:left; border:none; border-radius:6px; cursor:pointer }
+.chapter-index button:hover,.chapter-index button[aria-current] { color:var(--accent); background:var(--panel) }
+.manuscript-chapter { margin-bottom:16px; overflow-wrap:anywhere }
+.manuscript-chapter > summary { cursor:pointer; font-weight:600; font-size:20px; line-height:1.6; margin-bottom:12px }
+.manuscript-chapter small { color:var(--muted); font-size:13px }
+.manuscript-chapter .script-scene { max-width:40em; margin-inline:auto; font-size:16px }
+.manuscript-chapter :deep(.drama-prose) { font:16px/1.82 "Songti SC",serif }
+.manuscript-chapter [data-scene] { scroll-margin-top:20px }
+.workspace-body:has(.drama-dialog) .script-room { grid-template-columns:minmax(0,1fr) }
+.workspace-body:has(.drama-dialog) .chapter-index { position:static; max-height:170px }
 </style>

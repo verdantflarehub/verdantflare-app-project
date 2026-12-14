@@ -38,3 +38,38 @@ func TestLifecycleRejectsIncompleteCASBeforeIO(t *testing.T) {
 		}
 	}
 }
+
+func TestLifecyclePermissionMatrix(t *testing.T) {
+	for _, tc := range []struct {
+		category, role        string
+		owner, admin, allowed bool
+	}{
+		{"ai_short_drama", "owner", true, false, true},
+		{"ai_short_drama", "owner", true, true, true},
+		{"ai_short_drama", "owner", false, true, false},
+		{"ai_short_drama", "editor", false, true, false},
+		{"ai_short_drama", "reader", false, false, false},
+		{"music", "editor", false, true, true},
+		{"music", "reader", false, true, false},
+		{"video", "owner", true, false, false},
+		{"video", "owner", true, true, true},
+		{"image", "editor", false, false, false},
+		{"image", "", false, true, false},
+	} {
+		if canChangeLifecycle(tc.category, tc.role, tc.owner, tc.admin) != tc.allowed {
+			t.Errorf("permission mismatch: %+v", tc)
+		}
+	}
+}
+func TestLifecycleAuthorityDoesNotFollowAChangedRequest(t *testing.T) {
+	p := Principal{OrganizationID: id(1), SubjectID: id(2), RequestID: id(3)}
+	ctx := withLifecycleAdmin(t.Context(), p)
+	if !lifecycleAdmin(ctx, p) || lifecycleAdmin(t.Context(), p) {
+		t.Fatal("incorrect authority")
+	}
+	for _, other := range []Principal{{OrganizationID: id(4), SubjectID: id(2), RequestID: id(3)}, {OrganizationID: id(1), SubjectID: id(5), RequestID: id(3)}, {OrganizationID: id(1), SubjectID: id(2), RequestID: id(6)}} {
+		if lifecycleAdmin(ctx, other) {
+			t.Fatal("stale authority")
+		}
+	}
+}

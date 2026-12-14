@@ -614,6 +614,27 @@ function makeRecoveryHarness(opts?: {
   }
 }
 
+test('the drama character source keeps the original organization across an interrupted create',async()=>{
+  const h=makeRecoveryHarness()
+  const snap=await h.loadProject(h.dramaProjectId,h.dramaRevisionId)
+  const input={dramaProject:snap.project,dramaName:'样例',readDramaDoc:snap.document,
+    characterName:'主角',sourceFileIds:[h.localFaceId],approveAndBind:false,groupId:id(220)}
+  const open=()=>createCharacterBootstrapController(h.sdk,h.storage,{dramaProjectId:h.dramaProjectId,characterKey:'p1',loadProject:h.loadProject})
+  let c=open()
+  h.setFailRemove(k=>k.startsWith('project.create.v1:'))
+  await assert.rejects(c.run(input))
+  assert.equal(c.readState()?.groupId,id(220))
+  assert.equal(h.calls.find(call=>call.path==='/api/v1/project/create')?.body.group_id,id(220))
+  c.dispose()
+  h.setFailRemove(undefined)
+  c=open()
+  assert.equal((await c.run({...input,groupId:id(221)})).kind,'imported')
+  assert.equal(h.countCalls('/api/v1/project/create'),1)
+  assert.equal(h.countCalls('/api/v1/project/character_import'),1)
+  assert.equal(h.countCalls('/api/v1/project/character_review'),0)
+  c.dispose()
+})
+
 test('bootstrap persists workflow receipt BEFORE clearTerminal and recovers cleanup across all 4 steps with zero duplicate writes', async () => {
   const h = makeRecoveryHarness()
   const dramaSnap = await h.loadProject(h.dramaProjectId, h.dramaRevisionId)

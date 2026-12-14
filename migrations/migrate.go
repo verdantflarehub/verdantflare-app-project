@@ -99,5 +99,11 @@ func ApplyFresh(ctx context.Context, db *pgxpool.Pool, projectFence, worldFence 
 	if _, err = tx.Exec(ctx, "INSERT INTO studio.project_extensions VALUES('crew_task',$1)", crewTaskDigest()); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(ctx, collaborationSQL); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO studio.project_extensions VALUES('collaboration',$1)", collaborationDigest()); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }

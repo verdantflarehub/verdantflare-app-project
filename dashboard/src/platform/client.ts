@@ -8,6 +8,15 @@ export class MCPRequestError extends Error {
   readonly details: Readonly<Record<string, string>>
   constructor(message: string, status: number, code = '', details: Record<string, string> = {}) { super(message); this.status = status; this.code = code; this.details = details }
 }
+// Studio reports capability failures as SDK errors and app requests as HTTP envelopes.
+export function accessStatus(error: unknown): 401 | 403 | undefined {
+  if (!error || typeof error !== 'object') return
+  const {code, status} = error as {code?:unknown; status?:unknown}
+  if (status === 401 || status === 410 || typeof code === 'string' &&
+      ['SESSION_EXPIRED', 'SESSION_REVOKED', 'DASHBOARD_SESSION_EXPIRED', 'CONTEXT_CHANGED'].includes(code)) return 401
+  if (status === 403 || typeof code === 'string' &&
+      ['CONTENT_DENIED', 'DASHBOARD_DENIED', 'PERMISSION_DENIED', 'CAPABILITY_DENIED'].includes(code)) return 403
+}
 function errorEnvelope(data: unknown): { code: string; details: Record<string, string> } {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { code: '', details: {} }
   const raw = data as Record<string, unknown>
@@ -63,6 +72,12 @@ export function createReadClient(sdk: AppSDK, domain: 'project' | 'world') {
         throw new MCPRequestError(response.status === 403 ? '当前身份没有访问权限。' : response.status === 401 ? '当前会话已失效。' : '服务暂时不可用，请重试。', response.status, envelope.code, envelope.details)
       }
       return response.data as T
+    } catch (error) {
+      if (disposed || hidden || current !== generation || controller.signal.aborted) throw cancelled()
+      const status = accessStatus(error)
+      if (!status || error instanceof MCPRequestError && error.status === status) throw error
+      const {code} = error as {code?:string}
+      throw new MCPRequestError(status === 401 ? '当前会话已失效。' : '当前身份没有访问权限。', status, code)
     } finally { controllers.delete(controller) }
   }
   return { call, dispose }

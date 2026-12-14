@@ -29,6 +29,12 @@ export async function runLifecycle(sdk: AppSDK, record: LifecycleRecord, recover
     return response
   }
   let response = recover ? await request('lifecycle_status', { project_id: record.request.project_id, change_id: record.request.change_id }) : undefined
+  if (response?.status === 404) {
+    const missing = response.data as { code?: string; request_id?: string } | null
+    if (missing?.code !== 'NOT_FOUND' || !validID(missing.request_id)) {
+      throw new LifecycleError('尚未确认原请求，请稍后查询。', false)
+    }
+  }
   if (!response || response.status === 404) response = await request(record.action, record.request)
   if (response.status < 200 || response.status >= 300) {
     const code = (response.data as { code?: string })?.code
@@ -36,6 +42,6 @@ export async function runLifecycle(sdk: AppSDK, record: LifecycleRecord, recover
     throw new LifecycleError(message, [400, 403, 409].includes(response.status))
   }
   const result = response.data as unknown as LifecycleResult
-  if (result.project_id !== record.request.project_id || result.change_id !== record.request.change_id || result.state !== 'completed' || result.deleted !== (record.action === 'delete') || !validID(result.head_revision_id) || !Number.isSafeInteger(result.lifecycle_version) || result.lifecycle_version !== record.request.expected_lifecycle_version + 1) throw new LifecycleError('返回结果不完整，原请求记录已保留。', false)
+  if (!result || result.project_id !== record.request.project_id || result.change_id !== record.request.change_id || result.state !== 'completed' || result.deleted !== (record.action === 'delete') || result.head_revision_id !== record.request.expected_revision_id || !Number.isSafeInteger(result.lifecycle_version) || result.lifecycle_version !== record.request.expected_lifecycle_version + 1) throw new LifecycleError('返回结果不完整，原请求记录已保留。', false)
   return result
 }

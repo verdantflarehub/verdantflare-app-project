@@ -1,0 +1,268 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { renderer } from './vue-render.ts'
+import { canonicalRoute } from '../src/platform/route-links.ts'
+import { dramaBrowserTarget } from '../src/platform/drama-route.ts'
+import { selectedRun, serviceLabel, shotRunLink } from '../src/platform/production-runs.ts'
+
+const refs = Array.from({length:7},(_,i)=>({service_id:'video',run_id:'native-task-'+i}))
+const project = {project_id:'movie',revision_id:'fixed',manifest:{category:'ai_short_drama',run_refs:refs,files:[],asset_refs:[]}}
+const shots = [
+  {title:'推开窗',run_ref:refs[6],result_file_ids:['frame'],selected_result_file_id:'frame'},
+  {title:'回头',run_ref:refs[6],result_file_ids:[],selected_result_file_id:null},
+  {title:'不相关',run_ref:{...refs[6],service_id:'image'},result_file_ids:[]}
+]
+const drama = {episodes:[{title:'雾散',scenes:[{title:'河岸',shots}]}]}
+const props = { project, drama, to:()=>'/runs' }
+function response(offset:number,state='completed'){
+  return {status:200,data:{project_id:'movie',revision_id:'fixed',offset,total:refs.length,items:refs.slice(offset,offset+6).map(row=>({...row,state}))}}
+}
+
+test('a shared run identifies all matching shots without treating completion as selection',async()=>{
+ const view=renderer({request:async()=>response(6)})
+ const ui=await view.mount('components/ProjectRuns.vue',{...props,selected:refs[6]})
+ try {
+   const text=ui.html().replace(/<[^>]*>/g,'')
+   assert.match(text,/雾散 · 河岸/)
+   assert.match(text,/推开窗/)
+   assert.match(text,/回头/)
+   assert.match(text,/镜头已选用成果/)
+   assert.match(text,/镜头未选用成果/)
+   assert.match(text,/已完成/)
+   assert.doesNotMatch(text,/不相关|native-task|下一页/)
+ }finally{ui.unmount()}
+})
+
+test('an expired or ambiguous run locator never opens another task',async()=>{
+ assert.equal(selectedRun([refs[0],refs[0]],'video:native-task-0'),undefined)
+ assert.equal(serviceLabel('constructor'),'制作任务')
+ let requests=0
+ const view=renderer({request:async()=>{requests++;return response(0)}})
+ const ui=await view.mount('components/ProjectShared.vue',{reader:{project,content:null},tab:'runs'},'/projects?run=video:expired')
+ try {
+   assert.match(ui.html(),/无法定位/)
+   assert.equal(requests,0)
+   assert.doesNotMatch(ui.html(),/打开原任务/)
+ }finally{ui.unmount()}
+})
+
+function environment(t:test.TestContext){
+ const events=new EventTarget()
+ const doc=Object.assign(new EventTarget(),{visibilityState:'visible'})
+ const network={onLine:true}
+ for(const [name,value] of Object.entries({window:events,document:doc,navigator:network})){
+   const previous=Object.getOwnPropertyDescriptor(globalThis,name)
+   Object.defineProperty(globalThis,name,{configurable:true,value})
+   t.after(()=>{if(previous)Object.defineProperty(globalThis,name,previous);else Reflect.deleteProperty(globalThis,name)})
+ }
+ return {events,doc,network}
+}
+
+test('offline and hidden pause reads, restored page keeps its offset and access loss stops reads',async t=>{
+ const {events,doc,network}=environment(t)
+ let deny=false
+ const offsets:number[]=[]
+ const view=renderer({request:async raw=>{
+   const {path,body}=raw as {path:string,body:{offset:number}}
+   assert.equal(path,'/api/v1/project/run_status')
+   assert.deepEqual(body,{project_id:'movie',revision_id:'fixed',offset:body.offset})
+   offsets.push(body.offset)
+   return deny?{status:403}:response(body.offset)
+ }})
+ const ui=await view.mount('components/ProjectRuns.vue',props)
+ try {
+   await ui.click('next-runs')
+   assert.match(ui.html(),/推开窗/)
+   network.onLine=false
+   events.dispatchEvent(new Event('offline'))
+   await ui.settle()
+   assert.doesNotMatch(ui.html(),/已完成/)
+   assert.match(ui.html(),/连接中断/)
+   doc.visibilityState='hidden'
+   doc.dispatchEvent(new Event('visibilitychange'))
+   network.onLine=true
+   events.dispatchEvent(new Event('online'))
+   assert.deepEqual(offsets,[0,6])
+   doc.visibilityState='visible'
+   doc.dispatchEvent(new Event('visibilitychange'))
+   await ui.settle()
+   assert.deepEqual(offsets,[0,6,6])
+   deny=true
+   events.dispatchEvent(new Event('online'))
+   await ui.settle()
+   assert.match(ui.html(),/无法继续查看/)
+   assert.doesNotMatch(ui.html(),/推开窗|已完成/)
+   events.dispatchEvent(new Event('online'))
+   assert.deepEqual(offsets,[0,6,6,6])
+ }finally{ui.unmount()}
+ events.dispatchEvent(new Event('online'))
+ assert.equal(offsets.length,4)
+})
+
+test('a slow success from a hidden page cannot overwrite the restored status',async t=>{
+ const {doc}=environment(t)
+ let resolve!:(value:unknown)=>void
+ const wait=new Promise(r=>{resolve=r})
+ let count=0
+ const ui=await renderer({request:async()=>++count===1?wait:response(0,'running')}).mount('components/ProjectRuns.vue',props)
+ try{
+  doc.visibilityState='hidden';doc.dispatchEvent(new Event('visibilitychange'))
+  doc.visibilityState='visible';doc.dispatchEvent(new Event('visibilitychange'))
+  resolve(response(0))
+  await ui.settle()
+  assert.match(ui.html(),/进行中/)
+  assert.doesNotMatch(ui.html(),/已完成/)
+ }finally{ui.unmount()}
+})
+
+const projectID = '01900000-0000-7000-8000-000000000001'
+const base='/ai_short_drama/'+projectID
+const detail=base+'/runs?run=video:native-task-6'
+const namedShots = shots.map((shot,i)=>({...shot,key:'sh'+i,versions:[],segments:[],definition_refs:[],continuity_keys:[]}))
+function boundReader(items=namedShots){
+ return {project:{...project,project_id:projectID},content:{ai_short_drama:{
+   episodes:[{key:'ep',title:'雾散',scenes:[{key:'river',title:'河岸',shots:items}]}],
+   globals:[],usages:[]
+ }}}
+}
+function boundResponse(offset:number) {
+ const result=response(offset)
+ result.data.project_id=projectID
+ return result
+}
+test('host restore keeps the original job, file filters or candidate only in its own view',()=>{
+ const legacy='/projects?category=ai_short_drama&project='+projectID
+ for(const [tab,params] of [['runs','run=video%3Anative-task-6'],['files','q=take&file=f1&fileType=video'],['references','candidate=person']]){
+   const restored=base+'/'+tab+'?'+params
+   assert.equal(canonicalRoute('project',restored),restored)
+   assert.equal(canonicalRoute('project',legacy+'&tab='+tab+'&'+params),restored)
+   assert.deepEqual(dramaBrowserTarget(restored,{tab:'production',q:undefined}),{path:base+'/production/shots',query:{}})
+ }
+ assert.equal(canonicalRoute('project',base+'/files?find=take&file=f1'),base+'/files?q=take&file=f1')
+ assert.throws(()=>canonicalRoute('project',detail+'&run=video:other'))
+})
+
+test('verified job lists distinct shot paths and each shot links to the original task',async()=>{
+ const reader=boundReader()
+ const view=renderer({request:async()=>boundResponse(6)})
+ const ui=await view.mount('components/ProjectShared.vue',{reader,tab:'runs'},canonicalRoute('project',detail))
+ try {
+   for (const shot of ['sh0','sh1']) assert.ok(ui.html().includes(base+'/production/shots/ep/river/'+shot))
+   assert.doesNotMatch(ui.html(),/river\/sh2|href="[^"]*\/runs/)
+   const values:Record<string,string>={episode:'ep',scene:'river',shot:'sh0'}
+   const target=await view.render('components/drama/DramaShotDetail.vue',{reader,q:(k:string)=>values[k]||'',link:()=>base,materialLink:()=>base,target:'shot'})
+   assert.match(target,/查看关联任务/)
+   assert.ok(decodeURIComponent(target).includes(detail))
+   assert.equal(shotRunLink(projectID,refs,{...refs[6],service_id:'image'}),undefined)
+ }finally{ui.unmount()}
+})
+
+test('opening a stage shows its own visual without changing the selected version',async()=>{
+ const files=[{file_id:'board',path:'board.png'},{file_id:'film',path:'film.mp4'}]
+ const versions=files.map(({file_id},i)=>({key:file_id,label:i?'选用成片':'分镜草图',purpose:i?'shot_video':'storyboard',
+   file_refs:[{file_id,purpose:i?'video':'image'}],review:{state:'unreviewed'},generation_record_file_ids:[]}))
+ const render=async(view:string,changes={})=>{
+   const shot={...namedShots[0],versions,selected_versions:[{purpose:'shot_video',version_key:'film'}],
+     result_file_ids:['film'],selected_result_file_id:'film',...changes}
+   const source=boundReader([shot])
+   const reader={...source,project:{...source.project,manifest:{...source.project.manifest,files}},file:(key:string)=>files.find(f=>f.file_id===key)}
+   const values:Record<string,string>={episode:'ep',scene:'river',shot:'sh0',view}
+   return renderer().render('components/drama/DramaShotDetail.vue',{reader,q:(k:string)=>values[k]||'',link:()=>base,materialLink:()=>base,target:'shot'})
+ }
+ const board=await render('boards')
+ assert.match(board,/分镜草图 <span[^>]*>未选用候选/)
+ assert.match(board,/title="board.png"/)
+ assert.doesNotMatch(board,/title="film.mp4"/)
+ const quality=await render('quality')
+ assert.match(quality,/选用成片 <span[^>]*>项目选用/)
+ assert.match(quality,/title="film.mp4"/)
+ assert.doesNotMatch(quality,/title="board.png"/)
+ const legacy={versions:[],selected_versions:[],image_file_id:'board'}
+ assert.match(await render('boards',legacy),/<h2[^>]*>分镜图/)
+ assert.match(await render('quality',legacy),/<h2[^>]*>整镜已选用/)
+ const absent=await render('quality',{...legacy,result_file_ids:[],selected_result_file_id:null})
+ assert.match(absent,/尚无镜头结果/)
+ assert.doesNotMatch(absent,/分镜图|选用成片/)
+})
+test('ambiguous shots never route to the first of two identical production addresses',async()=>{
+ const reader=boundReader([namedShots[0],namedShots[0]])
+ const ui=await renderer({request:async()=>boundResponse(6)}).mount('components/ProjectShared.vue',{reader,tab:'runs'},detail)
+ try{
+   assert.match(ui.html(),/推开窗/)
+   assert.doesNotMatch(ui.html(),/production\/shots/)
+ }finally{ui.unmount()}
+})
+
+test('native navigation cancels on change and late errors cannot appear in the new job',async()=>{
+ let cancel!:(err:Error)=>void
+ const pending=new Promise((_r,reject)=>{cancel=reject})
+ const opened:{name:string,target:unknown,signal:AbortSignal}[]=[]
+ const offsets:number[]=[]
+ const view=renderer({
+   request:async raw=>{const {offset}=(raw as any).body;offsets.push(offset);return boundResponse(offset)},
+   capability:async(name,target,{signal})=>{opened.push({name,target,signal});return pending}
+ })
+ const ui=await view.mount('components/ProjectShared.vue',{reader:boundReader(),tab:'runs'},detail)
+ try{
+   await ui.click('open-native-run')
+   await ui.click('open-native-run')
+   assert.equal(opened.length,1)
+   assert.equal(opened[0].name,'navigation.openApp')
+   assert.deepEqual(opened[0].target,{appId:'video-mcp',path:'/dashboard/tasks/native-task-6'})
+   await ui.navigate(base+'/runs')
+   assert.equal(opened[0].signal.aborted,true)
+   assert.deepEqual(offsets,[6,6])
+   assert.match(ui.html(),/7–7/)
+   await ui.navigate(base+'/runs?run=video:native-task-0')
+   cancel(Error('previous request'))
+   await ui.settle()
+   assert.deepEqual(offsets,[6,6,0])
+   assert.doesNotMatch(ui.html(),/正在打开原任务|无法打开原任务|推开窗/)
+   assert.match(ui.html(),/打开原任务/)
+ }finally{ui.unmount()}
+})
+
+test('denied or mismatched replies disable both native and shot navigation across locator changes',async()=>{
+ let count=0
+ const view=renderer({request:async()=>++count===1?response(6):{status:403}})
+ const ui=await view.mount('components/ProjectShared.vue',{reader:boundReader(),tab:'runs'},detail)
+ try{
+   assert.match(ui.html(),/暂时无法核对/)
+   assert.doesNotMatch(ui.html(),/打开原任务|production\/shots/)
+   await ui.navigate(base+'/runs?run=video:native-task-0')
+   await ui.navigate(base+'/runs?run=video:expired')
+   await ui.navigate(detail)
+   assert.equal(count,2)
+   assert.match(ui.html(),/无法继续查看/)
+   assert.doesNotMatch(ui.html(),/打开原任务|推开窗/)
+ }finally{ui.unmount()}
+})
+
+test('a missing producer receipt blocks the external task only, recovery reuses the same run',async()=>{
+ const states=['unknown','completed','unknown']
+ const signals:AbortSignal[]=[]
+ const view=renderer({
+   request:async()=>{
+     const data=boundResponse(6)
+     data.data.items[0].state=states.shift()!
+     return data
+   },
+   capability:async(_name,_target,{signal})=>{
+     signals.push(signal)
+     return new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve()))
+   }
+ })
+ const ui=await view.mount('components/ProjectShared.vue',{reader:boundReader(),tab:'runs'},detail)
+ try{
+   assert.match(ui.html(),/暂时无法核对原任务/)
+   assert.ok(ui.html().includes(base+'/production/shots/ep/river/sh0'))
+   assert.doesNotMatch(ui.html(),/open-native-run/)
+   await ui.click('refresh-runs')
+   await ui.click('open-native-run')
+   assert.equal(signals.length,1)
+   await ui.click('refresh-runs')
+   assert.ok(signals[0].aborted)
+   assert.doesNotMatch(ui.html(),/open-native-run|已完成/)
+   assert.equal(ui.router.currentRoute.value.fullPath,detail)
+ }finally{ui.unmount()}
+})

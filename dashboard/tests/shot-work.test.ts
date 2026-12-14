@@ -1,0 +1,226 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {inspectFrame,shotFrames,firstFrameRequest,shotIntent,shotAt,readShotRun} from '../src/platform/shot-work.ts'
+import {renderer} from './vue-render.ts'
+
+const id=(n:number)=>'019abcde-0000-7000-8000-'+String(n).padStart(12,'0')
+const project_id=id(1),revision_id=id(2)
+const target={kind:'shot',episode:'e1',scene:'room',key:'door'}
+const files=[3,4,5].map(n=>({file_id:id(n),path:'still/'+n+'.jpg',content_ref:{store_id:id(6),artifact_id:id(7),version_id:id(n+10)}}))
+const versions=files.map((file,i)=>({key:'v'+i,label:'画面'+i,purpose:'keyframe',file_refs:[{file_id:file.file_id,content_ref:file.content_ref,purpose:'image'}],review:{state:'approved'}}))
+const run_refs=Array.from({length:9},(_,i)=>({service_id:'image',run_id:'run'+i}))
+const shot={key:target.key,title:'进门',image_file_id:id(5),selected_versions:[{purpose:'keyframe',version_key:'v0'}],versions,run_ref:run_refs[7],result_file_ids:[]}
+const project={project_id,revision_id,manifest:{name:'项目样例',files,run_refs}}
+const body={episodes:['e1','e2'].map(key=>({key,scenes:[{key:'room',shots:[{...shot,title:key}]}]}))}
+const receipt={project_id,revision_id,total:9,offset:6,items:run_refs.slice(6).map((ref,i)=>({...ref,state:i===1?'completed':'failed'}))}
+test('frame lookup binds the entire shot path and selects pinned image before latest',()=>{
+ assert.equal(shotAt(body,target)?.title,'e1')
+ assert.equal(shotAt(body,{...target,episode:'e2'})?.title,'e2')
+ assert.equal(shotAt({...body,episodes:[...body.episodes,body.episodes[0]]},target),undefined)
+ assert.equal(shotFrames(shot,files)[0].file,id(3))
+ assert.equal(shotFrames({...shot,selected_versions:[]},files)[0].file,id(5))
+ assert.deepEqual(shotFrames(shot,files.slice(1)),[])
+ assert.deepEqual(shotFrames(shot,[{...files[0],content_ref:files[1].content_ref},...files.slice(1)]),[])
+ assert.deepEqual(shotFrames({...shot,versions:[...versions,versions[0]]},files),[])
+})
+test('selected segments retain their own names and file bindings',()=>{
+ const segments=[{key:'a',label:'进门'},{key:'b',label:'出门'}]
+ const grouped={...shot,segments,versions:segments.map((s,i)=>({...versions[i],segment_key:s.key})),selected_versions:segments.map((s,i)=>({version_key:'v'+i,segment_key:s.key,purpose:'keyframe'}))}
+ assert.deepEqual(shotFrames(grouped,files).map(f=>f.label),['进门 · 关键帧 · 画面0','出门 · 关键帧 · 画面1'])
+})
+test('only scoped queries read the current shot; explicit text edits stay verbatim',()=>{
+ assert.equal(shotIntent('请查看当前画面。'),'frame')
+ assert.equal(shotIntent('给我看这镜目前采用的图'),'frame')
+ assert.equal(shotIntent('帮我看看本镜头选用的关键帧'),'frame')
+ assert.equal(shotIntent('重画选区'),'produce')
+ assert.equal(shotIntent('用 B 作首帧，缓慢推近'),'firstFrame')
+ assert.equal(shotIntent('追加：用 B 作首帧'),'edit')
+ assert.equal(shotIntent('把「门前」用作视频首帧，推近'),'firstFrame')
+ assert.equal(shotIntent('请 把 「甲：生成视频\n乙：首帧」 改成 「乙：出发」'),'edit')
+ assert.equal(shotIntent('将「用 B 作首帧」改为「用 A 作首帧」'),'edit')
+ assert.deepEqual(firstFrameRequest('请用「开门」作首帧，停留 2 秒再推近，时长 4.5 秒。'),{title:'开门',text:'停留 2 秒再推近',seconds:'4.5'})
+ assert.deepEqual(firstFrameRequest('把这张图用作视频首帧，慢慢摇到窗外'),{title:'',text:'慢慢摇到窗外',seconds:''})
+ assert.deepEqual(firstFrameRequest('用 B 作首帧，停留 2 秒'),{title:'B',text:'停留 2 秒',seconds:''})
+ assert.equal(shotIntent('帮我查看制作进度'),'status')
+ assert.equal(shotIntent('把人物的脸调亮一点，保留夜景。先出一张让我看，满意再做视频。'),'produce')
+ assert.equal(shotIntent('把「调亮」改为「暗下来」'),'edit')
+ assert.equal(shotIntent('追加：查看当前画面'),'edit')
+})
+test('read only the registered run, reject repeated, replaced or wrong revision results',async()=>{
+ const signal=new AbortController().signal
+ let count=0
+ const sdk={app:{request:async()=>{count++;return {status:200,data:{...receipt,revision_id:id(20)}}}}}
+ await assert.rejects(readShotRun(sdk,project,{service_id:'video',run_id:'run7'},signal))
+ await assert.rejects(readShotRun(sdk,{...project,manifest:{run_refs:[...run_refs,shot.run_ref]}},shot.run_ref,signal))
+ assert.equal(count,0)
+ await assert.rejects(readShotRun(sdk,project,shot.run_ref,signal))
+ assert.equal(count,1)
+})
+async function setup(t:test.TestContext,runResponse=async()=>({status:200,data:receipt})){
+ const calls:any[]=[],data=new Map<string,string>()
+ const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v),removeItem:(k:string)=>data.delete(k)}
+ for(const [key,value] of Object.entries({window:{localStorage:storage,sessionStorage:storage},document:{activeElement:null,addEventListener(){},removeEventListener(){}}})){
+  const old=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{configurable:true,value})
+  t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else Reflect.deleteProperty(globalThis,key)})
+ }
+ const view=renderer({read:async()=>({items:[]}),request:async args=>{
+   calls.push(args)
+   if(args.path==='/api/v1/project/shot_input')return {status:200,data:{target:args.body,input_state:'single'}}
+   if(args.path==='/api/v1/project/run_status')return runResponse()
+   return {status:200,data:{project_id,revision_id,available:false}}
+ }})
+ async function mount(episode='e1',scope=body){
+  const panel=await view.mount('components/drama/DramaEditPanel.vue',{reader:{project,content:{ai_short_drama:scope}},shotDetail:true,choices:[{target:{...target,episode},label:'进门',original:'进门'}]})
+  await panel.click('toggle-text')
+  return panel
+ }
+ return {view,mount,calls}
+}
+test('shot progress follows the bound task, suppresses late status and stops on completion or closed dialog',async t=>{
+ let finish!:()=>void, count=0
+ const wait=new Promise<void>(resolve=>{finish=resolve})
+ const {mount,calls,view}=await setup(t,async()=>{
+  const n=++count
+  if(n===2)await wait
+  if(n===5)throw Object.assign(Error(),{code:'SESSION_REVOKED'})
+  const items=receipt.items.map(item=>({...item,state:n===1?'queued':n===2?'failed':n===3?'running':'completed'}))
+  return {status:200,data:{...receipt,items}}
+ })
+ const network=new EventTarget()
+ Object.assign(window,{addEventListener:network.addEventListener.bind(network),removeEventListener:network.removeEventListener.bind(network)})
+ t.mock.timers.enable({apis:['setInterval']})
+ const ui=await mount()
+ const tick=async()=>{t.mock.timers.tick(30000);await ui.settle()}
+ try{
+  assert.match(ui.html(),/图像制作 · 排队中/)
+  await tick()
+  await tick()
+  assert.equal(count,2)
+  network.dispatchEvent(new Event('offline'))
+  await tick()
+  assert.equal(count,2)
+  assert.doesNotMatch(ui.html(),/排队中|未成功/)
+  view.lifecycle('hidden')
+  network.dispatchEvent(new Event('online'))
+  await tick()
+  assert.equal(count,2)
+  view.lifecycle('active')
+  await ui.settle()
+  finish()
+  await ui.settle()
+  assert.equal(count,3)
+  assert.match(ui.html(),/图像制作 · 进行中/)
+  assert.doesNotMatch(ui.html(),/未成功/)
+  await tick()
+  assert.match(ui.html(),/图像制作 · 已完成/)
+  await tick()
+  assert.equal(count,4)
+  await ui.click('toggle-text')
+  await tick()
+  assert.equal(count,4)
+  await ui.click('toggle-text')
+  await tick()
+  assert.equal(count,5)
+  assert.doesNotMatch(ui.html(),/MCP 对话|已完成/)
+  assert.match(ui.html(),/权限已变化/)
+  for(const req of calls){
+    assert.match(req.path,/\/(run_status|drama_rewrite_available)$/)
+    if(req.path.endsWith('run_status'))assert.deepEqual(req.body,{project_id,revision_id,offset:6})
+  }
+ }finally{finish();ui.unmount()}
+})
+test('current frame is outside the text dialog; progress uses the original page without leaking the request',async t=>{
+ const {mount,calls}=await setup(t)
+ const panel=await mount()
+ try {
+ assert.match(panel.html(),/图像制作 · 已完成。本镜头尚未登记选用成片/)
+ assert.deepEqual(calls[0].body,{project_id,revision_id,offset:6})
+ await panel.fill('request-draft','查看当前画面')
+ await panel.click('preview-text')
+ assert.match(panel.html(),/当前镜头作品.*画面0/)
+ assert.doesNotMatch(panel.html().split('<aside')[1],/<img|<video/)
+ await panel.fill('request-draft','查看制作进度')
+ await panel.click('preview-text')
+ assert.deepEqual(calls[0],calls.at(-1))
+ assert.equal(calls.length,3)
+ } finally { panel.unmount() }
+})
+test('media request stays local and isolated by episode after leaving the page',async t=>{
+ const {mount,calls}=await setup(t)
+ const request='调亮人脸，先出一张让我审'
+ let panel=await mount()
+ await panel.fill('request-draft',request)
+ await panel.click('preview-text')
+ assert.match(panel.html(),/制作草稿 · 尚未提交/)
+ assert.doesNotMatch(panel.html(),/采用到当前对象/)
+ panel.unmount()
+ panel=await mount('e2')
+ assert.doesNotMatch(panel.html(),/调亮人脸/)
+ panel.unmount()
+ panel=await mount()
+ assert.match(panel.html(),/调亮人脸/)
+ assert.doesNotMatch(JSON.stringify(calls),/调亮人脸/)
+ const checks=calls.filter(c=>c.path==='/api/v1/project/shot_input')
+ assert.equal(calls.length,7)
+ assert.equal(checks.length,1)
+ assert.deepEqual(checks[0].body,{project_id,revision_id,episode:'e1',scene:'room',shot:'door',file_id:id(3),version_id:id(13)})
+ panel.unmount()
+})
+test('selected shot result is opened before a newer unselected version',async t=>{
+ const {view}=await setup(t)
+ const html=await view.render('components/drama/DramaVersions.vue',{reader:{project},versions:versions.map(v=>({...v,file_refs:[]})),selections:shot.selected_versions})
+ assert.match(html,/<h3[^>]*>画面0 /)
+ assert.doesNotMatch(html,/<h3[^>]*>画面2 /)
+})
+
+test('a production draft keeps its original segment until explicitly rebound',async t=>{
+ const {mount,calls}=await setup(t)
+ const selected_versions=[0,1].map(i=>({purpose:'keyframe',version_key:'v'+i}))
+ const scope={episodes:[{key:'e1',scenes:[{key:'room',shots:[{...shot,selected_versions}]}]}]}
+ let page=await mount('e1',scope)
+ await page.fill('request-draft','调亮人物')
+ await page.click('preview-text')
+ assert.match(page.html(),/草稿暂未指定画面/)
+ await page.click('frame-0')
+ await page.click('bind-work')
+ await page.click('frame-1')
+ assert.equal(calls.filter(c=>c.path.endsWith('/shot_input')).length,1)
+ assert.match(page.html(),/画面格式和大小符合导入条件/)
+ assert.match(page.html(),/草稿画面 · 关键帧 · 画面0/)
+ assert.match(page.html(),/使用当前画面 · 关键帧 · 画面1/)
+ page.unmount()
+ page=await mount('e1',scope)
+ assert.match(page.html(),/草稿画面 · 关键帧 · 画面0/)
+ await page.click('restore-work')
+ assert.doesNotMatch(page.html(),/使用当前画面/)
+ await page.click('frame-1')
+ await page.click('bind-work')
+ assert.match(page.html(),/草稿画面 · 关键帧 · 画面1/)
+ assert.doesNotMatch(JSON.stringify(calls),/调亮人物/)
+ page.unmount()
+})
+test('the prototype status phrase checks the existing job and never rewrites text',async t=>{
+ const {mount,calls}=await setup(t)
+ const page=await mount()
+ const n=calls.length
+ await page.fill('request-draft','现在到哪一步？')
+ await page.click('preview-text')
+ assert.equal(calls.length,n+1)
+ assert.equal(calls[n].path,'/api/v1/project/run_status')
+ assert.doesNotMatch(JSON.stringify(calls),/现在到哪一步/)
+ page.unmount()
+})
+
+test('image readiness is bound to the entire shot, and cannot be mistaken for generation',async()=>{
+  const call=async(status:number,patch:object={},input_state='chunked')=>inspectFrame({app:{request:async({body})=>({status,data:{target:{...body,...patch},input_state}})}},project,target,files[0],new AbortController().signal)
+  assert.match(await call(200),/分段/)
+  assert.match(await call(200,{},'unsupported'),/不支持/)
+  for (const k of ['project_id','revision_id','episode','scene','shot','file_id','version_id']){
+    assert.match(await call(200,{[k]:'other'}),/暂时无法/)
+  }
+  assert.match(await call(200,{},'submitted'),/暂时无法/)
+  assert.match(await call(503),/暂时无法/)
+  await assert.rejects(call(403),{name:'ProjectAccessChanged'})
+  await assert.rejects(call(409),{name:'ProjectRevisionChanged'})
+})

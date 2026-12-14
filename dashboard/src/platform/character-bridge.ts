@@ -415,6 +415,7 @@ export function createCharacterReviewer(sdk: AppSDK, storage: RecoveryStorage, c
 }
 
 export interface CharacterBootstrapState {
+  groupId?: string
   schemaVersion?: 1
   dramaProjectId: string
   dramaRevisionId: string
@@ -470,6 +471,7 @@ export type BootstrapOutcome =
   | { kind: 'bound'; projectId: string; revisionId: string; dramaRevisionId: string }
 
 export interface BootstrapRunInput {
+  groupId?: string
   dramaProject: ProjectOpen
   dramaName: string
   readDramaDoc: (fileId: string) => Promise<{ text: string }>
@@ -491,6 +493,7 @@ function validateBootstrapState(raw: CharacterBootstrapState | undefined, dramaP
     !Array.isArray(raw.sourceFileIds) || !raw.sourceFileIds.length ||
     new Set(raw.sourceFileIds).size !== raw.sourceFileIds.length ||
     !raw.sourceFileIds.every(id => uuid.test(id)) ||
+    (raw.groupId !== undefined && (typeof raw.groupId !== 'string' || !uuid.test(raw.groupId))) ||
     typeof raw.createCommitId !== 'string' || !uuid.test(raw.createCommitId) ||
     typeof raw.createEntryPath !== 'string' || !raw.createEntryPath ||
     typeof raw.createEntryText !== 'string' ||
@@ -525,6 +528,7 @@ function validateBootstrapState(raw: CharacterBootstrapState | undefined, dramaP
 
 function matchesOwnedCreatePending(pending: CreateRecord, st: CharacterBootstrapState): boolean {
   return (
+    pending.request.group_id === st.groupId &&
     pending.request.commit_id === st.createCommitId &&
     pending.requestHash === st.createRequestHash &&
     pending.request.category === 'character' &&
@@ -842,6 +846,7 @@ export function createCharacterBootstrapController(
           category: 'character',
           entry_path: createEntryPath,
           entry_text: createEntryText,
+          ...(input.groupId ? {group_id:input.groupId} : {}),
         })
         live()
         const recheckCreator = createProjectCreator(sdk, storage)
@@ -865,6 +870,7 @@ export function createCharacterBootstrapController(
           createEntryPath,
           createEntryText,
           createRequestHash: reqHash,
+          ...(input.groupId ? {groupId:input.groupId} : {}),
           importCommitId,
           ...(reviewCommitId ? { reviewCommitId } : {}),
           ...(bindCommitId ? { bindCommitId } : {}),
@@ -877,6 +883,7 @@ export function createCharacterBootstrapController(
           category: 'character',
           entry_path: st.createEntryPath!,
           entry_text: st.createEntryText!,
+          ...(st.groupId ? {group_id:st.groupId} : {}),
         })
         if (recomputedCreateHash !== st.createRequestHash) {
           fail('建项恢复记录请求摘要不一致，已停止操作并保留记录。')
@@ -900,6 +907,7 @@ export function createCharacterBootstrapController(
                 category: 'character',
                 entry_path: st.createEntryPath!,
                 entry_text: st.createEntryText!,
+                ...(st.groupId ? {group_id:st.groupId} : {}),
               }, st.createCommitId!)
             }
             const res = await creator.submit()

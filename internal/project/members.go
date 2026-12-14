@@ -29,6 +29,9 @@ func (s *Service) ChangeMember(ctx context.Context, p Principal, r MemberChangeR
 		return result, err
 	}
 	defer tx.Rollback(context.Background())
+	if err = advisory(ctx, tx, "groups:"+p.OrganizationID); err != nil {
+		return result, err
+	}
 	if err = advisory(ctx, tx, "member:"+p.OrganizationID+":"+r.ProjectID+":"+r.SubjectID); err != nil {
 		return result, err
 	}
@@ -81,11 +84,18 @@ func (s *Service) ChangeMember(ctx context.Context, p Principal, r MemberChangeR
 		return result, tx.Commit(ctx)
 	}
 	if r.Role == "none" {
-		_, err = tx.Exec(ctx, "DELETE FROM studio.project_members WHERE organization_id=$1 AND project_id=$2 AND subject_id=$3", p.OrganizationID, r.ProjectID, r.SubjectID)
+		_, err = tx.Exec(ctx, "DELETE FROM studio.project_direct_roles WHERE organization_id=$1 AND project_id=$2 AND subject_id=$3", p.OrganizationID, r.ProjectID, r.SubjectID)
 	} else {
-		_, err = tx.Exec(ctx, "INSERT INTO studio.project_members(organization_id,project_id,subject_id,role) VALUES($1,$2,$3,$4) ON CONFLICT(organization_id,project_id,subject_id) DO UPDATE SET role=EXCLUDED.role", p.OrganizationID, r.ProjectID, r.SubjectID, r.Role)
+		_, err = tx.Exec(ctx, "INSERT INTO studio.project_direct_roles(organization_id,project_id,subject_id,role) VALUES($1,$2,$3,$4) ON CONFLICT(organization_id,project_id,subject_id) DO UPDATE SET role=EXCLUDED.role", p.OrganizationID, r.ProjectID, r.SubjectID, r.Role)
 	}
 	if err != nil {
+		return result, err
+	}
+	groups, err := groupsFor(ctx, tx, p.OrganizationID)
+	if err != nil {
+		return result, err
+	}
+	if err = setEffectiveRole(ctx, tx, p.OrganizationID, r.ProjectID, r.SubjectID, effectiveRole(r.Role, groups, r.ProjectID, r.SubjectID)); err != nil {
 		return result, err
 	}
 	if err = s.coord.Store.ChangedTx(ctx, tx, p.OrganizationID, r.ProjectID, r.SubjectID); err != nil {

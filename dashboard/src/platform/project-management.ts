@@ -55,14 +55,14 @@ export function restoredListView(to: Record<string, unknown>, from: Record<strin
   return view && Object.values(view).some(Boolean) ? view : undefined
 }
 /** Complete the authorized category before sorting/counting; never claim a partial page is the full result. */
-export async function collectProjects(category: Category, read: (args: Record<string, unknown>) => Promise<{ items: ProjectItem[]; next_cursor?: string | null }>, active: () => boolean): Promise<ProjectItem[]> {
+export async function collectProjects(category: Category | undefined, read: (args: Record<string, unknown>) => Promise<{ items: ProjectItem[]; next_cursor?: string | null }>, active: () => boolean): Promise<ProjectItem[]> {
   const projects = new Map<string, ProjectItem>(), cursors = new Set<string>()
   let cursor = ''
   do {
     if (!active()) throw new DOMException('查询已取消。', 'AbortError')
-    const page = await read({ category, limit: 100, ...(cursor ? { cursor } : {}) })
+    const page = await read({ ...(category ? {category} : {}), limit: 100, ...(cursor ? { cursor } : {}) })
     if (!active()) throw new DOMException('查询已取消。', 'AbortError')
-    if (!Array.isArray(page.items) || page.items.length > 100 || page.items.some(p => p.category !== category || typeof p.name !== 'string' || !validID(p.project_id) || !validID(p.head_revision_id))) throw new Error('项目列表返回内容不正确。')
+    if (!Array.isArray(page.items) || page.items.length > 100 || page.items.some(p => (category ? p.category !== category : typeof p.category !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(p.category)) || typeof p.name !== 'string' || !validID(p.project_id) || !validID(p.head_revision_id))) throw new Error('项目列表返回内容不正确。')
     if (page.next_cursor != null && typeof page.next_cursor !== 'string') throw new Error('项目分页信息不正确。')
     if (page.items.some(p => (p.can_write !== undefined && typeof p.can_write !== 'boolean') || (p.updated_at !== undefined && typeof p.updated_at !== 'string'))) throw new Error('项目资料返回内容不正确。')
     for (const item of page.items) projects.set(item.project_id, item)

@@ -322,7 +322,7 @@ func TestCharacterDramaBridgeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	var zeroLifecycle int64
-	if _, err := svc.ChangeLifecycle(ctx, u1, LifecycleRequest{ProjectID: x1Create.ProjectID, ExpectedRevisionID: x1ApprovedV1.RevisionID, ExpectedLifecycleVersion: &zeroLifecycle, ChangeID: newID()}, true); err != nil {
+	if _, err := svc.ChangeLifecycle(withLifecycleAdmin(ctx,u1), u1, LifecycleRequest{ProjectID: x1Create.ProjectID, ExpectedRevisionID: x1ApprovedV1.RevisionID, ExpectedLifecycleVersion: &zeroLifecycle, ChangeID: newID()}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.AuthorizeArtifact(ctx, u1, Permission{Action: "read", Version: &x1Portrait, Access: &srcAccess}); !errors.Is(err, ErrForbidden) {

@@ -7,6 +7,8 @@ export const createCategories = [
   { key: 'image', label: '图像创作' },
   { key: 'music-mv', label: 'music-mv（历史）' },
 ] as const
+// Old receipts and in-work character references still use the full directory.
+export const workCategories = createCategories.filter(c => c.key !== 'character' && c.key !== 'music-mv')
 export const createBodyLimit = 1024 * 1024
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const hashPattern = /^[0-9a-f]{64}$/
@@ -16,7 +18,7 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const invalid = (): never => { throw new CreateError('INVALID_RESPONSE') }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : invalid()
 const id = (v: unknown): string => typeof v === 'string' && uuid.test(v) ? v : invalid()
-export interface CreateInput { name: string; category: string; entry_path: string; entry_text: string }
+export interface CreateInput { group_id?:string; name: string; category: string; entry_path: string; entry_text: string }
 export interface CreateRequest extends CreateInput { commit_id: string }
 export interface CreateResult { project_id: string; revision_id: string }
 export interface CreateRecord { schemaVersion: 1; request: CreateRequest; requestHash: string; result?: CreateResult }
@@ -46,13 +48,14 @@ function validPath(path: string): boolean {
 }
 function parseRequest(value: unknown): CreateRequest {
   const r = object(value)
-  if (Object.keys(r).sort().join(',') !== 'category,commit_id,entry_path,entry_text,name') invalid()
+  if (Object.keys(r).filter(k=>k!=='group_id').sort().join(',') !== 'category,commit_id,entry_path,entry_text,name') invalid()
+  if ('group_id' in r) id(r.group_id)
   id(r.commit_id)
   if (typeof r.name !== 'string' || !r.name.trim() || !/[^\p{White_Space}]/u.test(r.name) || [...r.name].length > 256 || /[\ud800-\udfff]/u.test(r.name)) throw new CreateError('INVALID_NAME')
   if (typeof r.category !== 'string' || !createCategories.some(c => c.key === r.category)) throw new CreateError('INVALID_CATEGORY')
   if (typeof r.entry_path !== 'string' || !validPath(r.entry_path)) throw new CreateError('INVALID_PATH')
   if (typeof r.entry_text !== 'string' || /[\ud800-\udfff]/u.test(r.entry_text)) throw new CreateError('INVALID_TEXT')
-  const request = { commit_id: r.commit_id as string, name: r.name, category: r.category, entry_path: r.entry_path, entry_text: r.entry_text }
+  const request = { commit_id: r.commit_id as string, name: r.name, category: r.category, entry_path: r.entry_path, entry_text: r.entry_text, ...(r.group_id?{group_id:r.group_id as string}:{}) }
   if (createRequestBytes(request) > createBodyLimit) throw new CreateError('BODY_TOO_LARGE')
   return request
 }
@@ -123,7 +126,7 @@ export function createProjectCreator(sdk: AppSDK, storage: RecoveryStorage) {
     live(); if (hidden || working || record || readRecord()) throw new CreateError('PENDING_CREATE')
     working = true
     try {
-      const request = parseRequest({ commit_id: explicitCommitId || commitID(), name: input.name.trim(), category: input.category, entry_path: input.entry_path.trim(), entry_text: input.entry_text })
+      const request = parseRequest({ commit_id: explicitCommitId || commitID(), name: input.name.trim(), category: input.category, entry_path: input.entry_path.trim(), entry_text: input.entry_text, ...(input.group_id?{group_id:input.group_id}:{}) })
       const requestHash = await createRequestHash(request)
       live(); if (hidden || readRecord()) throw new CreateError('PENDING_CREATE')
       save({ schemaVersion: 1, request, requestHash }); state = 'unknown'
@@ -172,4 +175,27 @@ export function createProjectCreator(sdk: AppSDK, storage: RecoveryStorage) {
     } finally { working = false }
   }
   return { begin, submit, status, clearTerminal, dispose, pending: () => record ? clone(record) : undefined, state: () => state }
+}
+
+
+// An empty selection means "not chosen". Personal work must be selected
+// explicitly too whenever an administrator can also create for a group.
+export const personalDestination = 'personal'
+export function creationDestinations(data:unknown) {
+  const result=object(data)
+  if (!Array.isArray(result.creation_groups) || typeof result.can_create_personal!=='boolean') return invalid()
+  const seen=new Set<string>()
+  const options=result.creation_groups.map(value=>{
+    const row=object(value)
+    const group=id(row.group_id)
+    if (seen.has(group) || typeof row.name!=='string' || !row.name.trim()) return invalid()
+    seen.add(group)
+    return {id:group, label:row.name}
+  })
+  if (result.can_create_personal) options.unshift({id:personalDestination,label:'个人项目'})
+  return options
+}
+export function chooseDestination(choices:ReturnType<typeof creationDestinations>, prior:string) {
+  if (prior) return choices.some(c=>c.id===prior)?prior:''
+  return choices.length===1?choices[0].id:''
 }

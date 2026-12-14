@@ -1,23 +1,29 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useHost } from '../platform/host'
-import { createBodyLimit, createCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
+import { useCreationDestination } from '../platform/creation-destination'
+import { createBodyLimit, createCategories, workCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
 import { projectTarget } from '../platform/route-links'
 
 const props = defineProps<{ modal?: boolean; initialCategory?: string; returnToCaller?: boolean }>()
 const emit = defineEmits<{ close: []; created: [result: CreateResult]; busy: [busy: boolean] }>()
 const route = useRoute()
-const initialCategory = createCategories.some(c => c.key === (props.initialCategory || route.query.category)) ? String(props.initialCategory || route.query.category) : 'character'
+const choices = props.returnToCaller && props.initialCategory === 'character'
+  ? createCategories.filter(c => c.key === 'character') : workCategories
+const initialCategory = choices.find(c => c.key === (props.initialCategory || route.query.category))?.key || ''
 const router = useRouter(), { appSDK, dashboardHost } = useHost()
 const initialText = '# 制作审核记录\n\n## 目标\n'
-const name = ref(''), category = ref(initialCategory), entryPath = ref('review.md'), entryText = ref(initialText)
+const name = ref(''), category = ref<string>(initialCategory), entryPath = ref('review.md'), entryText = ref(initialText)
 const editor = ref<HTMLTextAreaElement>(), client = shallowRef<ReturnType<typeof createProjectCreator>>()
 const pending = ref<CreateRecord>(), result = ref<CreateResult>(), state = ref<CreateState>('unknown')
 const busy = ref(false), hidden = ref(false), error = ref('')
 let alive = true, generation = 0, scroll = 0
 const stateText: Record<CreateState, string> = { unknown: '创建结果待确认', preparing: '创建仍在准备', committed: '项目已创建', conflict: '原创建发生冲突', failed: '原创建已失败' }
-const bodyBytes = computed(() => createRequestBytes({ commit_id: '01900000-0000-7000-8000-000000000000', name: name.value.trim(), category: category.value, entry_path: entryPath.value.trim(), entry_text: entryText.value }))
+const {destinations,destination,checking,groupWarning,groupID,permitted,refreshDestinations,selectDestination,resetDestination} =
+  useCreationDestination(appSDK,()=>alive && !!client.value && !hidden.value && scope()===initialScope,()=>busy.value)
+onMounted(()=>void refreshDestinations())
+const bodyBytes = computed(() => createRequestBytes({ commit_id: '01900000-0000-7000-8000-000000000000', name: name.value.trim(), category: category.value, entry_path: entryPath.value.trim(), entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) }))
 const draftChanged = computed(() => !pending.value && (name.value !== '' || category.value !== initialCategory || entryPath.value !== 'review.md' || entryText.value !== initialText))
 const current = (c: NonNullable<typeof client.value>) => alive && client.value === c
 function sync() { pending.value = client.value?.pending(); state.value = client.value?.state() || 'unknown' }
@@ -28,9 +34,12 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
   finally { if (alive && revision === generation) { sync(); busy.value = false } }
 }
 function create() {
-  if (pending.value || bodyBytes.value > createBodyLimit) return
+  if (pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
   void task(async c => {
-    await c.begin({ name: name.value, category: category.value, entry_path: entryPath.value, entry_text: entryText.value })
+    const original=destination.value
+    await refreshDestinations()
+    if (!current(c) || hidden.value || !permitted.value || original!==destination.value) return
+    await c.begin({ name: name.value, category: category.value, entry_path: entryPath.value, entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) })
     if (!current(c)) return
     sync(); const value = await c.submit(); if (current(c)) result.value = value.result
   })
@@ -55,14 +64,14 @@ watch([editor, entryText], async () => { await nextTick(); if (editor.value) { e
 try { client.value = createProjectCreator(appSDK, window.localStorage); sync() } catch (reason) { error.value = createError(reason) }
 const scope = () => { const c = appSDK.context.get(); return JSON.stringify([c.userId, c.organizationId, c.stationId, c.appId, c.installationId, c.contextRevision]) }
 const initialScope = scope()
-function revoke() { generation++; client.value?.dispose(); client.value = undefined; pending.value = undefined; result.value = undefined; resetDraft(); state.value = 'unknown'; busy.value = false; dashboardHost.setDirty(false) }
+function revoke() { resetDestination(); generation++; client.value?.dispose(); client.value = undefined; pending.value = undefined; result.value = undefined; resetDraft(); state.value = 'unknown'; busy.value = false; dashboardHost.setDirty(false) }
 const stopContext = appSDK.context.subscribe(() => { if (scope() !== initialScope) { revoke(); error.value = '会话已变化，请重新打开项目应用。原创建记录已保留。' } })
 const stopLifecycle = appSDK.lifecycle.subscribe(event => {
-  if (event === 'hidden') { scroll = dashboardHost.getScroll(); hidden.value = true }
-  if (event === 'active') { hidden.value = false; dashboardHost.restoreScroll(scroll) }
+  if (event === 'hidden') { resetDestination(false); scroll = dashboardHost.getScroll(); hidden.value = true }
+  if (event === 'active') { hidden.value = false; dashboardHost.restoreScroll(scroll); void refreshDestinations() }
   if (event === 'dispose') { alive = false; revoke() }
 })
-onBeforeUnmount(() => { alive = false; generation++; client.value?.dispose(); stopContext(); stopLifecycle(); dashboardHost.setDirty(false) })
+onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.value?.dispose(); stopContext(); stopLifecycle(); dashboardHost.setDirty(false) })
 </script>
 
 <template>
@@ -72,7 +81,7 @@ onBeforeUnmount(() => { alive = false; generation++; client.value?.dispose(); st
     <p v-if="busy" class="state" role="status">正在确认创建结果…</p>
     <section v-if="pending" class="panel">
       <h2>{{ stateText[state] }}</h2>
-      <dl><dt>项目名称</dt><dd>{{ pending.request.name }}</dd><dt>分类</dt><dd>{{ createCategories.find(c => c.key === pending!.request.category)?.label }}</dd><dt>入口文档</dt><dd>{{ pending.request.entry_path }}</dd></dl>
+      <dl><dt>项目名称</dt><dd>{{ pending.request.name }}</dd><dt>分类</dt><dd>{{ createCategories.find(c => c.key === pending!.request.category)?.label }}</dd><dt>项目归属</dt><dd>{{pending.request.group_id ? destinations.find(d=>d.id===pending?.request.group_id)?.label || '原指定组织' : '个人项目'}}</dd><dt>入口文档</dt><dd>{{ pending.request.entry_path }}</dd></dl>
       <details><summary>查看原入口内容</summary><pre>{{ pending.request.entry_text }}</pre></details>
       <p v-if="state === 'unknown' || state === 'preparing'" class="hint">恢复时使用已保存的原内容。确认结果前，请继续恢复这次创建。</p>
       <p v-if="state === 'conflict' || state === 'failed'" class="hint">原创建已确认结束，可以保留原记录并开始新的创建。</p>
@@ -82,14 +91,25 @@ onBeforeUnmount(() => { alive = false; generation++; client.value?.dispose(); st
         <button v-if="state === 'committed' || state === 'conflict' || state === 'failed'" class="btn" :disabled="busy || hidden" @click="createAgain">继续新建</button>
       </div>
     </section>
-    <form v-else-if="client" class="panel" @submit.prevent="create">
+    <form v-else-if="client" data-testid="submit-project" class="panel" @submit.prevent="create">
       <h2>项目信息</h2>
-      <label>项目名称<input v-model="name" :disabled="busy || hidden" required placeholder="填写项目名称"><span class="hint">最多 256 个字符</span></label>
-      <label>项目分类<select v-model="category" :disabled="busy || hidden || returnToCaller"><option v-for="item in createCategories.filter(c => ['character', 'music', 'video', 'ai_short_drama', 'creative_video'].includes(c.key))" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+      <label v-if="destinations.length">项目归属
+        <select :value="destination" data-testid="creation-destination" :disabled="busy || checking || hidden"
+          @change="selectDestination(($event.target as HTMLSelectElement).value)">
+          <option disabled value="">请选择项目归属</option>
+          <option v-for="d in destinations" :key="d.id" :value="d.id">{{d.label}}</option>
+        </select>
+      </label>
+      <p v-if="checking" role="status">正在核对建项权限…</p>
+      <p v-else-if="groupWarning" role="status">{{groupWarning}}
+        <button type="button" class="btn" data-testid="check-destinations" :disabled="busy || hidden" @click="refreshDestinations">重新读取</button>
+      </p>
+      <label>项目名称<input data-testid="project-name" v-model="name" :disabled="busy || hidden" required placeholder="填写项目名称"><span class="hint">最多 256 个字符</span></label>
+      <label>项目分类<select data-testid="create-category" v-model="category" required :disabled="busy || hidden || returnToCaller"><option v-if="!returnToCaller" value="" disabled>请选择作品类型</option><option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
       <details v-if="!modal"><summary>初始审核文档</summary><label>入口文档路径<input v-model="entryPath" :disabled="busy || hidden" required placeholder="review.md"><span class="hint">使用项目内的相对路径，以 .md 或 .txt 结尾。</span></label>
       <label>入口文档内容<textarea ref="editor" v-model="entryText" :disabled="busy || hidden" rows="8" spellcheck="false" /></label>
       <p class="hint" :class="{ error: bodyBytes > createBodyLimit }">保存大小 {{ (bodyBytes / 1024).toFixed(1) }} / 1024 KiB<span v-if="bodyBytes > createBodyLimit">，请缩短入口内容。</span></p></details>
-      <button class="btn primary" type="submit" :disabled="busy || hidden || !name.trim() || !entryPath.trim() || bodyBytes > createBodyLimit">创建项目</button>
+      <button class="btn primary" type="submit" :disabled="busy || hidden || !permitted || !category || !name.trim() || !entryPath.trim() || bodyBytes > createBodyLimit">创建项目</button>
     </form>
   </main>
 </template>

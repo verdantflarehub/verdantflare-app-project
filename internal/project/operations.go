@@ -57,6 +57,7 @@ type CreateRequest struct {
 	Category  string `json:"category"`
 	EntryPath string `json:"entry_path"`
 	EntryText string `json:"entry_text"`
+	GroupID   string `json:"group_id,omitempty"`
 }
 type MetadataChange struct {
 	Name            *string `json:"name,omitempty"`
@@ -97,6 +98,7 @@ type Result struct {
 	Invalidated []string   `json:"invalidated_selections"`
 }
 type OpenResult struct {
+	AccessSources []AccessSource `json:"access_sources,omitempty"`
 	Result
 	HeadRevisionID   string    `json:"head_revision_id"`
 	ParentRevisionID string    `json:"parent_revision_id"`
@@ -113,13 +115,15 @@ type CommitStatus struct {
 	CurrentRevisionID string  `json:"current_revision_id,omitempty"`
 }
 type ListRequest struct {
-	Deleted      *bool  `json:"deleted,omitempty"`
-	RequireWrite bool   `json:"require_write,omitempty"`
-	Category     string `json:"category,omitempty"`
-	Cursor       string `json:"cursor,omitempty"`
-	Limit        int    `json:"limit,omitempty"`
+	IncludeCreationGroups *bool  `json:"include_creation_groups,omitempty"`
+	Deleted               *bool  `json:"deleted,omitempty"`
+	RequireWrite          bool   `json:"require_write,omitempty"`
+	Category              string `json:"category,omitempty"`
+	Cursor                string `json:"cursor,omitempty"`
+	Limit                 int    `json:"limit,omitempty"`
 }
 type ListItem struct {
+	IsOwner          bool      `json:"is_owner"`
 	ProjectID        string    `json:"project_id"`
 	HeadRevisionID   string    `json:"head_revision_id"`
 	Name             string    `json:"name"`
@@ -131,9 +135,15 @@ type ListItem struct {
 	CanDelete        bool      `json:"can_delete"`
 	LifecycleVersion int64     `json:"lifecycle_version"`
 }
+type CreationGroup struct {
+	ID   string `json:"group_id"`
+	Name string `json:"name"`
+}
 type ListResult struct {
-	Items      []ListItem `json:"items"`
-	NextCursor string     `json:"next_cursor"`
+	CanCreatePersonal *bool            `json:"can_create_personal,omitempty"`
+	CreationGroups    *[]CreationGroup `json:"creation_groups,omitempty"`
+	Items             []ListItem       `json:"items"`
+	NextCursor        string           `json:"next_cursor"`
 }
 
 type Source struct {

@@ -4,6 +4,9 @@ import { ProjectReader, type ProjectItem } from '../platform/project-reader'
 import ProjectMedia from './ProjectMedia.vue'
 import { useVisible } from '../platform/visible'
 import { coverFile, defaultCoverPosition, type CoverPosition } from '../platform/cover-position'
+import { dramaPoster, dramaProgress } from '../platform/drama-card'
+import DramaIcon from './drama/DramaIcon.vue'
+const status=ref(''), source=ref('')
 const props = defineProps<{ project: ProjectItem }>()
 const root = ref<HTMLElement | null>(null), visible = useVisible(root)
 const reader = shallowRef<ProjectReader | null>(null), fileID = ref<string | null>(null)
@@ -11,6 +14,7 @@ const position = ref<CoverPosition>(defaultCoverPosition())
 let generation = 0
 watch(() => [props.project.project_id, props.project.head_revision_id], () => {
   generation++; reader.value?.dispose(); reader.value = null; fileID.value = null
+  status.value=''; source.value=''
 })
 watch(() => [visible.value, props.project.project_id, props.project.head_revision_id], async () => {
   if (!visible.value || reader.value) return
@@ -19,9 +23,21 @@ watch(() => [visible.value, props.project.project_id, props.project.head_revisio
   try {
     await next.load()
     if (current !== generation) return
-    fileID.value = coverFile(next.content)
+    if (props.project.category==='ai_short_drama') {
+      const project=next.project!
+      if (project.manifest.category!==props.project.category || (project.head_revision_id && project.head_revision_id!==project.revision_id)) {
+        status.value='项目已更新，请刷新'
+        return
+      }
+      const poster=dramaPoster(next.content,project.manifest.files)
+      fileID.value=poster.file
+      source.value=poster.source
+      status.value=dramaProgress(next.content?.ai_short_drama,project.manifest.files)
+    } else fileID.value = coverFile(next.content)
     position.value = next.content?.cover_position || defaultCoverPosition()
-  } catch { if (current === generation) { next.dispose(); reader.value = null } }
+  } catch { if (current === generation) { next.dispose(); reader.value = null
+      if (props.project.category==='ai_short_drama') status.value='进度暂不可用'
+    } }
 })
 onBeforeUnmount(() => { generation++; reader.value?.dispose() })
 </script>
@@ -39,6 +55,7 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
       :contain="project.category === 'image'"
       :object-position="position"
     />
+    <DramaIcon v-else-if="project.category==='ai_short_drama'" kind="film" class="placeholder"/>
     <span v-else aria-hidden="true">{{
       project.category === "music"
         ? "♫"
@@ -46,11 +63,23 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
           ? "▷"
           : "◉"
     }}</span>
+    <small v-if="source" class="cover-source">{{source}}</small>
+    <small v-if="status" class="cover-progress" data-testid="card-progress">{{status}}</small>
   </div>
 </template>
 
 <style scoped>
+.project-cover .placeholder { width:38px; height:38px; color:var(--muted) }
+.cover-progress,.cover-source {
+  position:absolute; z-index:1; left:10px; background:rgba(12,16,22,.82); color:#fafafa;
+  padding:5px 9px; font-size:12px; line-height:1.4; border-radius:6px;
+  max-width:calc(100% - 20px); white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+  font-variant-numeric:tabular-nums; pointer-events:none;
+}
+.cover-progress {bottom:10px}
+.cover-source {top:10px}
 .project-cover {
+  position:relative;
   aspect-ratio: 16 / 10;
   display: grid;
   place-items: center;

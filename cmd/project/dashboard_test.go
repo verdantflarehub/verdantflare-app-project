@@ -197,3 +197,41 @@ func TestDashboardCharacterCardsRouteAndBodyLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestDashboardDecisionBoundaryBeforeBusinessIO(t *testing.T) {
+	service, err := (&project.Service{}).HTTPHandler(strings.Repeat("s", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerDashboardAPI(mux, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/v1/project/dashboard_decision" {
+			t.Fatal("dashboard cannot be a generic crew proxy")
+		}
+		service.ServeHTTP(w, r)
+	}))
+	id := "0199b501-0000-7000-8000-000000000004"
+	base := `{"project_id":"` + id + `","task_id":"` + id + `","generation":"` + id + `","event_id":"` + id + `","expected_revision_id":"` + id + `",`
+	selection := base + `"action":"select","submission":{"kind":"selection","candidate_event_id":"` + id + `"}}`
+	for _, tc := range []struct {
+		origin, body string
+		status       int
+	}{
+		{"agent", selection, 403}, {"", selection, 403},
+		{"human_interactive", base + `"action":"cancel"}`, 403},
+		{"human_interactive", base + `"action":"revise","submission":{"kind":"revision","candidate_event_id":"` + id + `"}}`, 403},
+		{"human_interactive", strings.Replace(selection, `"kind":"selection"`, `"kind":"selection","note":""`, 1), 400},
+		{"human_interactive", strings.Replace(selection, `"action"`, `"subject_id":"`+id+`","action"`, 1), 400},
+	} {
+		r := dashboardRequest(tc.body)
+		r.URL.Path = "/api/v1/project/crew_task"
+		if tc.origin != "" {
+			r.Header.Set("X-Review-Origin", tc.origin)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("dashboard decision status %d, expected %d", w.Code, tc.status)
+		}
+	}
+}

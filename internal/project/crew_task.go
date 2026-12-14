@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,11 @@ type CrewFile struct {
 	Purpose   string `json:"purpose,omitempty"`
 }
 type CrewAssignment struct {
+	Stage       string   `json:"stage,omitempty"`
+	Specialists []string `json:"specialists,omitempty"`
+	EpisodeKey  string   `json:"episode_key,omitempty"`
+	SceneKey    string   `json:"scene_key,omitempty"`
+
 	LeaseSHA   string     `json:"lease_sha256"`
 	Worker     string     `json:"worker_id"`
 	Collector  string     `json:"collector_id"`
@@ -32,14 +38,15 @@ type CrewAssignment struct {
 	Budget     int64      `json:"execution_seconds"`
 }
 type CrewRequest struct {
-	LeaseToken string          `json:"lease_token,omitempty"`
-	ProjectID  string          `json:"project_id"`
-	TaskID     string          `json:"task_id"`
-	Action     string          `json:"action"`
-	Event      string          `json:"event_id,omitempty"`
-	Generation string          `json:"generation,omitempty"`
-	Assignment *CrewAssignment `json:"assignment,omitempty"`
-	Submission *CrewSubmission `json:"submission,omitempty"`
+	ExpectedRevision string          `json:"expected_revision_id,omitempty"`
+	LeaseToken       string          `json:"lease_token,omitempty"`
+	ProjectID        string          `json:"project_id"`
+	TaskID           string          `json:"task_id"`
+	Action           string          `json:"action"`
+	Event            string          `json:"event_id,omitempty"`
+	Generation       string          `json:"generation,omitempty"`
+	Assignment       *CrewAssignment `json:"assignment,omitempty"`
+	Submission       *CrewSubmission `json:"submission,omitempty"`
 }
 type CrewSubmission struct {
 	Kind      string     `json:"kind"`
@@ -47,30 +54,40 @@ type CrewSubmission struct {
 	File      *CrewFile  `json:"file,omitempty"`
 	Inputs    []CrewFile `json:"inputs,omitempty"`
 	Candidate string     `json:"candidate_event_id,omitempty"`
+	Service   string     `json:"service_id,omitempty"`
 	Run       string     `json:"run_id,omitempty"`
 	Timeout   int64      `json:"timeout_seconds,omitempty"`
 	Verdict   string     `json:"verdict,omitempty"`
 }
+type crewExternalWait struct {
+	Service  string    `json:"service_id,omitempty"`
+	Run      string    `json:"run_id"`
+	Since    time.Time `json:"since"`
+	Deadline time.Time `json:"deadline"`
+}
 type CrewState struct {
-	Assignment           CrewAssignment `json:"assignment"`
-	Generation           string         `json:"generation"`
-	Phase                string         `json:"phase"`
-	Started              time.Time      `json:"started_at,omitempty"`
-	RemainingMS          int64          `json:"remaining_ms"`
-	ActiveAtCheckpointMS *int64         `json:"active_ms_at_checkpoint,omitempty"`
-	Candidate            string         `json:"candidate_event_id,omitempty"`
-	QC                   string         `json:"qc_event_id,omitempty"`
-	Selected             string         `json:"selected_event_id,omitempty"`
+	Wait                 *crewExternalWait `json:"external_wait,omitempty"`
+	WaitAtCheckpointMS   int64             `json:"external_wait_ms_at_checkpoint,omitempty"`
+	Assignment           CrewAssignment    `json:"assignment"`
+	Generation           string            `json:"generation"`
+	Phase                string            `json:"phase"`
+	Started              time.Time         `json:"started_at,omitempty"`
+	RemainingMS          int64             `json:"remaining_ms"`
+	ActiveAtCheckpointMS *int64            `json:"active_ms_at_checkpoint,omitempty"`
+	Candidate            string            `json:"candidate_event_id,omitempty"`
+	QC                   string            `json:"qc_event_id,omitempty"`
+	Selected             string            `json:"selected_event_id,omitempty"`
 }
 type crewRun struct {
 	Collector string    `json:"collector_id"`
 	Deadline  time.Time `json:"deadline"`
 }
 type crewReceipt struct {
-	Generation string   `json:"generation"`
-	Event      string   `json:"event_id,omitempty"`
-	Phase      string   `json:"phase"`
-	Run        *crewRun `json:"run,omitempty"`
+	OutputRevision string   `json:"output_revision_id,omitempty"`
+	Generation     string   `json:"generation"`
+	Event          string   `json:"event_id,omitempty"`
+	Phase          string   `json:"phase"`
+	Run            *crewRun `json:"run,omitempty"`
 }
 
 func (st CrewState) remaining(now time.Time) int64 {
@@ -86,7 +103,15 @@ func (st CrewState) activeMS(now time.Time) int64 {
 	return *st.ActiveAtCheckpointMS + st.RemainingMS - st.remaining(now)
 }
 
+func (st CrewState) externalWaitMS(now time.Time) int64 {
+	if st.Wait == nil {
+		return st.WaitAtCheckpointMS
+	}
+	return st.WaitAtCheckpointMS + max(0, now.Sub(st.Wait.Since).Milliseconds())
+}
 func (st *CrewState) checkpoint(now time.Time) {
+	st.WaitAtCheckpointMS = st.externalWaitMS(now)
+	st.Wait = nil
 	active := st.activeMS(now)
 	st.ActiveAtCheckpointMS = &active
 	st.RemainingMS = st.remaining(now)
@@ -125,10 +150,19 @@ func restoreCrewClock(ctx context.Context, tx pgx.Tx, key []any, st *CrewState) 
 }
 
 func crewRefs(files []CrewFile, m Manifest) bool {
+	return crewFileVersions(m).contains(files)
+}
+
+type crewVersions map[string]string
+
+func crewFileVersions(m Manifest) crewVersions {
 	versions := make(map[string]string, len(m.Files))
 	for _, f := range m.Files {
 		versions[f.ID] = f.Content.VersionID
 	}
+	return versions
+}
+func (versions crewVersions) contains(files []CrewFile) bool {
 	for _, f := range files {
 		if !ValidID(f.FileID) || !ValidID(f.VersionID) || versions[f.FileID] != f.VersionID {
 			return false
@@ -136,6 +170,19 @@ func crewRefs(files []CrewFile, m Manifest) bool {
 	}
 	return true
 }
+
+// A candidate can enter the manifest after dispatch. Only carry a shot
+// across revisions with explicit coordinates and unchanged pinned inputs.
+func (a CrewAssignment) matchesProductionHead(head string, versions crewVersions) bool {
+	if a.Kind != "crew" || a.TargetKind != "shot" || a.TargetKey == "" || head == "" {
+		return false
+	}
+	if a.Revision != head && (a.EpisodeKey == "" || a.SceneKey == "" || len(a.Inputs) == 0) {
+		return false
+	}
+	return versions.contains(a.Inputs)
+}
+
 func crewMember(ctx context.Context, tx pgx.Tx, p Principal, project, subject string) (string, error) {
 	var value string
 	err := tx.QueryRow(ctx, "SELECT role FROM studio.project_members WHERE organization_id=$1 AND project_id=$2 AND subject_id=$3 FOR SHARE", p.OrganizationID, project, subject).Scan(&value)
@@ -145,8 +192,16 @@ func crewMember(ctx context.Context, tx pgx.Tx, p Principal, project, subject st
 	return value, err
 }
 func crewDirector(role string) bool { return role == "editor" || role == "owner" }
+func (r CrewRequest) dashboardDecision(p Principal) bool {
+	return p.ReviewOrigin == "human_interactive" && ValidID(r.ExpectedRevision) &&
+		(r.Action == "select" || r.Action == "revise") && r.Assignment == nil && r.LeaseToken == "" &&
+		r.Submission != nil && ValidID(r.Submission.Candidate) && r.Submission.valid(r.Action)
+}
 func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any, error) {
-	if (r.Action == "dispatch" || r.Action == "reassign") != (r.Assignment != nil) || (r.Action == "submit" || r.Action == "select" || r.Action == "recover") != (r.Submission != nil) {
+	if (r.Action == "revise" || r.ExpectedRevision != "") && !r.dashboardDecision(p) {
+		return nil, ErrForbidden
+	}
+	if (r.Action == "dispatch" || r.Action == "reassign") != (r.Assignment != nil) || (r.Action == "submit" || r.Action == "select" || r.Action == "revise" || r.Action == "recover") != (r.Submission != nil) {
 		return nil, ErrInvalid
 	}
 	if r.Submission != nil && !r.Submission.valid(r.Action) {
@@ -206,7 +261,18 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			return nil, ErrForbidden
 		}
 		events := []json.RawMessage{}
-		rows, e := tx.Query(ctx, "SELECT jsonb_build_object('event_id',event_id,'generation',generation,'action',action,'submission',payload->'submission','receipt',receipt,'created_at',created_at) FROM studio.project_crew_events WHERE "+scope+" AND ($4 OR generation=$5) ORDER BY created_at,event_id", append(key, crewDirector(role), st.Generation)...)
+		// Dispatch events keep the input snapshot even after reassignment replaces state.
+		rows, e := tx.Query(ctx, `SELECT jsonb_build_object(
+			'event_id',event_id,'generation',generation,'action',action,
+			'submission',payload->'submission','receipt',receipt,'created_at',created_at)
+			|| CASE WHEN $4 AND action IN ('dispatch','reassign') THEN jsonb_build_object(
+				'input_revision_id',payload#>'{assignment,input_revision_id}',
+				'inputs',payload#>'{assignment,inputs}',
+				'execution_seconds',payload#>'{assignment,execution_seconds}')
+			   ELSE '{}'::jsonb END
+			FROM studio.project_crew_events WHERE `+scope+`
+			AND ($4 OR generation=$5) ORDER BY created_at,event_id`,
+			append(key, crewDirector(role), st.Generation)...)
 		if e != nil {
 			return nil, e
 		}
@@ -221,7 +287,10 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		if e = rows.Err(); e != nil {
 			return nil, e
 		}
-		return map[string]any{"state": st, "active_ms": st.activeMS(now), "remaining_ms": st.remaining(now), "timed_out": (st.Phase == "working" || st.Phase == "assigned" || st.Phase == "waiting_human") && st.remaining(now) == 0, "events": events}, nil
+		return map[string]any{"state": st, "active_ms": st.activeMS(now), "external_wait_ms": st.externalWaitMS(now), "remaining_ms": st.remaining(now), "timed_out": (st.Phase == "working" || st.Phase == "assigned" || st.Phase == "waiting_human") && st.remaining(now) == 0, "events": events}, nil
+	}
+	if r.ExpectedRevision != "" && !crewDirector(role) {
+		return nil, ErrForbidden
 	}
 	hash := coordination.Fingerprint(r)
 	var prev crewReceipt
@@ -235,6 +304,9 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
+	}
+	if r.ExpectedRevision != "" && r.ExpectedRevision != head {
+		return nil, ErrConflict
 	}
 	if fresh && r.Action != "dispatch" {
 		return nil, ErrForbidden
@@ -252,7 +324,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			return nil, ErrConflict
 		}
 		a := r.Assignment
-		if a == nil || !validCrewDigest(a.LeaseSHA) || r.Submission != nil || !ValidID(a.Worker) || !ValidID(a.Collector) || a.Collector == a.Worker || a.Revision != head || a.Kind != "crew" && a.Kind != "craft" || a.Brief == "" || len(a.Brief) > 16000 || a.Budget < 1 || a.Budget > 604800 || len(a.Inputs) > 128 || len(a.TargetKey) > 80 || (a.TargetKind == "") != (a.TargetKey == "") || a.TargetKind != "" && a.TargetKind != "shot" && a.TargetKind != "scene" && a.TargetKind != "edit" {
+		if a == nil || !a.validProductionScope() || !validCrewDigest(a.LeaseSHA) || r.Submission != nil || !ValidID(a.Worker) || !ValidID(a.Collector) || a.Collector == a.Worker || a.Revision != head || a.Kind != "crew" && a.Kind != "craft" || a.Brief == "" || len(a.Brief) > 16000 || a.Budget < 1 || a.Budget > 604800 || len(a.Inputs) > 128 || len(a.TargetKey) > 80 || (a.TargetKind == "") != (a.TargetKey == "") || a.TargetKind != "" && a.TargetKind != "shot" && a.TargetKind != "scene" && a.TargetKind != "edit" {
 			return nil, ErrInvalid
 		}
 		if !fresh {
@@ -284,8 +356,8 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		if !fresh {
 			active = st.activeMS(now)
 		}
-		st = CrewState{Assignment: *a, Generation: newID(), Phase: "assigned", ActiveAtCheckpointMS: &active, RemainingMS: max(0, a.Budget*1000-active)}
-	case "cancel", "resume", "select":
+		st = CrewState{Assignment: *a, Generation: newID(), Phase: "assigned", WaitAtCheckpointMS: st.externalWaitMS(now), ActiveAtCheckpointMS: &active, RemainingMS: max(0, a.Budget*1000-active)}
+	case "cancel", "resume", "select", "revise":
 		if !crewDirector(role) {
 			return nil, ErrForbidden
 		}
@@ -303,7 +375,10 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			}
 			st.Started = now
 			st.Phase = "working"
-		case "select":
+		case "select", "revise":
+			if r.ExpectedRevision != "" && (st.Assignment.Kind != "crew" || st.Assignment.TargetKind != "shot" || st.remaining(now) == 0) {
+				return nil, ErrConflict
+			}
 			if (st.Phase != "working" && st.Phase != "waiting_human") || st.QC == "" || r.Submission == nil || r.Submission.Candidate != st.Candidate {
 				return nil, ErrConflict
 			}
@@ -318,8 +393,17 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			if e != nil {
 				return nil, e
 			}
+			if r.ExpectedRevision != "" && !st.Assignment.matchesProductionHead(head, crewFileVersions(m)) {
+				return nil, ErrConflict
+			}
 			if source.Submission == nil || source.Submission.File == nil || !crewRefs([]CrewFile{*source.Submission.File}, m) {
 				return nil, ErrConflict
+			}
+			if r.Action == "revise" {
+				st.checkpoint(now)
+				st.QC, st.Candidate, st.Selected = "", "", ""
+				st.Phase, st.Started = "working", now
+				break
 			}
 			st.Selected = st.Candidate
 			st.checkpoint(now)
@@ -331,9 +415,10 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		}
 		switch r.Action {
 		case "claim":
-			if st.Phase != "assigned" || st.RemainingMS == 0 {
+			if (st.Phase != "assigned" && st.Phase != "waiting_external") || st.RemainingMS == 0 {
 				return nil, ErrConflict
 			}
+			st.checkpoint(now)
 			st.Started = now
 			st.Phase = "working"
 		default:
@@ -349,7 +434,26 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			if x == nil || len(x.Note) > 16000 {
 				return nil, ErrInvalid
 			}
+			registeredRun := func(x *CrewSubmission) (crewRun, error) {
+				var run crewRun
+				err := tx.QueryRow(ctx, "SELECT receipt->'run' FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run' AND payload->'submission'->>'run_id'=$5 AND coalesce(payload->'submission'->>'service_id','')=$6", append(key, st.Generation, x.Run, x.Service)...).Scan(&run)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return run, ErrForbidden
+				}
+				if err == nil && !now.Before(run.Deadline) {
+					return run, ErrConflict
+				}
+				return run, err
+			}
 			switch x.Kind {
+			case "wait_external":
+				run, err := registeredRun(x)
+				if err != nil {
+					return nil, err
+				}
+				st.checkpoint(now)
+				st.Phase = "waiting_external"
+				st.Wait = &crewExternalWait{Service: x.Service, Run: x.Run, Since: now, Deadline: run.Deadline}
 			case "progress":
 				if x.Note == "" {
 					return nil, ErrInvalid
@@ -369,25 +473,14 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 					}
 				}
 				if x.Run != "" {
-					if !ValidID(x.Run) {
-						return nil, ErrInvalid
-					}
-					var run crewRun
-					err = tx.QueryRow(ctx, "SELECT receipt->'run' FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run' AND payload->'submission'->>'run_id'=$5", append(key, st.Generation, x.Run)...).Scan(&run)
-					if errors.Is(err, pgx.ErrNoRows) {
-						return nil, ErrForbidden
-					}
-					if err != nil {
+					if _, err := registeredRun(x); err != nil {
 						return nil, err
-					}
-					if !now.Before(run.Deadline) {
-						return nil, ErrConflict
 					}
 				}
 				if st.Assignment.Kind != "crew" || x.File == nil {
 					return nil, ErrForbidden
 				}
-				if coordination.Fingerprint(x.Inputs) != coordination.Fingerprint(st.Assignment.Inputs) {
+				if (len(x.Inputs) > 0 || len(st.Assignment.Inputs) > 0) && coordination.Fingerprint(x.Inputs) != coordination.Fingerprint(st.Assignment.Inputs) {
 					return nil, ErrConflict
 				}
 				m, _, e := revision(ctx, tx, p.OrganizationID, r.ProjectID, head)
@@ -397,6 +490,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				if !crewRefs([]CrewFile{*x.File}, m) {
 					return nil, ErrConflict
 				}
+				result.OutputRevision = head
 				st.Candidate = r.Event
 				st.QC = ""
 			case "qc":
@@ -408,11 +502,11 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 					st.QC = r.Event
 				}
 			case "run":
-				if !ValidID(x.Run) || x.Timeout < 1 || x.Timeout > 604800 {
+				if x.Run == "" || x.Timeout < 1 || x.Timeout > 604800 {
 					return nil, ErrInvalid
 				}
 				var exists bool
-				if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run' AND payload->'submission'->>'run_id'=$5)", append(key, st.Generation, x.Run)...).Scan(&exists); err != nil {
+				if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run' AND payload->'submission'->>'run_id'=$5 AND coalesce(payload->'submission'->>'service_id','')=$6)", append(key, st.Generation, x.Run, x.Service)...).Scan(&exists); err != nil {
 					return nil, err
 				}
 				if exists {
@@ -425,11 +519,11 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		}
 	case "recover":
 		x := r.Submission
-		if role != "reader" || !ValidID(r.Generation) || x == nil || !ValidID(x.Run) || x.File == nil {
+		if role != "reader" || !ValidID(r.Generation) || x == nil || x.Run == "" || x.File == nil {
 			return nil, ErrForbidden
 		}
 		var run crewRun
-		err = tx.QueryRow(ctx, "SELECT receipt->'run' FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run' AND payload->'submission'->>'run_id'=$5", append(key, r.Generation, x.Run)...).Scan(&run)
+		err = tx.QueryRow(ctx, "SELECT receipt->'run' FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run' AND payload->'submission'->>'run_id'=$5 AND coalesce(payload->'submission'->>'service_id','')=$6", append(key, r.Generation, x.Run, x.Service)...).Scan(&run)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrForbidden
 		}
@@ -449,13 +543,32 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		if !crewRefs([]CrewFile{*x.File}, m) {
 			return nil, ErrInvalid
 		}
+		// A collector may receive the same delivery again under a new event ID.
+		// The task lock serializes this check with the attachment insert below.
+		var attached bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM studio.project_crew_events WHERE `+scope+`
+			AND generation=$4 AND action='recover'
+			AND payload->'submission'->>'run_id'=$5
+			AND coalesce(payload->'submission'->>'service_id','')=$6
+			AND payload#>>'{submission,file,file_id}'=$7
+			AND payload#>>'{submission,file,version_id}'=$8
+		)`, append(key, r.Generation, x.Run, x.Service, x.File.FileID, x.File.VersionID)...).Scan(&attached)
+		if err != nil {
+			return nil, err
+		}
+		if attached {
+			return nil, ErrConflict
+		}
 		result.Generation = r.Generation
+		result.OutputRevision = head
 		result.Phase = "recovered"
 	default:
 		return nil, ErrInvalid
 	}
 	if r.Action != "recover" {
-		if r.Action != "cancel" {
+		// Waiting for a human stops the clock even when the input was superseded.
+		if r.Action != "cancel" && r.Action != "pause" {
 			m, _, e := revision(ctx, tx, p.OrganizationID, r.ProjectID, head)
 			if e != nil {
 				return nil, e
@@ -479,6 +592,13 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 }
 
 func (x CrewSubmission) valid(action string) bool {
+	if x.Service != "" {
+		if !tokenPattern.MatchString(x.Service) || !validText(x.Run) {
+			return false
+		}
+	} else if x.Run != "" && !ValidID(x.Run) {
+		return false
+	}
 	if len(x.Note) > 16000 {
 		return false
 	}
@@ -490,9 +610,14 @@ func (x CrewSubmission) valid(action string) bool {
 		if x.Kind != "result" {
 			return false
 		}
-		y.Run = ""
+		y.Service, y.Run = "", ""
 		y.File = nil
 		y.Note = ""
+	case "revise":
+		if x.Kind != "revision" || strings.TrimSpace(x.Note) == "" {
+			return false
+		}
+		y.Candidate, y.Note = "", ""
 	case "select":
 		if x.Kind != "selection" {
 			return false
@@ -504,12 +629,17 @@ func (x CrewSubmission) valid(action string) bool {
 		case "progress", "opinion":
 			y.Note = ""
 		case "run":
-			y.Run = ""
+			y.Service, y.Run = "", ""
 			y.Timeout = 0
+		case "wait_external":
+			if x.Run == "" {
+				return false
+			}
+			y.Service, y.Run = "", ""
 		case "candidate":
 			y.File = nil
 			y.Inputs = nil
-			y.Run = ""
+			y.Service, y.Run = "", ""
 		case "qc":
 			y.Note = ""
 			y.Candidate = ""
@@ -520,7 +650,7 @@ func (x CrewSubmission) valid(action string) bool {
 	default:
 		return false
 	}
-	return y.Note == "" && y.File == nil && len(y.Inputs) == 0 && y.Candidate == "" && y.Run == "" && y.Timeout == 0 && y.Verdict == ""
+	return y.Note == "" && y.File == nil && len(y.Inputs) == 0 && y.Candidate == "" && y.Service == "" && y.Run == "" && y.Timeout == 0 && y.Verdict == ""
 }
 
 func validCrewDigest(s string) bool {
@@ -533,4 +663,34 @@ func crewLeaseValid(token, digest string) bool {
 	}
 	sum := sha256.Sum256([]byte(token))
 	return subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(digest)) == 1
+}
+
+func (a CrewAssignment) validProductionScope() bool {
+	if len(a.Specialists) > 8 || len(a.EpisodeKey) > 64 || len(a.SceneKey) > 64 {
+		return false
+	}
+	if a.SceneKey != "" && (a.EpisodeKey == "" || a.TargetKind != "shot") {
+		return false
+	}
+	if a.EpisodeKey != "" && (a.TargetKind != "shot" && a.TargetKind != "scene") {
+		return false
+	}
+	switch a.Stage {
+	case "", "script", "preparation", "storyboard", "shooting", "quality", "editing", "delivery":
+	default:
+		return false
+	}
+	seen := map[string]bool{}
+	for _, v := range a.Specialists {
+		if seen[v] {
+			return false
+		}
+		seen[v] = true
+		switch v {
+		case "story", "character", "costume", "props", "set", "lighting", "camera", "acting", "movement", "dialogue", "continuity", "storyboard", "shot", "sound", "editing", "style", "review", "director", "music":
+		default:
+			return false
+		}
+	}
+	return true
 }

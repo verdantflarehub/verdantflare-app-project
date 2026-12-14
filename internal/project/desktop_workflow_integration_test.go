@@ -1,0 +1,145 @@
+//go:build integration
+
+package project
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/verdantflarehub/verdantflare-app-project/internal/coordination"
+	"github.com/verdantflarehub/verdantflare-app-project/internal/testdb"
+	"github.com/verdantflarehub/verdantflare-app-project/migrations"
+)
+
+// Actual independent Project service, MCP handler and PostgreSQL. Artifact and
+// World are explicit fixtures; this does not prove WorkBuddy or real storage.
+func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
+	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
+	ctx := t.Context()
+	db := testdb.New(t)
+	if err := migrations.ApplyFresh(ctx, db, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.ActivateFresh(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	content := &entryArtifact{integrationArtifact: &integrationArtifact{versions: map[ContentRef]ContentVersion{}, bytes: map[ContentRef][]byte{}}}
+	store, err := coordination.NewStore(db, "project", 1, AuthorizeReservation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &coordination.Engine{Store: store, Peers: map[string]coordination.Peer{"world": &integrationPeer{}}}
+	s, err := NewService(ctx, db, content, integrationAssets{}, engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.MCPHandler(entryToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Principal{OrganizationID: newID(), SubjectID: newID(), RequestID: newID()}
+	admin := false
+	call := func(actor Principal, name string, args any, want int, out any) {
+		t.Helper()
+		body, e := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": newID(), "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := httptest.NewRequest("POST", "https://project.test/mcp", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+entryToken)
+		r.Header.Set("X-Organization-Id", actor.OrganizationID)
+		r.Header.Set("X-User-Id", actor.SubjectID)
+		r.Header.Set("X-Request-Id", actor.RequestID)
+		if admin && actor.SubjectID == p.SubjectID && actor.OrganizationID == p.OrganizationID {
+			switch name {
+			case "project.list", "project.open", "project.create", "project.delete", "project.lifecycle_status", "project.restore":
+				r.Header.Set("X-VF-Group-Admin", "1")
+			}
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var envelope struct {
+			Result struct {
+				Data    json.RawMessage `json:"structuredContent"`
+				IsError bool            `json:"isError"`
+			} `json:"result"`
+		}
+		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &envelope) != nil || envelope.Result.IsError != (want >= 400) {
+			t.Fatalf("%s: status %d wanted %d", name, w.Code, want)
+		}
+		if out != nil && json.Unmarshal(envelope.Result.Data, out) != nil {
+			t.Fatal("business result missing", name)
+		}
+	}
+	create := CreateRequest{CommitID: newID(), Name: "Desktop project", Category: "test", EntryPath: "entry.md", EntryText: "# First draft"}
+	var created, replayed Result
+	call(p, "project.create", create, 403, nil)
+	admin = true
+	call(p, "project.create", create, 200, &created)
+	writes := content.writeCount()
+	call(p, "project.create", create, 200, &replayed)
+	if created.ProjectID == "" || created.ProjectID != replayed.ProjectID || created.RevisionID != replayed.RevisionID || content.writeCount() != writes {
+		t.Fatal("create replay duplicated project or content")
+	}
+	name := "Saved desktop project"
+	commit := CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Metadata: &MetadataChange{Name: &name}}}
+	var saved Result
+	call(p, "project.commit", commit, 200, &saved)
+	var opened OpenResult
+	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &opened)
+	if saved.ProjectID != created.ProjectID || opened.RevisionID != saved.RevisionID || opened.Manifest.Name != name || opened.RevisionID == created.RevisionID {
+		t.Fatal("save and reopen did not preserve same project and latest revision")
+	}
+	stranger := p
+	stranger.SubjectID = newID()
+	call(stranger, "project.open", OpenRequest{ProjectID: created.ProjectID}, 403, nil)
+	stranger = p
+	stranger.OrganizationID = newID()
+	call(stranger, "project.open", OpenRequest{ProjectID: created.ProjectID}, 403, nil)
+	var version int64
+	change := LifecycleRequest{ProjectID: created.ProjectID, ChangeID: newID(), ExpectedRevisionID: saved.RevisionID, ExpectedLifecycleVersion: &version}
+	var deleted, restored, status LifecycleResult
+	// A committed save still has durable coordination deliveries pending. The
+	// production worker drains them; deletion must remain busy until it does.
+	admin = false
+	call(p, "project.delete", change, 403, nil)
+	var memberView ListResult
+	call(p, "project.list", ListRequest{}, 200, &memberView)
+	if len(memberView.Items) != 1 || !memberView.Items[0].IsOwner || memberView.Items[0].CanDelete || !memberView.Items[0].CanWrite {
+		t.Fatal("ownership granted organization administration")
+	}
+	admin = true
+	call(p, "project.delete", change, 409, nil)
+	if err := engine.Deliver(ctx); err != nil {
+		t.Fatal("production coordination delivery failed", err)
+	}
+	call(p, "project.delete", change, 200, &deleted)
+	if !deleted.Deleted || deleted.LifecycleVersion != 1 {
+		t.Fatal("delete did not persist")
+	}
+	call(p, "project.lifecycle_status", LifecycleStatusRequest{ProjectID: created.ProjectID, ChangeID: change.ChangeID}, 200, &status)
+	if status != deleted {
+		t.Fatal("lifecycle receipt changed")
+	}
+	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 403, nil)
+	admin = false
+	call(p, "project.lifecycle_status", LifecycleStatusRequest{ProjectID: created.ProjectID, ChangeID: change.ChangeID}, 403, nil)
+	admin = true
+	version = deleted.LifecycleVersion
+	change.ChangeID = newID()
+	admin = false
+	call(p, "project.restore", change, 403, nil)
+	admin = true
+	call(p, "project.restore", change, 200, &restored)
+	if restored.Deleted || restored.LifecycleVersion != 2 {
+		t.Fatal("restore did not persist")
+	}
+	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &opened)
+	if opened.RevisionID != saved.RevisionID || !strings.Contains(opened.Manifest.Name, "Saved") {
+		t.Fatal("restore changed saved content")
+	}
+}

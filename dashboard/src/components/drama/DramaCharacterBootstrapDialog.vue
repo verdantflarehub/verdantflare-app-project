@@ -8,6 +8,7 @@ import {
   type BridgeProjectSnapshot,
   type CharacterBootstrapState,
 } from '../../platform/character-bridge'
+import { useCreationDestination } from '../../platform/creation-destination'
 import { useHost } from '../../platform/host'
 import ProjectMedia from '../ProjectMedia.vue'
 
@@ -64,6 +65,22 @@ const stepLabel = ref('')
 const error = ref('')
 
 let alive = true
+const hidden = ref(false)
+const {destinations,destination,checking,groupWarning,groupID,permitted,refreshDestinations,selectDestination,resetDestination} =
+  useCreationDestination(appSDK,()=>alive && !hidden.value,()=>busy.value)
+function expire() {
+  alive = false
+  resetDestination()
+  controller.dispose()
+  emit('close')
+}
+const stopContext = appSDK.context.subscribe(expire)
+const stopLifecycle = appSDK.lifecycle.subscribe(event=>{
+  if(event==='dispose'){expire();return}
+  hidden.value=event==='hidden'
+  if(hidden.value)resetDestination(false)
+  else void refreshDestinations()
+})
 const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
 
 async function syncState() {
@@ -90,7 +107,7 @@ function toggleFile(id: string) {
 }
 
 async function runWorkflow() {
-  if (busy.value) return
+  if (busy.value || !alive || hidden.value || (!saved.value && !permitted.value)) return
   if (!name.value.trim()) { error.value = '请填写新建角色设计名称。'; return }
   if (!selectedFileIds.value.length) { error.value = '请至少选择一张当前人物的图片作为身份参考。'; return }
   if (approveAndBind.value && !approvalBasis.value.trim()) { error.value = '请填写审定依据说明，或先仅建项导入。'; return }
@@ -100,7 +117,13 @@ async function runWorkflow() {
   bindConflict.value = false
   dashboardHost.setDirty(true)
   try {
+    if (!saved.value) {
+      const selected=destination.value
+      await refreshDestinations()
+      if (!alive || hidden.value || !permitted.value || destination.value!==selected) return
+    }
     const outcome = await controller.run({
+      groupId: saved.value ? saved.value.groupId : groupID.value || undefined,
       dramaProject: project.value,
       dramaName: project.value.manifest.name,
       readDramaDoc: id => props.reader.document(id),
@@ -180,11 +203,16 @@ function close() { if (!busy.value) emit('close') }
 
 onMounted(async () => {
   await nextTick()
+  if (!alive) return
+  void refreshDestinations()
   dialog.value?.showModal()
   await syncState()
 })
 onBeforeUnmount(() => {
   alive = false
+  stopContext()
+  stopLifecycle()
+  resetDestination()
   controller.dispose()
   dialog.value?.close()
   dashboardHost.setDirty(false)
@@ -197,7 +225,7 @@ onBeforeUnmount(() => {
     <header>
       <div>
         <h2 id="bootstrap-title">从此人物建立角色设计</h2>
-        <p class="muted">{{ material.name }}（人物键 {{ material.key }} · 固定修订 {{ project.revision_id }}）</p>
+        <p class="muted">{{ project.manifest.name }} · {{ material.name }}</p>
       </div>
       <button type="button" class="btn" :disabled="busy" @click="close">关闭</button>
     </header>
@@ -221,6 +249,19 @@ onBeforeUnmount(() => {
     </div>
 
     <form class="bootstrap-form" @submit.prevent="runWorkflow">
+      <p v-if="saved" class="muted">原归属 · {{saved.groupId ? destinations.find(d=>d.id===saved?.groupId)?.label || '原指定组织' : '个人项目'}}</p>
+      <template v-else>
+        <label v-if="destinations.length">档案归属
+          <select :value="destination" data-testid="creation-destination" :disabled="busy || checking || hidden"
+            @change="selectDestination(($event.target as HTMLSelectElement).value)">
+            <option disabled value="">请选择归属</option>
+            <option v-for="d in destinations" :key="d.id" :value="d.id">{{d.label}}</option>
+          </select>
+        </label>
+        <p v-if="checking" role="status">正在核对建项权限…</p>
+        <p v-else-if="groupWarning" role="status">{{groupWarning}} <button type="button" class="btn" :disabled="busy || hidden" @click="refreshDestinations">重新读取</button></p>
+        <p v-else-if="groupID" class="muted">所选组织内有权查看此档案的成员可以查看下方选中的参考图。</p>
+      </template>
       <label>
         <span>新角色设计名称</span>
         <input v-model="name" type="text" required maxlength="256" :disabled="busy || Boolean(saved)">
@@ -252,7 +293,7 @@ onBeforeUnmount(() => {
 
       <div class="actions">
         <button type="button" class="btn" :disabled="busy" @click="close">取消</button>
-        <button type="submit" class="btn primary" data-testid="confirm-bootstrap-character" :disabled="busy || Boolean(externalConflict) || !selectedFileIds.length">
+        <button type="submit" class="btn primary" data-testid="confirm-bootstrap-character" :disabled="busy || hidden || (!saved && !permitted) || Boolean(externalConflict) || !selectedFileIds.length">
           {{ saved ? '按原请求恢复继续' : '建立角色设计' }}
         </button>
       </div>

@@ -2,12 +2,14 @@
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
+import { useSceneScope } from '../../platform/scene-scope'
 import { reviewPath } from '../../platform/set-review'
 import { rememberReviewContext, reviewContextKey } from '../../platform/set-review-memory'
 import {
   buildProjectViewerOpenTarget,
   classifyViewerOpenError,
   detectProjectSetPackages,
+  boundSetPackage,
   type ViewerLaunchOutcome,
 } from '../../platform/set-viewer-entry'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
@@ -41,7 +43,9 @@ const { appSDK, dashboardHost } = useHost()
 const setViewerState = ref<ViewerLaunchOutcome | 'idle'>('idle')
 const setViewerBusy = ref(false)
 const setDownloadBusy = ref(false)
-const setPackageDownloadUrl = ref('')
+const sceneSignal = useSceneScope(appSDK,
+  () => [props.reader, route.fullPath, props.reader.project?.revision_id],
+  () => { setViewerBusy.value = setDownloadBusy.value = false; setViewerState.value = 'idle' })
 const availableSetPackages = computed(() => detectProjectSetPackages(project.value?.manifest.files))
 const lightboxOwner = {}
 
@@ -55,66 +59,53 @@ async function openPosterLightbox(fileId: string | null | undefined, label: stri
   }
 }
 
-async function openWorldEmptySet(assetId?: string | null, versionId?: string | null, cameraId?: string) {
-  if (!assetId || !versionId) return
-  try {
-    await appSDK.capabilities.call('navigation.openApp', {
-      appId: 'world',
-      path: `/scene/${assetId}?version=${versionId}${cameraId ? `&cam=${cameraId}` : ''}`,
-    })
-  } catch {
-    // Ignore navigation error
-  }
-}
-
-async function openProjectSetViewer(setId?: string, cameraId = 'C1') {
-  const pkg = (setId ? availableSetPackages.value.find(p => p.setId === setId) : availableSetPackages.value[0]) || availableSetPackages.value[0]
-  if (!pkg && material.value?.asset_id && material.value?.asset_version_id) {
-    if (setViewerBusy.value) return
-    setViewerBusy.value = true
-    setViewerState.value = 'idle'
-    try {
-      const q = new URLSearchParams({
-        asset: material.value.asset_id,
-        version: material.value.asset_version_id,
-        cam: cameraId || 'C1',
-      })
-      await appSDK.capabilities.call('navigation.openApp', { appId: 'viewer', path: `/?${q.toString()}` })
-      setViewerState.value = 'opened'
-    } catch (cause) {
-      setViewerState.value = classifyViewerOpenError(cause)
-    } finally {
-      setViewerBusy.value = false
-    }
-    return
-  }
-  if (!pkg || setViewerBusy.value) return
+async function openScene(target: {appId:string;path:string}) {
+  const signal = sceneSignal()
+  if (!signal || setViewerBusy.value) return
   setViewerBusy.value = true
   setViewerState.value = 'idle'
   try {
-    const target = buildProjectViewerOpenTarget({
-      projectId: project.value.project_id,
-      revisionId: project.value.revision_id,
-      setId: pkg.setId,
-      cameraId: cameraId || 'C1',
-    })
-    await appSDK.capabilities.call('navigation.openApp', target)
-    setViewerState.value = 'opened'
+    await appSDK.capabilities.call('navigation.openApp', target, {signal})
+    if (!signal.aborted) setViewerState.value = 'opened'
   } catch (cause) {
-    setViewerState.value = classifyViewerOpenError(cause)
+    if (!signal.aborted) setViewerState.value = classifyViewerOpenError(cause)
   } finally {
-    setViewerBusy.value = false
+    if (!signal.aborted) setViewerBusy.value = false
+  }
+}
+
+function openWorldEmptySet(assetId?: string | null, versionId?: string | null) {
+  if (!assetId || !versionId) return
+  return openScene({ appId: 'world', path: '/scene?' + new URLSearchParams({ asset: assetId, version: versionId }) })
+}
+
+function openProjectSetViewer(setId?: string, cameraId = 'C1', empty = false) {
+  if (empty && !setId && material.value?.asset_id && material.value.asset_version_id) {
+    const query = new URLSearchParams({
+      asset: material.value.asset_id, version: material.value.asset_version_id, cam: cameraId,
+    })
+    return openScene({ appId: 'viewer', path: '/?' + query })
+  }
+  const pkg = empty && !setId ? undefined : boundSetPackage(availableSetPackages.value, setId)
+  if (!pkg) { setViewerState.value = 'failed'; return }
+  try {
+    return openScene(buildProjectViewerOpenTarget({
+      projectId: project.value.project_id, revisionId: project.value.revision_id, setId: pkg.setId, cameraId,
+    }))
+  } catch {
+    setViewerState.value = 'failed'
   }
 }
 
 async function downloadSetPackage(setId?: string) {
-  if (setDownloadBusy.value) return
-  const pkg = (setId ? availableSetPackages.value.find(p => p.setId === setId) : undefined) || availableSetPackages.value[0]
+  const signal = sceneSignal()
+  if (!signal || setDownloadBusy.value) return
+  const pkg = setId && boundSetPackage(availableSetPackages.value, setId)
   if (!pkg) return
   setDownloadBusy.value = true
   try {
     const dl = await props.reader.download(pkg.sceneGlbFileId)
-    setPackageDownloadUrl.value = dl.content_path
+    if (signal.aborted) return
     if (typeof document !== 'undefined') {
       const anchor = document.createElement('a')
       anchor.href = dl.content_path
@@ -127,7 +118,7 @@ async function downloadSetPackage(setId?: string) {
   } catch {
     // Handled by reader
   } finally {
-    setDownloadBusy.value = false
+    if (!signal.aborted) setDownloadBusy.value = false
   }
 }
 
@@ -173,13 +164,14 @@ const state = computed(() => {
 
 const stateVersions = computed(() => {
   if (!material.value) return []
+  if (props.q('state') && !state.value) return []
   return material.value.versions.filter(v => !state.value || v.state_key === state.value.key)
 })
 
 const selectedStateVersion = computed(() => {
   if (!material.value) return undefined
   const sel = material.value.selected_versions.find(s => !state.value || s.state_key === state.value.key)
-  return sel ? material.value.versions.find(v => v.key === sel.version_key) : undefined
+  return sel ? stateVersions.value.find(v => v.key === sel.version_key) : undefined
 })
 
 const activeLocationVersion = computed(() => {
@@ -197,10 +189,7 @@ const activeSetup = computed<DramaLocationSetup | undefined>(() => {
 
 const setupSetPackage = computed(() => {
   if (!activeSetup.value) return undefined
-  if (activeSetup.value.set_package_id) {
-    return availableSetPackages.value.find(p => p.setId === activeSetup.value?.set_package_id) || availableSetPackages.value[0]
-  }
-  return availableSetPackages.value[0]
+  return boundSetPackage(availableSetPackages.value, activeSetup.value.set_package_id)
 })
 
 const stateSetups = computed<DramaLocationSetup[]>(() => {
@@ -212,7 +201,9 @@ const emptySetCoverFileId = computed<string | null>(() => {
   if (!material.value) return null
   const ver = activeLocationVersion.value
   const ref = ver?.file_refs.find(f => ['image', 'preview', 'lighting', 'whitebox'].includes(f.purpose)) || ver?.file_refs[0]
-  return ref?.file_id || materialPreview(material.value).fileId || material.value.file_ids[0] || null
+  if (ref?.file_id) return ref.file_id
+  if (material.value.states.length > 1 || props.q('version')) return null
+  return materialPreview(material.value).fileId || material.value.file_ids[0] || null
 })
 
 function fileNameOf(fileId: string): string {
@@ -273,13 +264,18 @@ const activeEmptyCameraKey = computed(() => activeEmptyPreview.value?.cameraKey 
 
 const emptySetPackageId = computed<string | undefined>(() => {
   if (!material.value || material.value.kind !== 'location') return undefined
+  const linkedFiles = new Set(activeLocationVersion.value?.file_refs.map(f => f.file_id) ?? [])
+  const linked = availableSetPackages.value.filter(pkg =>
+    linkedFiles.has(pkg.setJsonFileId) || linkedFiles.has(pkg.sceneGlbFileId))
+  if (linked.length) return boundSetPackage(linked)?.setId
   const stateCandidate = state.value ? `${material.value.key}-${state.value.key}` : undefined
   if (stateCandidate && availableSetPackages.value.some(p => p.setId === stateCandidate)) return stateCandidate
   const matCandidate = material.value.key
   if (availableSetPackages.value.some(p => p.setId === matCandidate)) return matCandidate
+  const locations = drama.value.globals.filter(g => g.kind === 'location')
+  if (locations.length !== 1 || material.value.asset_id) return undefined
   const usedBySetups = new Set(material.value.setups.map(s => s.set_package_id).filter(Boolean))
-  const nonSetupPkg = availableSetPackages.value.find(p => !usedBySetups.has(p.setId))
-  return nonSetupPkg?.setId || availableSetPackages.value[0]?.setId
+  return boundSetPackage(availableSetPackages.value.filter(p => !usedBySetups.has(p.setId)))?.setId
 })
 
 function reviewStateLabel(st?: string): string {
@@ -396,7 +392,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             data-testid="setup-download-package"
             @click="downloadSetPackage(setupSetPackage.setId)"
           >
-            {{ setDownloadBusy ? '正在获取…' : '下载片场包' }}
+            {{ setDownloadBusy ? '正在获取…' : '下载场景模型' }}
           </button>
           <button
             type="button"
@@ -412,10 +408,11 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
 
       <div v-if="setViewerState === 'not_installed'" class="panel" style="margin-bottom:16px">
         <strong>当前工作站尚未安装「片场查看器 (viewer)」</strong>
-        <p class="muted" style="margin:6px 0">安装后可在浏览器内三维环绕、第一人称漫游与核对 Blender 实拍机位；您仍可直接下载片场包。</p>
+        <p class="muted" style="margin:6px 0">安装后可在浏览器内三维环绕、第一人称漫游与核对 Blender 实拍机位；有可用模型时仍可下载。</p>
         <button type="button" class="btn" @click="openSetViewerAppCenter">前往应用中心安装</button>
       </div>
 
+      <p v-if="setViewerState === 'failed' || setViewerState === 'forbidden'" role="alert" class="muted">{{ setViewerState === 'forbidden' ? '当前账号无权打开此片场。' : '无法打开此布景，请核对固定片场包和机位。' }}</p>
       <div class="material-detail location-workspace">
         <div class="stack">
           <section class="panel" data-testid="setup-poster-section">
@@ -595,22 +592,22 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
         <div class="location-head-actions">
           <button type="button" class="btn" @click="openSetReview">片场审阅 →</button>
           <button
-            v-if="availableSetPackages.length"
+            v-if="emptySetPackageId"
             type="button"
             class="btn"
             :disabled="setDownloadBusy"
             data-testid="location-download-package"
             @click="downloadSetPackage(emptySetPackageId)"
           >
-            {{ setDownloadBusy ? '正在获取…' : '下载片场包' }}
+            {{ setDownloadBusy ? '正在获取…' : '下载场景模型' }}
           </button>
           <button
-            v-if="availableSetPackages.length || (material.asset_id && material.asset_version_id)"
+            v-if="emptySetPackageId || (material.asset_id && material.asset_version_id)"
             type="button"
             class="btn primary"
             :disabled="setViewerBusy"
             data-testid="location-open-viewer"
-            @click="openProjectSetViewer(emptySetPackageId, activeEmptyCameraKey)"
+            @click="openProjectSetViewer(emptySetPackageId, activeEmptyCameraKey, true)"
           >
             在片场查看器中打开
           </button>
@@ -619,9 +616,10 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
 
       <div v-if="material.kind === 'location' && setViewerState === 'not_installed'" class="panel" style="margin-bottom:16px">
         <strong>当前工作站尚未安装「片场查看器 (viewer)」</strong>
-        <p class="muted" style="margin:6px 0">安装后可在浏览器内三维环绕、第一人称漫游与核对 Blender 实拍机位；您仍可直接下载片场包。</p>
+        <p class="muted" style="margin:6px 0">安装后可在浏览器内三维环绕、第一人称漫游与核对 Blender 实拍机位；有可用模型时仍可下载。</p>
         <button type="button" class="btn" @click="openSetViewerAppCenter">前往应用中心安装</button>
       </div>
+      <p v-else-if="material.kind === 'location' && setViewerState === 'failed'" class="muted" role="alert">请核对当前场景的片场包和版本。</p>
       <p v-else-if="material.kind === 'location' && setViewerState === 'forbidden'" class="muted" role="alert">当前会话无权打开片场查看器或读取此固定修订。</p>
 
       <nav
@@ -657,7 +655,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
                   class="setup-shot-trigger hero-trigger"
                   :title="`点击在片场查看器中打开 ${material.name} 空景`"
                   data-testid="empty-set-open-viewer"
-                  @click="openProjectSetViewer(emptySetPackageId, activeEmptyCameraKey)"
+                  @click="openProjectSetViewer(emptySetPackageId, activeEmptyCameraKey, true)"
                 >
                   <template v-if="activeEmptyPreviewFileId">
                     <VisibleThumbnail
@@ -700,10 +698,10 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
                 <div class="cam-strip-bar">
                   <span>空景多视角快览（{{ emptyPreviewItems.length }} 张预览图）</span>
                   <button
-                    v-if="availableSetPackages.length || (material.asset_id && material.asset_version_id)"
+                    v-if="emptySetPackageId || (material.asset_id && material.asset_version_id)"
                     type="button"
                     class="lineage-link-btn"
-                    @click="openProjectSetViewer(emptySetPackageId, activeEmptyCameraKey)"
+                    @click="openProjectSetViewer(emptySetPackageId, activeEmptyCameraKey, true)"
                   >
                     在查看器中漫游全部机位 →
                   </button>
@@ -736,7 +734,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
                     class="setup-shot-trigger"
                     :title="`点击在片场查看器中打开 ${material.name} 空景`"
                     data-testid="empty-set-open-viewer"
-                    @click="openProjectSetViewer(emptySetPackageId, 'C1')"
+                    @click="openProjectSetViewer(emptySetPackageId, 'C1', true)"
                   >
                     <VisibleThumbnail v-if="emptySetCoverFileId" :cache-key="`${reader.project?.revision_id}:${emptySetCoverFileId}`" :load="eligible => reader.thumbnail(emptySetCoverFileId!, 640, eligible)" :label="`${material.name} 空景`" />
                     <div v-else class="shot-placeholder">
@@ -827,7 +825,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
           </section>
 
           <section v-if="!material.versions.length && material.file_ids.length" class="panel">
-            <h2>已有成果</h2>
+            <h2>{{material.states.length>1?'共用成果 · 未区分状态':'已有成果'}}</h2>
             <div class="thumb-grid">
               <DramaFile
                 v-for="(id, i) in material.file_ids"
@@ -907,13 +905,13 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             </template>
 
             <section v-if="state" class="panel">
-              <h2>连续性细节</h2>
+              <h2>{{material.kind==='character' ? state.name+' · 造型细节' : '连续性细节'}}</h2>
               <div v-for="mark in state.marks" :key="mark.key" class="material-mark">
-                <h3>{{ mark.part === '按原文' && mark.side === '按原文' ? '连续性要求' : mark.part + ' · ' + mark.side }}</h3>
+                <h3>{{ mark.kind === '造型设定' && mark.part === '整体' ? '造型设定' : mark.part === '按原文' && mark.side === '按原文' ? '连续性要求' : mark.part + ' · ' + mark.side }}</h3>
                 <DramaProse :text="mark.description" :drama="drama" />
                 <DramaDocument v-for="(r, i) in mark.reference_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :title="`细节参考 ${i + 1}`" />
               </div>
-              <p v-if="!state.marks.length" class="muted">本状态没有额外登记污损或破损标记；环境以状态依据为准。</p>
+              <p v-if="!state.marks.length" class="muted">{{ material.kind==='character' ? '此形象尚未填写造型细节。' : '此状态尚未填写额外细节。' }}</p>
               <DramaDocument v-for="(r, i) in state.definition_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :initially-expanded="!!r.anchor" :title="`状态依据 ${i + 1}`" />
             </section>
             <p v-else class="line-note muted">状态依据尚未整理。</p>

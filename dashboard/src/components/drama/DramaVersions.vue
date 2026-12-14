@@ -6,11 +6,18 @@ import { ProjectReader, type DramaVersion, type DramaSelection } from '../../pla
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
-const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; materialMode?: boolean; fixed?: boolean }>()
+const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; previewKey?: string; materialMode?: boolean; fixed?: boolean }>()
 const route = useRoute(), router = useRouter()
 const purposeName: Record<string, string> = { whitebox: '白模工程', lighting: '环境与灯光方案', storyboard: '分镜图', keyframe: '关键帧', segment_video: '片段视频', shot_video: '整镜视频', video: '视频', image: '图像', preview: '预览', audio: '音频', project: '可编辑工程', subtitle: '字幕', text_layer: '后期字层' }
 const selectedKeys = computed(() => new Set([props.selectedKey, ...(props.selections || []).map(s => s.version_key)].filter(Boolean)))
-const version = computed(() => route.query.version ? props.versions.find(v => v.key === route.query.version) : props.versions.at(-1))
+const version = computed(() => {
+  if(route.query.version)return props.versions.find(v=>v.key===route.query.version)
+  if(props.previewKey)return props.versions.find(v=>v.key===props.previewKey)
+  if(props.materialMode)return props.versions.at(-1)
+  if(props.selectedKey)return props.versions.find(v=>v.key===props.selectedKey)
+  const chosen=props.versions.filter(v=>selectedKeys.value.has(v.key))
+  return chosen.find(v=>v.purpose==='shot_video')??chosen.find(v=>v.purpose==='keyframe')??chosen[0]??props.versions.at(-1)
+})
 const displayed = computed(() => version.value ? [version.value] : [])
 const fileBatchSize = 12, visibleCount = ref(fileBatchSize)
 const sentinel = ref<HTMLElement | null>(null), nearEnd = useVisible(sentinel, '200px')
@@ -30,19 +37,19 @@ function select(field: string, value: string) { void router.push({ path: route.p
 </script>
 <template>
   <section class="panel" :class="{ 'material-mode': materialMode }">
-    <h2>{{ materialMode ? '剧情状态' : '制作版本与每轮修改' }}</h2><slot />
+    <h2>{{ materialMode ? '剧情状态' : '制作成果' }}</h2><slot />
     <p v-if="!versions.length" class="muted">尚未登记制作版本。已有文件保留原记录，不自动视为第一版或已批准成果。</p>
     <template v-else>
       <p v-if="!version" class="muted">当前修订或状态没有指定的版本，请重新选择。</p>
       <div v-if="!fixed && versions.length > 1" class="toolbar"><label>当前查看版本<select :value="version?.key" @change="select('version', ($event.target as HTMLSelectElement).value)"><option v-for="v in versions" :key="v.key" :value="v.key">{{ v.label }}{{ selectedKeys.has(v.key) ? ' · 项目选用' : '' }}{{ v.purpose ? ' · ' + (purposeName[v.purpose] || '制作成果') : '' }}</option></select></label></div>
-      <p class="muted">切换查看不会更改项目选用。返修、换选和保存由 AI 经 MCP 执行。</p>
+      <p class="muted">切换查看不会更改项目选用。</p>
       <div class="version-grid"><article v-for="v in displayed" :key="v.key"><h3 v-if="!materialMode">{{ v.label }} <span class="muted">{{ selectedKeys.has(v.key) ? '项目选用' : '未选用候选' }}</span></h3><figure class="material-preview"><div class="thumb-grid"><DramaFile thumbnail :hide-label="materialMode" v-for="(f, index) in visibleFiles" :key="f.file_id" :reader="reader" :file-id="f.file_id" :label="`${v.label} · ${purposeName[f.purpose] || '成果文件'}`" :gallery="{ id: `version-${v.key}`, items: galleryItems, index }" /></div>
         <div v-if="v.file_refs.length > fileBatchSize" class="file-pagination">
           <span class="muted" role="status">已显示 {{ visibleFiles.length }} / {{ v.file_refs.length }} 个文件</span>
           <span v-if="visibleFiles.length < v.file_refs.length" :ref="setSentinel" class="file-sentinel" aria-hidden="true" />
         </div>
         <figcaption v-if="materialMode">{{ v.label }} · {{ reviewName(v.review.state) }} · {{ selectedKeys.has(v.key) ? '项目选用' : '未选用候选' }}<DramaProse :text="v.change_note" :drama="reader.content?.ai_short_drama" /></figcaption></figure><DramaProse v-if="!materialMode" :text="v.change_note" :drama="reader.content?.ai_short_drama" /><RouterLink class="basis-link" :to="{ path: route.path, query: { ...route.query, revision: v.basis_revision_id, version: undefined, compare: undefined } }">查看本版制作依据 →</RouterLink><p class="muted">{{ reviewName(v.review.state) }}{{ v.parent_version_key ? ' · 基于 ' + (versions.find(p => p.key === v.parent_version_key)?.label || '此前版本') : '' }}</p><p v-if="(v.purpose === 'whitebox' || v.file_refs.some(f => f.purpose === 'whitebox')) && !v.file_refs.some(f => f.purpose === 'preview' || f.purpose === 'image')" class="muted">本版预览待生成；旧版预览不会代替本版。</p><DramaDocument v-if="v.change_record_file_id" :reader="reader" :file-id="v.change_record_file_id" title="完整修改记录" /><DramaDocument v-if="v.lighting_record_file_id" :reader="reader" :file-id="v.lighting_record_file_id" title="场景状态与灯光方案" /><DramaDocument v-if="v.spatial_record_file_id" :reader="reader" :file-id="v.spatial_record_file_id" title="白模空间与相机说明" /><DramaDocument v-if="v.composition_file_id" :reader="reader" :file-id="v.composition_file_id" title="固定剪辑来源" /><DramaDocument v-if="v.review.record_file_id" :reader="reader" :file-id="v.review.record_file_id" title="此版审核记录" /><DramaDocument v-for="(id, index) in v.generation_record_file_ids" :key="id" :reader="reader" :file-id="id" :title="`制作记录 ${index + 1}`" /></article></div>
-      <details v-if="!fixed" class="version-history"><summary>完整版本与修改历史 · {{ versions.length }} 版</summary><div v-for="v in versions" :key="v.key" class="history-row"><RouterLink :to="{ path: route.path, query: { ...route.query, version: v.key, compare: undefined } }"><strong>{{ v.label }}</strong> · {{ selectedKeys.has(v.key) ? '项目选用' : '未选用' }} · {{ reviewName(v.review.state) }} →</RouterLink><DramaProse :text="v.change_note" :drama="reader.content?.ai_short_drama" /></div></details>
+      <details v-if="!fixed && versions.length>1" class="version-history"><summary>已登记成果 · {{ versions.length }} 版</summary><div v-for="v in versions" :key="v.key" class="history-row"><RouterLink :to="{ path: route.path, query: { ...route.query, version: v.key, compare: undefined } }"><strong>{{ v.label }}</strong> · {{ selectedKeys.has(v.key) ? '项目选用' : '未选用' }} · {{ reviewName(v.review.state) }} →</RouterLink><DramaProse :text="v.change_note" :drama="reader.content?.ai_short_drama" /></div></details>
     </template>
   </section>
 </template>

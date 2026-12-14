@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
-import { ProjectReader, projectContentView } from '../../platform/project-reader'
+import { ProjectReader, projectContentView, controlledContentPath } from '../../platform/project-reader'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
 import DramaVersions from './DramaVersions.vue'
 import DramaTips from './DramaTips.vue'
 import DramaPublication from './DramaPublication.vue'
 
+import {importedOutputs} from '../../platform/production-board'
+import DeliveryImport from './DeliveryImport.vue'
+import {outputKinds,type OutputKind} from '../../platform/delivery-import'
+import type {DramaDeliverable} from '../../platform/project-content'
+const emit=defineEmits<{saved:[]}>()
 const props = defineProps<{
   reader: ProjectReader
   q: (key: string) => string
@@ -19,6 +24,39 @@ const project = computed(() => props.reader.project!)
 const drama = computed(() => projectContentView(project.value, props.reader.content)!.ai_short_drama!)
 const delivery = computed(() => drama.value.deliverables.find(d => d.key === props.q('deliverable')))
 const candidates = computed(() => drama.value.world_candidates.filter(c => delivery.value ? c.source.kind === 'deliverable' && c.source.key === delivery.value.key : true))
+const outputs=computed(()=>importedOutputs(drama.value.deliverables,project.value.manifest.files))
+function source(d:DramaDeliverable){
+ const kind=outputs.value.kinds.get(d.key)
+ return kind?outputKinds[kind as OutputKind]:''
+}
+function scope(d:DramaDeliverable){
+ return drama.value.episodes.find(e=>e.key===d.episode_key)?.title||'全剧'
+}
+const downloading=ref(false),downloadProblem=ref('')
+let attempt=0
+function cancelDownload(){
+ attempt++
+ downloading.value=false
+ downloadProblem.value=''
+}
+watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],cancelDownload,{flush:'sync'})
+onBeforeUnmount(cancelDownload)
+async function downloadOriginal(){
+ const d=delivery.value,reader=props.reader
+ if(!d||!source(d)||downloading.value)return
+ const current=++attempt
+ downloading.value=true;downloadProblem.value=''
+ try{
+  const result=await reader.downloadOriginal(d.file_ids[0])
+  if(current!==attempt||reader!==props.reader||d!==delivery.value)return
+  const link=document.createElement('a')
+  link.href=controlledContentPath(result.content_path)
+  link.download=reader.file(d.file_ids[0]).path.split('/').pop()||d.title
+  document.body.appendChild(link)
+  try{link.click()}finally{link.remove()}
+ }catch{if(current===attempt&&d===delivery.value)downloadProblem.value='暂时无法取回原件，请核对权限后重试。'}
+ finally{if(current===attempt)downloading.value=false}
+}
 </script>
 
 <template>
@@ -39,7 +77,7 @@ const candidates = computed(() => drama.value.world_candidates.filter(c => deliv
   <template v-else-if="q('package')">
     <section v-if="delivery && q('package') === delivery.key" class="panel">
       <p class="muted">固定成果版本与实际交付回执分别核对。</p>
-      <DramaVersions :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
+      <DramaVersions v-if="delivery.versions.length" :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
       <h3>实际交付记录</h3>
       <DramaDocument v-for="(id, i) in delivery.delivery_record_file_ids" :key="id" :reader="reader" :file-id="id" :title="'交付记录 ' + (i + 1)" />
       <p v-if="!delivery.delivery_record_file_ids.length" class="empty">尚未登记实际交付回执。</p>
@@ -50,16 +88,19 @@ const candidates = computed(() => drama.value.world_candidates.filter(c => deliv
   <template v-else-if="q('deliverable')">
     <template v-if="delivery">
       <div class="section-head">
-        <RouterLink class="btn" :to="link({ package: delivery.key })">查看交付包与回执</RouterLink>
+        <button v-if="source(delivery)" data-testid="download-original" class="btn primary" :disabled="downloading" @click="downloadOriginal">{{downloading?'正在取回…':'下载原件'}}</button>
+        <RouterLink v-if="!source(delivery)||delivery.delivery_record_file_ids.length" class="btn" :to="link({ package: delivery.key })">查看交付包与回执</RouterLink>
       </div>
+      <p v-if="downloadProblem" role="alert">{{downloadProblem}}</p>
+      <p v-if="source(delivery)" class="muted">{{scope(delivery)}} · {{source(delivery)}} · 本地上传</p>
       <p class="prose">{{ delivery.description }}</p>
-      <DramaVersions :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
-      <section class="panel">
+      <DramaVersions v-if="delivery.versions.length" :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
+      <section v-if="!source(delivery)||delivery.delivery_record_file_ids.length" class="panel">
         <h2>实际交付记录</h2>
         <p v-if="!delivery.delivery_record_file_ids.length" class="muted">尚未登记实际交付。导出或下载不代表客户已收到。</p>
         <DramaDocument v-for="(id, i) in delivery.delivery_record_file_ids" :key="id" :reader="reader" :file-id="id" :title="`交付记录 ${i + 1}`" />
       </section>
-      <section v-if="!delivery.versions.length" class="panel">
+      <section v-if="!delivery.versions.length && (!source(delivery)||/\.(mp4|webm|mov|jpg|jpeg|png|webp|gif|wav|aac|flac|mp3|m4a)$/i.test(delivery.title))" class="panel">
         <h2>已有文件</h2>
         <div class="thumb-grid">
           <DramaFile v-for="(id, i) in delivery.file_ids" :key="id" thumbnail :reader="reader" :file-id="id" :label="`成果文件 ${i + 1}`" />
@@ -71,12 +112,15 @@ const candidates = computed(() => drama.value.world_candidates.filter(c => deliv
   </template>
 
   <template v-else>
-    <p class="muted">成片、工程与交付包各自固定版本；新候选不会改变历史成片。</p>
+    <DeliveryImport v-if="project.can_write && project.revision_id===project.head_revision_id && reader.content?.ai_short_drama"
+       :key="project.project_id+project.revision_id" :reader="reader" @saved="emit('saved')" />
     <div class="material-grid">
       <RouterLink v-for="d in drama.deliverables" :key="d.key" class="production-card" :to="link({ deliverable: d.key, version: undefined, compare: undefined })">
+        <small v-if="source(d)" class="muted">{{scope(d)}} · {{source(d)}}</small>
         <h3>{{ d.title }}</h3>
         <p class="prose">{{ d.description }}</p>
-        <p class="muted">{{ d.versions.find(v => v.key === d.selected_version_key)?.label || '当前选用未整理' }} · {{ d.delivery_record_file_ids.length ? '有交付记录' : '尚无交付记录' }}</p>
+        <p v-if="source(d)" class="muted">本地上传 · {{d.delivery_record_file_ids.length?'有交付记录':'已归档'}}</p>
+        <p v-else class="muted">{{ d.versions.find(v => v.key === d.selected_version_key)?.label || '当前选用未整理' }} · {{ d.delivery_record_file_ids.length ? '有交付记录' : '尚无交付记录' }}</p>
       </RouterLink>
     </div>
     <p v-if="!drama.deliverables.length" class="empty">尚未登记成果项。</p>

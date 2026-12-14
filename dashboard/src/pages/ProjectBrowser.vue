@@ -7,6 +7,7 @@ import { worldTarget } from '../platform/route-links'
 import ProjectMedia from '../components/ProjectMedia.vue'
 import CharacterReferences from '../components/CharacterReferences.vue'
 import CharacterResults from '../components/CharacterResults.vue'
+import ScorePicker from '../components/drama/ScorePicker.vue'
 import MusicDetail from '../components/MusicDetail.vue'
 import MusicCards from '../components/MusicCards.vue'
 import { musicReturnRoute } from '../platform/music-production'
@@ -14,6 +15,8 @@ import ProjectPrompt from '../components/ProjectPrompt.vue'
 import ImageProject from '../components/ImageProject.vue'
 import ProjectCover from '../components/ProjectCover.vue'
 import { useHost } from '../platform/host'
+import DramaCatalogChat from '../components/drama/DramaCatalogChat.vue'
+import DramaStageNav from '../components/drama/DramaStageNav.vue'
 import ShortDramaProject from '../components/drama/ShortDramaProject.vue'
 import CreativeVideoProject from '../components/creative/CreativeVideoProject.vue'
 import CreativeVideoEditor from '../components/creative/CreativeVideoEditor.vue'
@@ -54,11 +57,11 @@ const dramaParam = (key: string) => {
   return query(key)
 }
 const projectID = computed(() => dramaLocation.value?.projectId || query('project'))
-const filter = computed(() => dramaLocation.value ? 'ai_short_drama' : isCategory(query('category')) ? query('category') : 'character'), search = computed(() => dramaLocation.value?.query.q || query('q'))
+const filter = computed(() => dramaLocation.value ? 'ai_short_drama' : isCategory(query('category')) ? query('category') : ''), search = computed(() => dramaLocation.value?.query.q || query('q'))
 const sort = computed(() => query('sort') === 'name' ? 'name' : 'updated')
 const categories = projectCategories
 const categoryName = (key: string) => categories.find(c => c.key === key)?.label || '项目'
-const listCategory = computed(() => categories.find(c => c.key === filter.value)!)
+const listCategory = computed(() => categories.find(c => c.key === filter.value) ?? {label:'全部项目',description:'查看自己创建或获授权的作品与历史角色档案。'})
 const visibleCount = computed(() => Math.max(12, Math.min(100000, Number(query('shown')) || 12)))
 const creating = ref(false), createDialog = ref<HTMLDialogElement>()
 watch(creating, async open => { await nextTick(); if (open) createDialog.value?.showModal(); else createDialog.value?.close() })
@@ -79,6 +82,10 @@ function savedEdit() { closeEdit(); reloadProject() }
 function editCurrent(mode: 'rename' | 'cover' | 'extension') { if (project.value) void editProject({ project_id: project.value.project_id, head_revision_id: project.value.revision_id, name: project.value.manifest.name, category: project.value.manifest.category }, mode) }
 const lifecycleDialog = ref<InstanceType<typeof ProjectLifecycleDialog>>()
 const deletedFilter = computed(() => query('deleted') === 'true')
+async function removeFromCatalog(item: ProjectItem) {
+  if (projectID.value || deletedFilter.value || filter.value !== 'ai_short_drama' || !lifecycleDialog.value) throw Error('请重新打开短剧列表。')
+  await lifecycleDialog.value.confirmCatalogDelete(item)
+}
 async function lifecycleChanged() { listCache.clear(); if (projectID.value) await router.replace(listLink.value); else await loadList() }
 function deleteCurrent() { if (project.value) lifecycleDialog.value?.open({ project_id: project.value.project_id, head_revision_id: project.value.head_revision_id!, name: project.value.manifest.name, category: project.value.manifest.category, can_delete: project.value.can_delete, lifecycle_version: project.value.lifecycle_version }, 'delete') }
 const listCache = new Map<string, ProjectItem[]>()
@@ -144,7 +151,7 @@ const dramaVersionLabel = computed(() => {
 const dramaSharedDetail = computed(() => {
   if (dramaParam('file')) return project.value?.manifest.files.find(f => f.file_id === dramaParam('file'))?.path || '文件详情'
   if (dramaParam('fixed')) return '固定修订详情'
-  if (dramaParam('run')) return '原生运行详情'
+  if (dramaParam('run')) return '任务详情'
   if (dramaParam('reference')) return '固定来源引用'
   if (dramaParam('candidate')) return drama.value?.world_candidates.find(c => c.key === dramaParam('candidate'))?.name || '入库候选'
   return undefined
@@ -233,7 +240,7 @@ function link(change: Record<string, string | undefined>) {
   return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...clean } }
 }
 const listLink = computed(() => link({ fromMusic: undefined, category: project.value?.manifest.category || filter.value, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, project: undefined, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, from: undefined, fromRevision: undefined, fromName: undefined, fromItem: undefined, fromReference: undefined, fromCategory: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }))
-function openProject(item: ProjectItem) { return link({ file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, project: item.project_id, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
+function openProject(item: ProjectItem) { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, package: undefined, project: item.project_id, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
 const galleryFilter = computed(() => extFilter(query('extFilter')))
 function galleryFilterLink(next: ExtFilter) { return link({ extFilter: next === 'all' ? undefined : next }) }
 function galleryAlbumLink(key: string) { return link({ tab: 'extensions', item: key }) }
@@ -241,6 +248,11 @@ async function openWorld(ref: AssetReference) {
   navigationRequest?.abort(); const controller = new AbortController(); navigationRequest = controller; navigationError.value = ''
   try { const target = worldTarget(ref.asset_id, ref.asset_version_id); await appSDK.capabilities.call('navigation.openApp', { appId: target.appId, path: target.path }, { signal: controller.signal }) }
   catch { if (!controller.signal.aborted) navigationError.value = '无法打开数字世界，请确认应用已安装且当前身份有访问权限。' }
+}
+const focusByPath = new Map<string, string>()
+function rememberSource(event: MouseEvent) {
+  const source = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
+  if (dramaLocation.value && source) focusByPath.set(route.fullPath, source.getAttribute('href') || '')
 }
 const positions = new Map<string, number>()
 const listViews = new Map<string, { q?: string; sort?: string; shown?: string }>()
@@ -285,16 +297,25 @@ onBeforeRouteUpdate((to, from) => {
   const view = restoredListView(to.query, from.query, listViews)
   if (view) return { path: to.path, query: { ...to.query, ...view } }
 })
-async function restoreScroll() { await nextTick(); if (alive) dashboardHost.restoreScroll(positions.get(route.fullPath) || 0) }
+async function restoreScroll() {
+  await nextTick()
+  if (!alive) return
+  dashboardHost.restoreScroll(positions.get(route.fullPath) || 0)
+  const href = focusByPath.get(route.fullPath)
+  if (href) {
+    Array.from(document.querySelectorAll<HTMLAnchorElement>('.project-browser a[href]'))
+      .find(a => a.getAttribute('href') === href)?.focus({ preventScroll: true })
+  }
+}
 async function loadList() {
   if (signedOut) return
   const current = ++listRequest, category = filter.value, cacheKey = category + ':' + deletedFilter.value
-  if (!isCategory(category)) return
+  if (category && !isCategory(category)) return
   listLoading.value = true; listError.value = ''
   const cached = listCache.get(cacheKey)
   items.value = cached || []; listReady.value = !!cached
   try {
-    const all = await collectProjects(category, args => callTool('project.list', { ...args, deleted: deletedFilter.value }), () => alive && !signedOut && current === listRequest)
+    const all = await collectProjects(isCategory(category) ? category : undefined, args => callTool('project.list', { ...args, deleted: deletedFilter.value }), () => alive && !signedOut && current === listRequest)
     if (!alive || current !== listRequest) return
     items.value = all; listCache.set(cacheKey, all); listReady.value = true
   } catch (cause) { if (alive && current === listRequest) { if (cause instanceof MCPRequestError && [401, 403].includes(cause.status)) { items.value = []; listCache.delete(cacheKey); listReady.value = false }; listError.value = readerError(cause) } }
@@ -327,7 +348,6 @@ function logout() {
   try { sessionStorage.removeItem(scrollStorageKey); sessionStorage.removeItem(viewsKey); sessionStorage.removeItem(viewsKey + ':last'); sessionStorage.removeItem(businessViewsKey) } catch { /* Storage can be disabled. */ }
   error.value = '当前会话已退出，请登录后刷新。'; listError.value = error.value
 }
-if (!projectID.value && !dramaLocation.value && !isCategory(query('category'))) { let last = 'character'; try { const stored = sessionStorage.getItem(viewsKey + ':last') || ''; if (isCategory(stored)) last = stored } catch { /* Use first category. */ } void router.replace(link({ category: last, ...(listViews.get(last) || {}) })) }
 function retry() { signedOut = false; clearGalleryCache(); if (projectID.value) void loadProject(); else void loadList() }
 function creativeSaved() { reloadProject(); void router.replace(link({ tab: query('tab') || 'brief' })) }
 watch(projectID, () => void loadProject(), { immediate: true })
@@ -388,7 +408,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
 </script>
 
 <template>
-  <main class="main project-browser" :class="{ 'drama-browser': drama, 'video-browser': video }">
+  <main class="main project-browser" @click.capture="rememberSource" :class="{ 'drama-browser': drama, 'video-browser': video }">
     <div class="workspace">
       <nav class="breadcrumbs" aria-label="面包屑">
         <template v-if="dramaCrumbs.length">
@@ -399,7 +419,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           </template>
         </template>
         <template v-else>
-          <RouterLink :to="listLink">项目管理</RouterLink><span>/</span>
+          <RouterLink to="/projects">项目管理</RouterLink><span>/</span>
           <template v-if="projectID">
           <template v-if="fromProject"><RouterLink :to="link({ category: sourceReturnCategory(query('fromCategory')), project: fromProject.id, revision: fromProject.revision, tab: fromSourceReference ? 'references' : 'cast', item: fromSourceReference ? undefined : query('fromItem') || undefined, reference: fromSourceReference, from: undefined, fromRevision: undefined, fromName: undefined, fromItem: undefined, fromReference: undefined, fromCategory: undefined })">{{ fromProject.name }}</RouterLink><span>/</span></template>
           <RouterLink :to="{ ...listLink, query: { ...listLink.query, category: project?.manifest.category || filter || undefined } }">{{ categoryName(project?.manifest.category || filter) }}</RouterLink><span>/</span>
@@ -409,16 +429,19 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           <span v-else aria-current="page">{{ listCategory.label }}</span>
         </template>
       </nav>
-      <ProjectLifecycleDialog ref="lifecycleDialog" @changed="lifecycleChanged" />
+      <ProjectLifecycleDialog v-if="!projectID || project?.manifest.category!=='ai_short_drama'" ref="lifecycleDialog" @changed="lifecycleChanged" />
       <header v-if="!childOwnsHeading" class="heading">
         <div class="heading-left"><h1>{{ projectID ? (objectTitle || project?.manifest.name || '项目') : listCategory.label }}</h1><p v-if="drama" class="tabular-nums">{{ dramaSubtitle }}</p><p v-else-if="image && content?.overview" class="image-overview">{{ content.overview }}</p><p v-else-if="!projectID">{{ listCategory.description }}</p></div>
         <details v-if="project?.manifest.category === 'image'" class="image-management" @click="closeImageMenu" @keydown.esc="closeImageMenu"><summary>项目操作</summary><div class="image-management-menu"><button v-if="project.can_write" @click="editCurrent('rename')">重命名</button><button v-if="project.can_write" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project.can_delete" @click="deleteCurrent">删除项目</button></div></details>
-        <details v-else-if="drama && projectID && dramaLocation?.tab === 'overview'" class="image-management"><summary>更多</summary><div class="image-management-menu"><button v-if="project?.can_write" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button><button v-if="project?.can_delete" @click="deleteCurrent">删除项目</button></div></details>
-        <div v-else-if="!drama || !projectID" class="reference-row"><button v-if="character && projectID" class="btn primary" data-testid="assign-character-to-drama" @click="assigningToDrama = true">用于短剧人物</button><button v-if="character && project?.can_write" class="btn" data-testid="open-character-review" @click="reviewingCharacter = true">补录审定依据</button><button v-if="project?.can_delete" class="btn" @click="deleteCurrent">删除项目</button><button v-if="!projectID" class="btn primary" @click="creating = true">＋ 新建项目</button><button v-if="project?.can_write" class="btn" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write" class="btn" @click="editCurrent('cover')">修改封面</button><RouterLink v-if="project" class="btn" :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button class="btn" data-testid="project-refresh" :disabled="loading || listLoading" @click="retry">刷新</button></div>
+        <details v-else-if="drama && projectID && dramaLocation?.tab === 'overview'" class="image-management"><summary>更多</summary><div class="image-management-menu"><button v-if="project?.can_write" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write" @click="editCurrent('cover')">修改封面</button><RouterLink :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button :disabled="loading" @click="retry">刷新</button></div></details>
+        <div v-else-if="!drama || !projectID" class="reference-row" :class="{'catalog-actions':!projectID && filter==='ai_short_drama'}"><button v-if="character && projectID" class="btn primary" data-testid="assign-character-to-drama" @click="assigningToDrama = true">用于短剧人物</button><button v-if="character && project?.can_write" class="btn" data-testid="open-character-review" @click="reviewingCharacter = true">补录审定依据</button><button v-if="project?.can_delete" class="btn" @click="deleteCurrent">删除项目</button><DramaCatalogChat v-if="!projectID && filter==='ai_short_drama' && !deletedFilter && !signedOut"
+          :items="items" :visible="filtered" :ready="listReady && !listLoading && !listError" :remove="removeFromCatalog" @changed="reloadProject" />
+          <button v-if="!projectID && !deletedFilter && !filter" class="btn primary" @click="creating = true">＋ 新建项目</button><button v-if="project?.can_write" class="btn" @click="editCurrent('rename')">重命名</button><button v-if="project?.can_write" class="btn" @click="editCurrent('cover')">修改封面</button><RouterLink v-if="project" class="btn" :to="{ path: '/workspace', query: { project: projectID } }">本机工作副本</RouterLink><button class="btn" data-testid="project-refresh" :disabled="loading || listLoading" @click="retry">刷新</button></div>
       </header>
 
       <div v-if="project && editRecovery" class="revision-notice"><p>有一项原保存结果待确认，可在此固定修订继续查询和恢复。</p><button class="btn" :disabled="editLoading" @click="editCurrent('rename')">查询或恢复原保存</button></div>
       <template v-if="!projectID">
+        <ScorePicker v-if="filter==='music' && !deletedFilter" />
         <div class="list-tools project-list-tools">
           <input :value="search" type="search" aria-label="搜索项目名称" placeholder="搜索项目名称" @compositionstart="isImeComposing = true" @compositionend="onProjectSearchCompositionEnd" @keydown="onSearchKeydown" @input="onProjectSearchInput">
           <div class="list-summary"><label class="list-sort"><span class="muted">范围</span><select aria-label="项目范围" :value="deletedFilter ? 'deleted' : 'active'" @change="router.replace(link({ deleted: ($event.target as HTMLSelectElement).value === 'deleted' ? 'true' : undefined, shown: undefined }))"><option value="active">当前项目</option><option value="deleted">已删除项目</option></select></label>
@@ -428,11 +451,11 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         </div>
         <div v-if="listError" class="state error" role="alert">{{ listError }}<button class="btn" @click="retry">重试</button></div>
         <div v-if="listLoading && !items.length" class="state" role="status">正在读取项目…</div>
-        <div v-else-if="!filtered.length && !listError && !listLoading" class="state">{{ search ? '没有匹配的项目。' : '暂无' + listCategory.label + '项目。' }}</div>
+        <div v-else-if="!filtered.length && !listError && !listLoading" class="state">{{ search ? '没有匹配的项目。' : filter ? '暂无' + listCategory.label + '项目。' : '暂无可访问的项目。' }}</div>
         <div class="cards project-grid" data-roving-grid="true" @keydown="onGridKeydown">
           <article v-for="(item, index) in shown" :key="item.project_id" class="project-card-wrap"><div v-if="deletedFilter" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1"><div class="card-text"><small>已删除</small><h2>{{ item.name }}</h2><button v-if="item.can_delete" class="btn" @click="lifecycleDialog?.open(item, 'restore')">恢复项目</button></div></div><RouterLink v-else :key="`${item.project_id}:${item.head_revision_id}`" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="openProject(item)" @focus="activeCardIndex = index">
             <ProjectCover :project="item" /><div class="card-text"><small>{{ categoryName(item.category) }}</small><h2 :title="item.name">{{ item.name }}</h2><small class="tabular-nums">更新于 {{ displayTime(item.updated_at) }}</small></div>
-          </RouterLink><details v-if="!deletedFilter && (item.can_write || item.can_delete)" class="card-menu"><summary :aria-label="item.name + ' 的操作'">···</summary><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'rename')">重命名</button><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'cover')">修改封面</button><button v-if="item.can_delete" @click="lifecycleDialog?.open(item, 'delete')">删除项目</button></details></article>
+          </RouterLink><details v-if="!deletedFilter && (item.can_write || item.can_delete)" class="card-menu"><summary :aria-label="item.name + ' 的操作'">···</summary><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'rename')">重命名</button><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'cover')">修改封面</button><button v-if="item.can_delete" :data-testid="'delete-card-'+index" @click="lifecycleDialog?.open(item, 'delete')">删除项目</button></details></article>
         </div>
         <div v-if="filtered.length > visibleCount" class="more"><span class="tabular-nums">已显示 {{ shown.length }} / {{ filtered.length }} 个项目</span><button class="btn" :disabled="listLoading" @click="router.replace(link({ shown: String(visibleCount + 12) }))">加载更多</button></div>
       </template>
@@ -443,11 +466,12 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <section v-if="project.manifest.asset_refs?.length" class="panel"><h2>数字世界引用</h2><div class="reference-row"><button v-for="ref in project.manifest.asset_refs" :key="`${ref.asset_id}:${ref.asset_version_id}:${ref.purpose}`" class="btn" @click="openWorld(ref)">{{ ref.purpose }} · 查看固定版本</button></div></section>
         <RouterLink v-if="musicReturnRoute(route.query.fromMusic)" class="btn" :to="musicReturnRoute(route.query.fromMusic)!">返回来源作品</RouterLink>
         <RouterLink v-if="fromDramaReturn" class="btn" data-testid="return-to-drama-character" :to="fromDramaReturn">← 返回原短剧人物</RouterLink>
-        <nav v-if="!objectDetail || image" class="business-tabs" aria-label="项目业务"><RouterLink v-for="tab in tabs" :key="tab.key" :class="{ active: activeTab?.key === tab.key }" :aria-current="activeTab?.key === tab.key ? 'page' : undefined" :to="menuLink(tab.key)">{{ tab.label }}</RouterLink></nav>
+        <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" />
+        <nav v-else-if="!objectDetail || image" class="business-tabs" aria-label="项目业务"><RouterLink v-for="tab in tabs" :key="tab.key" :class="{ active: activeTab?.key === tab.key }" :aria-current="activeTab?.key === tab.key ? 'page' : undefined" :to="menuLink(tab.key)">{{ tab.label }}</RouterLink></nav>
         <ProjectShared v-if="shared" :reader="reader" :tab="activeTab!.key" />
         <CreativeVideoEditor v-else-if="!reader.content && project.manifest.category === 'creative_video'" :reader="reader" @saved="creativeSaved" />
         <div v-else-if="!content" class="state">暂无业务内容。</div>
-        <ShortDramaProject v-else-if="drama" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
+        <ShortDramaProject v-else-if="drama" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
         <CreativeVideoProject v-else-if="creative" :reader="reader" :tab="activeTab?.key || 'overview'" @saved="creativeSaved" />
         <ImageProject v-else-if="image" :reader="reader" :tab="activeTab?.key || 'works'" />
         <ShortVideoProject v-else-if="video" :reader="reader" :tab="activeTab?.key || 'storyboards'" />
@@ -576,6 +600,7 @@ small, .muted { color: var(--muted); }
 .fields dt, .fields dd { padding: 12px 10px; border-bottom: 0.5px solid var(--vf-hairline-outer, var(--line)); white-space: pre-wrap; }
 .fields dt { color: var(--muted); }
 .reference-row { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 8px; }
+.reference-row.catalog-actions { overflow:visible; align-items:center; flex-shrink:0; gap:10px; padding-bottom:0; }
 .reference-row > :deep(.project-media) { flex: 0 0 220px; }
 .reference-row :deep(.image-open img) { height: 240px; object-fit: cover; object-position: center top; }
 .voice-item + .voice-item { border-top: 0.5px solid var(--vf-hairline-outer, var(--line)); padding-top: 24px; margin-top: 24px; }

@@ -6,7 +6,7 @@ import { reviewPath } from '../../platform/set-review'
 import { spaceReviewTarget } from '../../platform/drama-set-review'
 import { rememberReviewContext, reviewContextKey } from '../../platform/set-review-memory'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaScene, type DramaShot } from '../../platform/project-reader'
-import { dramaText, materialPreview, shotPreview, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
+import { dramaText, materialPreview, stagePreview, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
 import ProjectMedia, { type MediaGallery } from '../ProjectMedia.vue'
 
 const props = defineProps<{
@@ -41,7 +41,7 @@ function filePath(fileId: string): string | undefined {
 }
 
 function previewOf(sh: DramaShot): ShotPreview {
-  return shotPreview(sh, filePath)
+  return stagePreview(sh,props.q('view'),filePath)
 }
 
 const searchDraft = ref(props.q('find'))
@@ -65,6 +65,11 @@ function shotMatches(sh: DramaShot) {
   const status = props.q('status') || 'all'
   const textMatch = matches(`${sh.key} ${sh.title} ${human(sh.overview)} ${shotSummary(sh.overview, drama.value)}`)
   if (!textMatch) return false
+  if (['boards','quality'].includes(props.q('view'))) {
+    if(status==='ready')return preview.tier==='ready'
+    if(status==='missing')return preview.tier==='missing'
+    return true
+  }
   if (status === 'ready') return preview.tier === 'ready' || sh.versions.length > 0
   if (status === 'previs') return preview.tier === 'previs'
   if (status === 'missing') return preview.tier === 'missing' && !sh.versions.some(v => v.purpose === 'whitebox')
@@ -79,11 +84,8 @@ function shotFlatIndex(sceneKey: string, shotKey: string): number {
   return idx >= 0 ? idx : 0
 }
 
-function shotHudCode(sh: DramaShot): string {
-  const m = /^(S\d+|SH\d+)\s+([^\s·]+)/i.exec(sh.title.trim())
-  if (m) return `${m[1].toUpperCase()} · ${m[2]}`
-  if (/^(s|sh|shot)[_-]?\d+$/i.test(sh.key)) return sh.key.toUpperCase()
-  return sh.key.slice(0, 10).toUpperCase()
+function shotNumber(scene:DramaScene, shot:DramaShot) {
+  return '第 '+(scene.shots.indexOf(shot)+1)+' 镜'
 }
 
 function sceneStats(s: DramaScene): string {
@@ -219,8 +221,8 @@ function onGridKeydown(e: KeyboardEvent) {
       >
         <option value="all">全部镜头 ({{ scopedShots.length }})</option>
         <option value="ready">已有制作成果</option>
-        <option value="previs">机位预演与白模</option>
-        <option value="missing">白模待补充</option>
+        <option v-if="!['boards','quality'].includes(q('view'))" value="previs">机位预演与白模</option>
+        <option value="missing">{{q('view')==='quality'?'尚无镜头结果':q('view')==='boards'?'待补分镜':'白模待补充'}}</option>
       </select>
 
       <form class="search toolbar-search" @submit.prevent="search">
@@ -275,11 +277,11 @@ function onGridKeydown(e: KeyboardEvent) {
                   <line x1="60" y1="45" x2="100" y2="45" stroke="currentColor" stroke-width="0.75" opacity="0.4" />
                   <circle cx="80" cy="45" r="9" fill="none" stroke="currentColor" stroke-width="0.9" opacity="0.55" />
                 </svg>
-                <span class="slate-code tabular-nums">{{ shotHudCode(sh) }}</span>
+                <span class="slate-code tabular-nums">{{ shotNumber(s,sh) }}</span>
                 <span class="slate-hint">{{ previewOf(sh).tier === 'previs' ? '白模工程已登记 · 待渲染画面' : '待生成镜头画面 · 点击查看依据' }}</span>
               </RouterLink>
 
-              <span class="hud-pill hud-tl tabular-nums">{{ shotHudCode(sh) }}</span>
+              <span class="hud-pill hud-tl tabular-nums">{{ shotNumber(s,sh) }}</span>
               <span class="hud-pill hud-tr tabular-nums" :class="`tier-${previewOf(sh).tier}`">
                 <i class="hud-dot" aria-hidden="true" />{{ previewOf(sh).badge }}
               </span>

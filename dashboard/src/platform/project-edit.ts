@@ -1,8 +1,12 @@
+import { accessStatus } from './client.ts'
+import {isManuscript,manuscriptID} from './manuscript.ts'
+import { dramaField, orderedDramaEdit, type DramaTextEdit } from './drama-edit.ts'
 import type { AppSDK, Context, Json } from './types.ts'
 import { commitID, type RecoveryStorage } from './asset-import.ts'
-import type { ProjectOpen } from './project-content.ts'
+import { parseProjectContent, type ProjectOpen } from './project-content.ts'
 
 export interface EditChanges {
+  set_drama_text?: DramaTextEdit
   set_metadata?: { name: string }
   upsert_files?: { file_id: string; path: string; role: string; text: string; mime: 'application/json' }[]
   set_domain_documents?: { document_type: string; file_id: string }[]
@@ -25,8 +29,12 @@ export function hasProjectEditRecovery(context: Readonly<Context>, storage: Reco
 /** Match Go CommitRequest / Changes field order and escaping for exact recovery. */
 export function orderedEdit(request: EditRequest): EditRequest {
   const c = request.changes
-  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_metadata', 'upsert_files', 'set_domain_documents'].includes(k))) fail('保存请求不完整。')
+  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text'].includes(k))) fail('保存请求不完整。')
   const changes: EditChanges = {}
+  if ('set_drama_text' in c) {
+    if (!c.set_drama_text || Object.keys(c).length !== 1) fail('一次只能修改一个对象。')
+    changes.set_drama_text = orderedDramaEdit(c.set_drama_text!)
+  }
   if (c.set_metadata) {
     const name = c.set_metadata.name
     if (Object.keys(c.set_metadata).length !== 1 || typeof name !== 'string' || !name.trim() || [...name].length > 256 || /[\ud800-\udfff]/u.test(name)) fail('请填写 1 至 256 个字符的名称。')
@@ -46,7 +54,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
       return { document_type: d.document_type, file_id: d.file_id }
     })
   }
-  if (!changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
+  if (!changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
   const result = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes }
   if (new TextEncoder().encode(JSON.stringify(result)).length > 1024 * 1024) fail('修改超过单次保存大小，请缩短内容。')
   return result
@@ -63,9 +71,27 @@ export function contentChanges(project: ProjectOpen, text: string): EditChanges 
   return { upsert_files: [{ file_id: fileID, path: file?.path || 'project-content.json', role: file?.role || 'domain', text, mime: 'application/json' }], ...(!doc ? { set_domain_documents: [...project.manifest.domain_documents, { document_type: 'project-content', file_id: fileID }] } : {}) }
 }
 /** Recovery validates the persisted operation, even when reopened from another editor. */
-export async function verifyEditReadback(request: EditRequest, project: ProjectOpen, document: (id: string) => Promise<{ text: string }>): Promise<void> {
+export async function verifyEditReadback(request: EditRequest, project: ProjectOpen, document: (id: string) => Promise<{ text: string }>, sourceId?:string): Promise<void> {
   if (project.project_id !== request.project_id) fail('保存回读项目不匹配。')
   if (request.changes.set_metadata && project.manifest.name !== request.changes.set_metadata.name) fail('名称保存回读不匹配。')
+  const edit = request.changes.set_drama_text
+  if (edit) {
+    const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
+    if (!doc || project.parent_revision_id !== request.expected_revision_id) fail('保存回读的修订与原稿不匹配。')
+    const body = parseProjectContent((await document(doc!.file_id)).text, project).ai_short_drama
+    if (!body)fail('保存回读的对象或正文不匹配。')
+    if(edit.kind==='score'){
+      const cue=body!.globals.filter(g=>g.kind==='music' && g.key===edit.key)
+      const uses=body!.usages.filter(u=>u.global_key===edit.key)
+      const scope=uses[0]?.target
+      if(edit.key!=='score_'+request.commit_id.replaceAll('-','')||cue.length!==1||cue[0].name!==edit.text||
+        uses.length!==(edit.episode?1:0)||scope?.episode_key!==edit.episode||scope?.scene_key!==edit.scene||scope?.shot_key)
+        fail('配乐名称或使用范围回读不一致。')
+    }else if(isManuscript(edit)){
+      const id=manuscriptID(body!,project,edit)
+      if(!id||id!==sourceId||(await document(id)).text!==edit.text)fail('保存回读的原稿不匹配。')
+    }else if(dramaField(body!,edit,request.commit_id)!==edit.text)fail('保存回读的对象或正文不匹配。')
+  }
   const saved = request.changes.upsert_files?.[0]
   if (saved) {
     const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
@@ -115,17 +141,27 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
   }
   async function request(operation: 'edit' | 'commit_status', body: Json) {
     live(); if (hidden) fail('页面已隐藏，请返回后恢复原保存。')
+    const denied = () => Object.assign(new Error('没有保存权限，原请求已保留。'), {name:'ProjectAccessChanged'})
     const controller = new AbortController(); controllers.add(controller)
     try {
       const response = await sdk.app.request({ path: '/api/v1/project/' + operation, method: 'POST', body }, { signal: controller.signal })
       live()
+      if (accessStatus(response) || accessStatus(response.data)) throw denied()
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
+        if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' && record?.request.changes.set_drama_text) {
+          const error = new Error('未查到原提交，可使用相同的提交编号重试。')
+          error.name = 'EditNotReceived'
+          throw error
+        }
         if (code === 'REVISION_CONFLICT') state = 'conflict'
         else if (code === 'INVALID_ARGUMENT' || code === 'CONTENT_NOT_READY') state = 'failed'
-        fail(code === 'PERMISSION_DENIED' ? '没有保存权限，原请求已保留。' : code === 'REVISION_CONFLICT' ? '项目已更新，请保留输入，读取最新修订后重新保存。' : albumLimitRejection(response.data) || '未确认保存结果，请查询或恢复原保存。')
+        fail(code === 'REVISION_CONFLICT' ? '项目已更新，请保留输入，读取最新修订后重新保存。' : albumLimitRejection(response.data) || '未确认保存结果，请查询或恢复原保存。')
       }
       return response.data as unknown as Record<string, unknown>
+    } catch (error) {
+      if (accessStatus(error)) throw denied()
+      throw error
     } finally { controllers.delete(controller) }
   }
   async function begin(revision: string, changes: EditChanges, explicitCommitId?: string) {
@@ -146,7 +182,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
     if (!v || v.project_id !== projectID || v.manifest?.project_id !== projectID || !validID(v.revision_id)) fail('保存结果不匹配，请保留原请求并查询。')
     return v.revision_id as string
   }
-  async function run(status: boolean): Promise<{ state: EditState; revision?: string }> {
+  async function run(status: boolean, stale = false): Promise<{ state: EditState; revision?: string }> {
     if (working) fail('正在确认保存结果。')
     working = true
     try {
@@ -157,6 +193,11 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       const revision = response.state === 'committed' ? result(response.result) : undefined
       state = response.state as EditState
       return { state, revision }
+    } catch(error) {
+      // A confirmed revision change plus a definitive missing receipt rules
+      // out retrying the original edit on the new head. Keep its archive.
+      if(stale && status && error instanceof Error && error.name==='EditNotReceived')state='conflict'
+      throw error
     } finally { working = false }
   }
   async function clearTerminal() {
@@ -170,5 +211,5 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
     if (storage.getItem(key) !== null) fail('无法清理已结束记录。')
     record = undefined; state = 'unknown'
   }
-  return { begin, submit: () => run(false), status: () => run(true), clearTerminal, pending: () => record ? clone(record) : undefined, state: () => state, dispose: () => { dispose(); stopContext(); stopLifecycle() } }
+  return { begin, submit: () => run(false), status: (stale=false) => run(true,stale), clearTerminal, pending: () => record ? clone(record) : undefined, state: () => state, dispose: () => { dispose(); stopContext(); stopLifecycle() } }
 }

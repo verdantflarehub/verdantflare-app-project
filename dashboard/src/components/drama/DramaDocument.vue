@@ -4,7 +4,8 @@ import { ProjectReader, readerError } from '../../platform/project-reader'
 import { documentSection } from '../../platform/drama-presentation'
 import DramaProse from './DramaProse.vue'
 import ProjectMedia from '../ProjectMedia.vue'
-const props = defineProps<{ reader: ProjectReader; fileId?: string | null; title: string; anchor?: string; initiallyExpanded?: boolean }>()
+const emit=defineEmits<{edit:[id:string]}>()
+const props = defineProps<{ editable?:boolean;reader: ProjectReader; fileId?: string | null; title: string; anchor?: string; initiallyExpanded?: boolean }>()
 const text = ref(''), expanded = ref(false), busy = ref(false), error = ref(''), structured = ref(false), loaded = ref(false)
 let serial = 0
 async function open() {
@@ -25,7 +26,7 @@ onBeforeUnmount(() => { serial++ })
 </script>
 <template>
   <div class="drama-document" :class="{ open: expanded }">
-    <button v-if="fileId" type="button" class="btn doc-toggle" :aria-expanded="expanded" @click="open">
+    <button v-if="fileId" :data-testid="editable?'read-source':undefined" type="button" class="btn doc-toggle" :aria-expanded="expanded" @click="open">
       <span>{{ title }}</span>
       <span class="doc-toggle-action">{{ expanded ? '收起' : '展开阅读' }}</span>
     </button>
@@ -34,12 +35,16 @@ onBeforeUnmount(() => { serial++ })
       <p v-if="busy" role="status" class="muted">正在读取固定版本…</p>
       <p v-else-if="error" role="alert" class="error">{{ error }}<button type="button" class="btn" @click="expanded = false; open()">重试</button></p>
       <template v-else-if="structured"><p class="muted">这份资料为工程记录，可下载查看；页面不展开内部字段。</p><ProjectMedia :reader="reader" :file-id="fileId" kind="file" :label="title" /></template>
-      <DramaProse v-else subdued-headings class="document-text" :text="text" :drama="reader.content?.ai_short_drama" />
+      <template v-else>
+        <button v-if="editable && loaded && fileId" type="button" data-testid="edit-source" class="btn doc-edit" @click="emit('edit',fileId)">在 MCP 对话中修改原文</button>
+        <DramaProse subdued-headings class="document-text" :text="text" :drama="reader.content?.ai_short_drama" />
+      </template>
     </div>
   </div>
 </template>
 <style scoped>
 .drama-document { min-width: 0; margin: 8px 0; }
+.doc-edit {margin-bottom:10px;font-size:13px}
 .doc-toggle { width: 100%; justify-content: space-between; padding: 9px 14px; border-radius: 8px; background: var(--subtle); font-size: 13px; font-weight: 550; }
 .doc-toggle-action { font-size: 12px; color: var(--accent); font-weight: 500; }
 .document-reader-box { margin-top: 8px; padding: 12px 16px 14px; border: 0.5px solid var(--vf-hairline-outer, var(--line)); border-left: 2px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--panel); color: var(--muted); }

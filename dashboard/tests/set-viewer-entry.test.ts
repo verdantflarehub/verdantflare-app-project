@@ -4,6 +4,7 @@ import {
   buildProjectViewerOpenTarget,
   classifyViewerOpenError,
   detectProjectSetPackages,
+  boundSetPackage,
   findSetPackageForFile,
 } from '../src/platform/set-viewer-entry.ts'
 
@@ -64,4 +65,23 @@ test('buildProjectViewerOpenTarget pins fixed revision_id and classifies uninsta
   assert.equal(classifyViewerOpenError({ code: 'APP_NOT_INSTALLED' }), 'not_installed')
   assert.equal(classifyViewerOpenError({ code: 'NO_ACTIVE_INSTALLATION' }), 'not_installed')
   assert.equal(classifyViewerOpenError({ code: 'FORBIDDEN' }), 'forbidden')
+})
+
+test('a shot never falls through to another set on a missing or ambiguous binding', () => {
+  const extra = SAMPLE_FILES.map((f,i) => ({ ...f, path:f.path.replace('saw-bathroom-v9','garden'), file_id:'extra-'+i }))
+  const files = [...extra, ...SAMPLE_FILES]
+  for (const items of [files, [...files].reverse()]) {
+    const packages = detectProjectSetPackages(items)
+    assert.equal(boundSetPackage(packages), undefined)
+    assert.equal(boundSetPackage(packages,'missing'), undefined)
+    assert.equal(boundSetPackage(packages,'garden')?.sceneGlbFileId,'extra-1')
+    assert.equal(boundSetPackage(packages,'saw-bathroom-v9')?.sceneGlbFileId,SAMPLE_FILES[1].file_id)
+  }
+  const one = detectProjectSetPackages(SAMPLE_FILES)
+  assert.equal(boundSetPackage(one)?.setId,'saw-bathroom-v9')
+  assert.equal(boundSetPackage(one,'missing'),undefined)
+  assert.deepEqual(detectProjectSetPackages([...SAMPLE_FILES, {...SAMPLE_FILES[0],file_id:'duplicate'}]),[])
+  const target = {projectId:SAMPLE_FILES[0].file_id,revisionId:SAMPLE_FILES[1].file_id}
+  assert.throws(()=>buildProjectViewerOpenTarget({...target,setId:'invalid set'}))
+  assert.throws(()=>buildProjectViewerOpenTarget({...target,cameraId:'invalid camera'}))
 })

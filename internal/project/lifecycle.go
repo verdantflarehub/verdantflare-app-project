@@ -29,13 +29,38 @@ type LifecycleResult struct {
 	HeadRevisionID   string `json:"head_revision_id"`
 }
 
-func lifecycleOwner(ctx context.Context, q queryer, p Principal, id string) error {
+type lifecycleAdminKey struct{}
+
+// Only the authenticated Studio transport can set this request-local hint.
+func withLifecycleAdmin(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, lifecycleAdminKey{}, p)
+}
+
+func lifecycleAdmin(ctx context.Context, p Principal) bool {
+	return p.Valid() && ctx.Value(lifecycleAdminKey{}) == p
+}
+
+func canChangeLifecycle(category, role string, owner, admin bool) bool {
+	if category == "ai_short_drama" {
+		return owner && role == "owner"
+	}
+	return category != "" && admin && (role == "owner" || role == "editor")
+}
+
+func authorizeLifecycle(ctx context.Context, q queryer, p Principal, id string, writing bool) error {
 	if !p.Valid() || !ValidID(id) {
 		return ErrForbidden
 	}
+	query := `SELECT p.category, m.role, p.owner_id=$3::uuid
+ FROM studio.projects p JOIN studio.project_members m USING (organization_id,project_id)
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3`
+	if writing {
+		query += " FOR UPDATE OF p FOR SHARE OF m"
+	}
+	var category, role string
 	var owner bool
-	err := q.QueryRow(ctx, "SELECT owner_id=$3::uuid FROM studio.projects WHERE organization_id=$1 AND project_id=$2", p.OrganizationID, id, p.SubjectID).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !owner {
+	err := q.QueryRow(ctx, query, p.OrganizationID, id, p.SubjectID).Scan(&category, &role, &owner)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !canChangeLifecycle(category, role, owner, lifecycleAdmin(ctx, p)) {
 		return ErrForbidden
 	}
 	return err
@@ -55,7 +80,7 @@ func (s *Service) LifecycleStatus(ctx context.Context, p Principal, r LifecycleS
 	if !ValidID(r.ChangeID) {
 		return out, ErrInvalid
 	}
-	if err := lifecycleOwner(ctx, s.db, p, r.ProjectID); err != nil {
+	if err := authorizeLifecycle(ctx, s.db, p, r.ProjectID, false); err != nil {
 		return out, err
 	}
 	var data []byte
@@ -86,7 +111,7 @@ func (s *Service) ChangeLifecycle(ctx context.Context, p Principal, r LifecycleR
 	if err = advisory(ctx, tx, "lifecycle:"+p.OrganizationID+":"+r.ChangeID); err != nil {
 		return out, err
 	}
-	if err = lifecycleOwner(ctx, tx, p, r.ProjectID); err != nil {
+	if err = authorizeLifecycle(ctx, tx, p, r.ProjectID, true); err != nil {
 		return out, err
 	}
 	var prior, actor string

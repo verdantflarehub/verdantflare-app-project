@@ -112,6 +112,9 @@ func (w *entryWire) call(p Principal, tool string, args any, mcp bool, out any) 
 	r.Header.Set("X-Organization-Id", p.OrganizationID)
 	r.Header.Set("X-User-Id", p.SubjectID)
 	r.Header.Set("X-Request-Id", p.RequestID)
+	if tool == "project.create" { // Personal creation in this fixture uses the verified administrator path.
+		r.Header.Set("X-VF-Group-Admin", "1")
+	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(r)
 	if err != nil {

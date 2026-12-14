@@ -100,9 +100,14 @@ export class ProjectReader {
     }
     return this.downloads.get(id)!
   }
-  private async describeOriginal(id: string): Promise<Download> {
+  // Every explicit export needs a current grant, even after previewing.
+  async downloadOriginal(id: string): Promise<Download> {
+    return this.reads.run(() => this.describeOriginal(id, true), 0)
+  }
+  private async describeOriginal(id: string, fresh = false): Promise<Download> {
     const file = this.file(id)
-    const read = await fixedMedia<Download>([this.projectID, file.content_ref, 'original-v1'], () => callTool<Download>('artifact.read', { mode: 'download', content_ref: file.content_ref, access: this.access(), representation: 'original-v1' }, this.projectID))
+    const lookup = () => callTool<Download>('artifact.read', { mode: 'download', content_ref: file.content_ref, access: this.access(), representation: 'original-v1' }, this.projectID)
+    const read = await (fresh ? lookup() : fixedMedia<Download>([this.access(), file.content_ref, 'original-v1'], lookup))
     this.validateDescriptor(read, file.content_ref)
     return { ...read, content_path: controlledContentPath(read.content_path) }
   }
@@ -131,7 +136,7 @@ export class ProjectReader {
     if (!this.thumbnails.has(cacheKey)) {
       const promise = this.reads.run(async () => {
         const representation = `${kind}-${edge}-${kind === 'thumbnail' ? 'v2' : 'v1'}`
-        const dl = await fixedMedia<Download>([this.projectID, file.content_ref, representation], () => callTool<Download>('artifact.read', {
+        const dl = await fixedMedia<Download>([this.access(), file.content_ref, representation], () => callTool<Download>('artifact.read', {
           mode: 'download', content_ref: file.content_ref, access: this.access(), representation,
         }, this.projectID))
         this.validateDescriptor(dl, file.content_ref)

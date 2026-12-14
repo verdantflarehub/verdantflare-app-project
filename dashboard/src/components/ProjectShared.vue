@@ -3,7 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ProjectReader, readerError } from '../platform/project-reader'
 import { useHost } from '../platform/host'
-import { nativeRunTarget, worldTarget } from '../platform/route-links'
+import { dramaBrowserTarget, parseDramaPath } from '../platform/drama-route'
+import { worldTarget } from '../platform/route-links'
+import ProjectRuns from './ProjectRuns.vue'
+import { selectedRun } from '../platform/production-runs'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectCandidateDetail from './ProjectCandidateDetail.vue'
 import ProjectSourceDetail from './ProjectSourceDetail.vue'
@@ -12,7 +15,11 @@ import DramaDocument from './drama/DramaDocument.vue'
 
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
 const route = useRoute(), { appSDK } = useHost()
-const q = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
+const shortDrama = computed(() => parseDramaPath(route.fullPath))
+const q = (key: string) => {
+  if (shortDrama.value && key === 'find') return shortDrama.value.query.q || ''
+  return typeof route.query[key] === 'string' ? route.query[key] as string : ''
+}
 const project = computed(() => props.reader.project!)
 const fileType = (path: string) => /\.(md|txt|json)$/i.test(path) ? 'document' : kind(path)
 const files = computed(() => project.value.manifest.files.filter(f => f.path.toLocaleLowerCase().includes(q('find').toLocaleLowerCase()) && (!q('fileType') || q('fileType') === fileType(f.path))))
@@ -21,9 +28,7 @@ const fileInfo = ref<{ mime: string; size: number; sha256: string }>(), fileBusy
 let fileGeneration = 0
 const error = ref('')
 const runs = computed(() => project.value.manifest.run_refs || [])
-const run = computed(() => runs.value.find(r => `${r.service_id}:${r.run_id}` === q('run')))
-const nativeRun = computed(() => run.value ? nativeRunTarget(run.value.service_id, run.value.run_id) : null)
-const openingRun = ref(false)
+const run = computed(() => selectedRun(runs.value,q('run')))
 const refs = computed(() => project.value.manifest.asset_refs || [])
 const sources = computed(() => projectSources(props.reader.content))
 const source = computed(() => sources.value.find(s => s.key === q('reference')))
@@ -36,7 +41,9 @@ const candidate = computed(() => candidates.value.find(c => c.key === q('candida
 let generation = 0, alive = true, hidden = false
 const activeEpoch = ref(0)
 watch(() => [props.reader, props.tab, q('file'), activeEpoch.value], async () => { const token = ++fileGeneration; fileInfo.value = undefined; fileBusy.value = false; if (!file.value || hidden || props.tab !== 'files') return; fileBusy.value = true; try { const info = await props.reader.download(file.value.file_id); if (alive && !hidden && token === fileGeneration) fileInfo.value = info.version } catch (cause) { if (alive && !hidden && token === fileGeneration) error.value = readerError(cause) } finally { if (alive && token === fileGeneration) fileBusy.value = false } }, { immediate: true })
-function link(change: Record<string, string | undefined>) { return { path: route.path, query: { ...route.query, ...change } } }
+function link(change: Record<string, string | undefined>) {
+  return dramaBrowserTarget(route.fullPath, change) || { path: route.path, query: { ...route.query, ...change } }
+}
 function kind(path: string): 'file' | 'image' | 'audio' | 'video' {
   return /\.(png|jpe?g|webp|gif)$/i.test(path) ? 'image' : /\.(mp3|wav|flac|ogg|m4a)$/i.test(path) ? 'audio' : /\.(mp4|webm)$/i.test(path) ? 'video' : 'file'
 }
@@ -45,14 +52,6 @@ async function openWorld() {
   error.value = ''
   try { const target = worldTarget(reference.value.asset_id, reference.value.asset_version_id); await appSDK.capabilities.call('navigation.openApp', { appId: target.appId, path: target.path }) }
   catch { if (alive) error.value = '无法打开固定资产，请确认数字世界已安装且当前身份有权访问。' }
-}
-async function openRun() {
-  const target = nativeRun.value
-  if (!target || openingRun.value || hidden) return
-  openingRun.value = true; error.value = ''
-  try { await appSDK.capabilities.call('navigation.openApp', { appId: target.appId, path: target.path }) }
-  catch { if (alive) error.value = '无法打开原任务，请确认原服务入口可用且当前身份有权访问；原任务 ID 已保留。' }
-  finally { if (alive) openingRun.value = false }
 }
 watch(() => [props.reader, props.tab], () => { generation++; error.value = '' }, { immediate: true })
 const stop = appSDK.lifecycle.subscribe(event => {
@@ -81,8 +80,8 @@ onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
       <template v-else><header><h2>文件</h2><input type="search" :value="q('find')" placeholder="搜索文件路径" aria-label="搜索文件路径" @compositionstart="isImeComposing = true" @compositionend="onFindCompositionEnd($event, $router)" @keydown="onFindKeydown" @input="onFindInput($event, $router)"><select aria-label="按文件扩展类型筛选" :value="q('fileType')" @change="$router.replace(link({ fileType: ($event.target as HTMLSelectElement).value || undefined }))"><option value="">全部类型</option><option value="document">文档</option><option value="image">图片</option><option value="audio">音频</option><option value="video">视频</option><option value="file">其他文件</option></select></header><div class="rows"><RouterLink v-for="f in files" :key="f.file_id" class="asset-card" :to="link({ file: f.file_id })"><strong>{{ f.path }}</strong><small>{{ f.role || '未登记用途' }}</small></RouterLink></div><p v-if="!files.length" class="empty">暂无匹配文件。</p></template>
     </template>
     <template v-else-if="tab === 'runs'">
-      <div class="mcp-status-strip"><span class="mcp-pill">MCP Token 即调用授权</span><span class="muted tabular-nums">关联运行 {{ runs.length }} 项</span></div>
-      <section v-if="q('run') && run" class="panel"><h2>原生运行</h2><dl><dt>服务</dt><dd>{{ run.service_id }}</dd><dt>运行</dt><dd class="tabular-nums">{{ run.run_id }}</dd><dt>状态</dt><dd>需由原生服务查询，项目引用不代表运行成功。</dd></dl><button v-if="nativeRun" class="btn" :disabled="openingRun" @click="openRun">{{ openingRun ? '正在打开原任务…' : '打开原任务查询与恢复' }}</button><p v-else class="muted">此服务尚未提供可识别的原生任务入口，请凭上述原任务 ID 查询。</p></section><p v-else-if="q('run')" class="empty">运行不在当前项目修订中。</p><template v-else><h2>运行</h2><div class="rows"><RouterLink v-for="r in runs" :key="`${r.service_id}:${r.run_id}`" class="revision-item" :to="link({ run: `${r.service_id}:${r.run_id}` })"><strong>{{ r.service_id }}</strong><small class="tabular-nums">{{ r.run_id }}</small></RouterLink></div><p v-if="!runs.length" class="empty">暂无关联运行。</p></template>
+      <ProjectRuns :invalid="!!route.query.run && !run" :project="project" :drama="reader.content?.ai_short_drama" :selected="run" :to="r=>link({run:r.service_id+':'+r.run_id})" />
+      <p v-if="!q('run') && !runs.length" class="empty">暂无关联制作任务。</p>
     </template>
     <template v-else-if="tab === 'references'">
       <ProjectSourceDetail v-if="source" :reader="reader" :source="source" />

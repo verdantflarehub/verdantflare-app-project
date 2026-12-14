@@ -59,6 +59,9 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "migrate-lifecycle" {
 		return migrations.UpgradeLifecycle(ctx, db)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "migrate-collaboration" {
+		return migrations.UpgradeCollaboration(ctx, db)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-crew-task" {
 		return migrations.UpgradeCrewTask(ctx, db)
 	}
@@ -72,6 +75,9 @@ func run() error {
 		return errors.New("unsupported command")
 	}
 	if err = migrations.CheckRuntime(ctx, db); err != nil {
+		return err
+	}
+	if err = migrations.CheckCollaboration(ctx, db); err != nil {
 		return err
 	}
 	if err = migrations.CheckCrewTask(ctx, db); err != nil {
@@ -108,6 +114,9 @@ func run() error {
 	engine := &coordination.Engine{Store: store, Peers: map[string]coordination.Peer{"world": peer}}
 	svc, err := project.NewService(ctx, db, content, world, engine)
 	if err != nil {
+		return err
+	}
+	if err = svc.ConfigureRewriter(os.Getenv, serviceToken, ownCoord, peerCoord, os.Getenv("WORLD_SERVICE_TOKEN"), os.Getenv("ARTIFACT_SERVICE_TOKEN")); err != nil {
 		return err
 	}
 	var scopedCallers []project.ScopedCaller
@@ -232,7 +241,7 @@ func run() error {
 		defer readServer.Close()
 	}
 	tools := []mcpregistration.ToolDefinition{}
-	for _, tool := range project.MCPTools() {
+	for _, tool := range svc.EnabledMCPTools() {
 		tools = append(tools, mcpregistration.ToolDefinition{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
 	}
 	publication, err := mcpregistration.Start(ctx, advertise, registryEndpoints, buildinfo.Version, tools)

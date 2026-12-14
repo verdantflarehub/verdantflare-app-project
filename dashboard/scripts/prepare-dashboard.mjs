@@ -23,13 +23,13 @@ export function metadata(appId, version, entries) {
     entryRef: 'dashboard/index.html', artifactDigest: 'sha256:' + hash(index),
     adapter: 'wujie', sdkMajor: 1, minimumSdkVersion: '1.1.0',
     requiredCapabilities: ['app.request', 'navigation.request'],
-    optionalCapabilities: appId === 'project' ? ['artifact.read', 'navigation.openApp', 'workspace.local'] : ['navigation.openApp'],
-    appApiPolicyRef: appId === 'project' ? 'project-character-cards-v1' : 'world-browser-v1', keepAlive: true,
+    optionalCapabilities: appId === 'project' ? ['artifact.read', 'artifact.write', 'navigation.openApp', 'workspace.local'] : ['navigation.openApp'],
+    appApiPolicyRef: appId === 'project' ? 'project-production-v1' : 'world-browser-v1', keepAlive: true,
   } }))
   const navigation = Buffer.from(JSON.stringify({ schemaVersion: appId === 'project' ? 2 : 1, appId, appVersion: version, artifactDigest: 'sha256:' + hash(index), entry: {
     entryId: 'main', title: appId === 'project' ? '项目管理' : '数字世界', iconRef: appId === 'project' ? 'folder' : 'globe', route: appId === 'project' ? '' : '/', accessRuleRef: appId + '-read',
     ...(appId === 'project' ? { children: [
-      { entryId: 'character', title: '角色设计', route: '/character', accessRuleRef: 'project-read', order: 0 },
+      { entryId: 'projects', title: '全部项目', route: '/projects', accessRuleRef: 'project-read', order: 0 },
       { entryId: 'music', title: '音乐制作', route: '/music', accessRuleRef: 'project-read', order: 1 },
       { entryId: 'video', title: '创意视频', route: '/video', accessRuleRef: 'project-read', order: 2 },
       { entryId: 'ai_short_drama', title: '短剧制作', route: '/ai_short_drama', accessRuleRef: 'project-read', order: 3 },
