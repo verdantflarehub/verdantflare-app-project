@@ -27,7 +27,7 @@ const q = (key: string) => {
 }
 const project = computed(() => props.reader.project!)
 const fileType = (path: string) => /\.(md|txt|json)$/i.test(path) ? 'document' : kind(path)
-const labels = computed(() => groupedFileLabels(project.value.manifest.files))
+const labels = computed(() => groupedFileLabels(project.value.manifest.files,props.reader.content?.ai_short_drama))
 function purpose(f: { file_id: string; role?: string }) {
   return labels.value.get(f.file_id)?.category ?? filePurpose(f.role)
 }
@@ -139,14 +139,14 @@ onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
     <p v-if="error" class="empty error" role="alert">{{ error }}</p>
     <template v-if="tab === 'files'">
       <UnassignedSources v-if="!q('file')" :reader="reader" :to="link({tab:'references'})"/>
-      <template v-if="q('file')"><section v-if="file" class="panel"><h2>{{ fileLabel || file.path }}</h2><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'file/'+file.file_id" /><p class="muted">{{ purpose(file) }}<template v-if="fileLabel"> · {{ file.path.split('/').pop() }}</template></p><p v-if="fileBusy" class="muted" role="status">正在读取文件信息…</p><dl v-if="fileInfo"><dt>格式</dt><dd>{{ fileInfo.mime }}</dd><dt>大小</dt><dd class="tabular-nums">{{ fileInfo.size.toLocaleString('zh-CN') }} 字节</dd></dl><details v-if="fileInfo"><summary>技术信息</summary><dl><template v-if="fileLabel"><dt>原始路径</dt><dd>{{ file.path }}</dd></template><dt>内容版本</dt><dd>{{ file.content_ref.version_id }}</dd><dt>SHA-256</dt><dd>{{ fileInfo.sha256 }}</dd></dl></details><DramaDocument v-if="fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" :title="file.path" initially-expanded external-download /><ProjectMedia v-else :reader="reader" :file-id="file.file_id" :kind="kind(file.path)" :label="kind(file.path) === 'file' ? '原件' : (fileLabel || file.path)" /><ProjectMedia v-if="kind(file.path) !== 'file' || fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" kind="file" label="原件" /></section><p v-else class="empty">文件不在当前项目修订中。</p></template>
+      <template v-if="q('file')"><section v-if="file" class="panel"><h2>{{ fileLabel || file.path }}</h2><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'file/'+file.file_id" /><p class="muted">{{ purpose(file) }}<template v-if="fileLabel && file.role!=='deliverable'"> · {{ file.path.split('/').pop() }}</template></p><p v-if="fileBusy" class="muted" role="status">正在读取文件信息…</p><dl v-if="fileInfo"><dt>格式</dt><dd>{{ fileInfo.mime }}</dd><dt>大小</dt><dd class="tabular-nums">{{ fileInfo.size.toLocaleString('zh-CN') }} 字节</dd></dl><details v-if="fileInfo"><summary>技术信息</summary><dl><template v-if="fileLabel"><dt>原始路径</dt><dd>{{ file.path }}</dd></template><dt>内容版本</dt><dd>{{ file.content_ref.version_id }}</dd><dt>SHA-256</dt><dd>{{ fileInfo.sha256 }}</dd></dl></details><DramaDocument v-if="fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" :title="fileLabel || file.path" initially-expanded external-download /><ProjectMedia v-else :reader="reader" :file-id="file.file_id" :kind="kind(file.path)" :label="kind(file.path) === 'file' ? '原件' : (fileLabel || file.path)" /><ProjectMedia v-if="kind(file.path) !== 'file' || fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" kind="file" label="原件" /></section><p v-else class="empty">文件不在当前项目修订中。</p></template>
       <template v-else><header><h2>文件</h2><input type="search" :value="q('find')" placeholder="搜索文件名、路径或用途" aria-label="搜索文件名、路径或用途" @compositionstart="isImeComposing = true" @compositionend="onFindCompositionEnd($event, $router)" @keydown="onFindKeydown" @input="onFindInput($event, $router)"><select aria-label="按文件扩展类型筛选" :value="q('fileType')" @change="$router.replace(link({ shown: undefined, fileType: ($event.target as HTMLSelectElement).value || undefined }))"><option value="">全部类型</option><option value="document">文档</option><option value="image">图片</option><option value="audio">音频</option><option value="video">视频</option><option value="file">其他文件</option></select>
         <span class="muted" role="status">已显示 {{ visibleFiles.length }} / {{ files.length }} 份</span>
       </header>
       <div class="rows file-list">
         <RouterLink v-for="f in visibleFiles" :key="f.file_id" class="asset-card" :to="link({ file: f.file_id })">
           <span>{{ purpose(f) }}</span>
-          <div v-if="labels.has(f.file_id)"><strong>{{ labels.get(f.file_id)?.title }}</strong><small>{{ f.path.split('/').pop() }}</small></div>
+          <div v-if="labels.has(f.file_id)"><strong>{{ labels.get(f.file_id)?.title }}</strong><small v-if="f.role!=='deliverable'">{{ f.path.split('/').pop() }}</small></div>
           <div v-else><strong>{{ f.path.split('/').pop() }}</strong><small v-if="f.path.includes('/')">{{ f.path }}</small></div>
         </RouterLink>
       </div>

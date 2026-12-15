@@ -164,7 +164,7 @@ const dramaVersionLabel = computed(() => {
 const fileTitle = computed(() => {
   const files = project.value?.manifest.files || []
   const id = dramaParam('file')
-  return groupedFileLabels(files).get(id)?.title || files.find(f => f.file_id === id)?.path || '文件详情'
+  return groupedFileLabels(files,content.value?.ai_short_drama).get(id)?.title || files.find(f => f.file_id === id)?.path || '文件详情'
 })
 const dramaSharedDetail = computed(() => {
   if (dramaParam('file')) return fileTitle.value

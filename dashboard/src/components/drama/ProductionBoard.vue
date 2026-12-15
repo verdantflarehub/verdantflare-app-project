@@ -25,6 +25,7 @@ const season=ref(''), search=ref('')
 const seasons=computed(()=>Array.from(new Set(episodes.value.map(e=>seasonOf(e.ep.title)).filter(Boolean))))
 const visibleEpisodes=computed(()=>episodes.value.filter(({ep},i)=>
   (!season.value || seasonOf(ep.title)===season.value) && episodeMatches(ep.title,i,search.value)))
+watch(season,()=>remember())
 watch([season,search],()=>{if(selectedEpisode.value&&!visibleEpisodes.value.some(e=>e.ep.key===selectedEpisode.value))filterEpisode('')})
 const work = computed(()=>currentWork(props.body.episodes, rows.value,props.files,props.revision))
 const selectedEpisode=ref(''),selectedTask=ref('')
@@ -64,7 +65,7 @@ let initialized=false
 function remember() {
   if (!initialized || !props.authorized) return
   try {
-    window.sessionStorage.setItem(storageKey.value, JSON.stringify({split:split.value,episode:selectedEpisode.value,task:selectedTask.value,generation}))
+    window.sessionStorage.setItem(storageKey.value, JSON.stringify({split:split.value,season:season.value,episode:selectedEpisode.value,task:selectedTask.value,generation}))
   } catch { /* Session storage is optional. */ }
 }
 function selectTask(item?:WorkItem){
@@ -89,6 +90,7 @@ function restore() {
       const saved=JSON.parse(window.sessionStorage.getItem(storageKey.value)||'null')
       if(saved){
         split.value=!props.single && saved.split===true
+        season.value=seasons.value.includes(saved.season)?saved.season:''
         selectedEpisode.value=props.body.episodes.some(e=>e.key===saved.episode)?saved.episode:''
         if (!split.value || !saved.episode || selectedEpisode.value) {
           const hit=scope.value.find(w=>w.row.task_id===saved.task && w.row.generation && w.row.generation===saved.generation)

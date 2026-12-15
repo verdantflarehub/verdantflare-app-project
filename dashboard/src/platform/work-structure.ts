@@ -11,7 +11,9 @@ export function seasonOf(title:string){
 
 export function episodeMatches(title:string, index:number, search:string){
   const term=search.trim().toLocaleLowerCase()
-  return !term || (/^\d+$/.test(term) ? index+1===Number(term) || title.match(/第\s*(\d+)\s*集|E(\d+)/i)?.slice(1).some(n=>Number(n)===Number(term)) : title.toLocaleLowerCase().includes(term))
+  if (!term || !/^\d+$/.test(term)) return title.toLocaleLowerCase().includes(term)
+  const match=title.match(/第\s*(\d+)\s*集|(?:^S\d+|^|\s)E(\d+)/i)
+  return (match ? Number(match[1] || match[2]) : index+1) === Number(term)
 }
 
 const emptyVideoStages:Record<string,string>={

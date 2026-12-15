@@ -1,3 +1,6 @@
+import type { ProjectContent } from './project-content.ts'
+import { outputKinds, type OutputKind } from './delivery-import.ts'
+
 // Labels come from declared usage, never from the order of revisions.
 const roles = new Map(Object.entries({
   script: '剧本', character_bio: '人物小传', character: '人物设计', wardrobe_bible: '服装设定',
@@ -62,7 +65,7 @@ function addSpeechLabels(files: readonly FileEntry[], labels: Map<string, FileLa
 
 // Derive labels once per manifest, before filtering or pagination. A group
 // identifies related files in this view only, never a version or an approval.
-export function groupedFileLabels(files: readonly FileEntry[]) {
+export function groupedFileLabels(files: readonly FileEntry[], drama?:ProjectContent['ai_short_drama']) {
   const groups = new Map<string, number>()
   const labels = new Map<string, FileLabel>()
   for (const file of files) {
@@ -76,5 +79,26 @@ export function groupedFileLabels(files: readonly FileEntry[]) {
     labels.set(file.file_id, { category: '图像后期', title: `第 ${group} 组 · ${purpose}` })
   }
   addSpeechLabels(files, labels)
+  // Use the delivery record to determine scope. Equal names may belong to different episodes.
+  const episodes = new Map(drama?.episodes.map(ep=>[ep.key,ep.title]))
+  const uploads = new Map(drama?.deliverables.filter(d=>d.file_ids.length===1).map(d=>[d.file_ids[0],d]))
+  const repeated = new Map<string,FileLabel[]>()
+  for(const f of files) {
+    if(f.role!=='deliverable')continue
+    const [dir,kind,commit,name,...rest]=f.path.split('/')
+    if(dir!=='deliverables'||!Object.hasOwn(outputKinds,kind)||!commit||!name||rest.length)continue
+    const record=uploads.get(f.file_id)
+    const scope=record?.key==='upload_'+commit.replaceAll('-','') ?
+      record.episode_key ? episodes.get(record.episode_key) : '全剧' : undefined
+    const category=outputKinds[kind as OutputKind]
+    const label={category,title:[scope,category,name].filter(Boolean).join(' · ')}
+    labels.set(f.file_id,label)
+    const group=repeated.get(label.title)??[]
+    group.push(label)
+    repeated.set(label.title,group)
+  }
+  for(const group of repeated.values()){
+    if(group.length>1)group.forEach((label,index)=>{label.title+=' · 第 '+(index+1)+' 份'})
+  }
   return labels
 }

@@ -5,6 +5,7 @@ import { unassignedSources, sourceTargets } from '../src/platform/material-sourc
 import { updateObjectText } from '../src/platform/object-text.ts'
 import { inDirectory, videoStages, projectMenus } from '../src/platform/project-management.ts'
 import { requestHash } from '../src/platform/asset-import.ts'
+import { groupedFileLabels } from '../src/platform/file-purpose.ts'
 import { renderer } from './vue-render.ts'
 
 test('film, multi-season and a hundred episodes remain distinct',()=>{
@@ -58,4 +59,19 @@ test('empty creative stages describe the current stage only',()=>{
   assert.equal(new Set(labels).size,7)
   assert.match(labels[0],/任务书/)
   assert.match(labels[6],/成片/)
+})
+
+test('the second season never matches a global row index as an episode number',()=>{
+  assert(!episodeMatches('第2季 第1集',100,'101'))
+  assert(episodeMatches('第2季 第1集',100,'1'))
+  assert(episodeMatches('S02E001',100,'1'))
+})
+test('postproduction uploads retain their episode and distinguish same-name originals',()=>{
+  const files=['a','b','c'].map(id=>({file_id:id,role:'deliverable',path:'deliverables/project/'+id+'/timeline.fcpxml'}))
+  const drama={episodes:[{key:'one',title:'第1季 第100集'},{key:'two',title:'第2季 第100集'}],
+    deliverables:files.map(f=>({key:'upload_'+f.file_id,file_ids:[f.file_id],episode_key:f.file_id==='a'?'one':'two'}))}
+  const labels=groupedFileLabels(files,drama as never)
+  assert.equal(labels.get('a')?.title,'第1季 第100集 · 后期工程 · timeline.fcpxml')
+  assert.equal(labels.get('b')?.title,'第2季 第100集 · 后期工程 · timeline.fcpxml · 第 1 份')
+  assert.equal(labels.get('c')?.title,'第2季 第100集 · 后期工程 · timeline.fcpxml · 第 2 份')
 })
