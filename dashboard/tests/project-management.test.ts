@@ -7,6 +7,15 @@ import type { ProjectOpen } from '../src/platform/project-content.ts'
 import { projectContentView, parseProjectContent } from '../src/platform/project-content.ts'
 import type { AppSDK, Json, Lifecycle } from '../src/platform/types.ts'
 
+test('all works excludes archives before search and counting, preserving named works, custom categories and legacy source reads', async () => {
+  const archive = { project_id:id(1), head_revision_id:id(2), category:'character', name:'晴子' }
+  const video = { ...archive, project_id:id(3), category:'video', name:'晴子的夏天' }
+  const other = { ...archive, project_id:id(4), category:'generic', name:'新作品' }
+  const works = await collectProjects(undefined, async args => args.cursor ? { items:[video, other] } : { items:[archive], next_cursor:id(5) }, () => true)
+  assert.deepEqual(works,[video,other])
+  assert.deepEqual(selectProjects(works,'晴子','name'),[video])
+  assert.deepEqual(await collectProjects('character',async () => ({items:[archive]}),() => true),[archive])
+})
 const id = (n: number) => `0199b501-0000-7000-8000-${n.toString(16).padStart(12, '0')}`
 test('new projects expose empty typed business views without creating or replacing their documents', () => {
   for (const category of ['image', 'character', 'music', 'video', 'ai_short_drama']) {

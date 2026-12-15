@@ -66,7 +66,7 @@ const error = ref('')
 
 let alive = true
 const hidden = ref(false)
-const {destinations,destination,checking,groupWarning,groupID,permitted,refreshDestinations,selectDestination,resetDestination} =
+const {destinations,destination,checking,groupWarning,groupID,refreshDestinations,selectDestination,resetDestination} =
   useCreationDestination(appSDK,()=>alive && !hidden.value,()=>busy.value)
 function expire() {
   alive = false
@@ -107,7 +107,7 @@ function toggleFile(id: string) {
 }
 
 async function runWorkflow() {
-  if (busy.value || !alive || hidden.value || (!saved.value && !permitted.value)) return
+  if (busy.value || !alive || hidden.value || !saved.value) return
   if (!name.value.trim()) { error.value = '请填写新建角色设计名称。'; return }
   if (!selectedFileIds.value.length) { error.value = '请至少选择一张当前人物的图片作为身份参考。'; return }
   if (approveAndBind.value && !approvalBasis.value.trim()) { error.value = '请填写审定依据说明，或先仅建项导入。'; return }
@@ -117,13 +117,8 @@ async function runWorkflow() {
   bindConflict.value = false
   dashboardHost.setDirty(true)
   try {
-    if (!saved.value) {
-      const selected=destination.value
-      await refreshDestinations()
-      if (!alive || hidden.value || !permitted.value || destination.value!==selected) return
-    }
     const outcome = await controller.run({
-      groupId: saved.value ? saved.value.groupId : groupID.value || undefined,
+      groupId: saved.value.groupId,
       dramaProject: project.value,
       dramaName: project.value.manifest.name,
       readDramaDoc: id => props.reader.document(id),
@@ -224,7 +219,7 @@ onBeforeUnmount(() => {
   <dialog ref="dialog" class="bootstrap-dialog" aria-labelledby="bootstrap-title" data-testid="character-bootstrap-dialog" @cancel.prevent="close">
     <header>
       <div>
-        <h2 id="bootstrap-title">从此人物建立角色设计</h2>
+        <h2 id="bootstrap-title">恢复原角色关联</h2>
         <p class="muted">{{ project.manifest.name }} · {{ material.name }}</p>
       </div>
       <button type="button" class="btn" :disabled="busy" @click="close">关闭</button>
@@ -248,7 +243,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <form class="bootstrap-form" @submit.prevent="runWorkflow">
+    <form v-if="saved" class="bootstrap-form" @submit.prevent="runWorkflow">
       <p v-if="saved" class="muted">原归属 · {{saved.groupId ? destinations.find(d=>d.id===saved?.groupId)?.label || '原指定组织' : '个人项目'}}</p>
       <template v-else>
         <label v-if="destinations.length">档案归属
@@ -293,8 +288,8 @@ onBeforeUnmount(() => {
 
       <div class="actions">
         <button type="button" class="btn" :disabled="busy" @click="close">取消</button>
-        <button type="submit" class="btn primary" data-testid="confirm-bootstrap-character" :disabled="busy || hidden || (!saved && !permitted) || Boolean(externalConflict) || !selectedFileIds.length">
-          {{ saved ? '按原请求恢复继续' : '建立角色设计' }}
+        <button type="submit" class="btn primary" data-testid="confirm-bootstrap-character" :disabled="busy || hidden || !saved || Boolean(externalConflict) || !selectedFileIds.length">
+          按原请求恢复继续
         </button>
       </div>
     </form>

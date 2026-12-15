@@ -29,6 +29,8 @@ const typeMenus: Record<Category, { key: string; label: string }[]> = {
     { key: 'edit', label: '剪辑版本' }, { key: 'delivery', label: '交付与审核' },
   ],
 }
+// Character archives are retained for fixed source links and explicit archive lookups only.
+export function isWorkProject(item: { category: string }) { return item.category !== 'character' }
 export function isCategory(value: string): value is Category { return projectCategories.some(c => c.key === value) }
 export function projectMenus(category: string) { return [...(isCategory(category) ? typeMenus[category] : []), ...commonMenus] }
 /** Old links remain valid; the displayed navigation always uses the new business hierarchy. */
@@ -65,7 +67,9 @@ export async function collectProjects(category: Category | undefined, read: (arg
     if (!Array.isArray(page.items) || page.items.length > 100 || page.items.some(p => (category ? p.category !== category : typeof p.category !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(p.category)) || typeof p.name !== 'string' || !validID(p.project_id) || !validID(p.head_revision_id))) throw new Error('项目列表返回内容不正确。')
     if (page.next_cursor != null && typeof page.next_cursor !== 'string') throw new Error('项目分页信息不正确。')
     if (page.items.some(p => (p.can_write !== undefined && typeof p.can_write !== 'boolean') || (p.updated_at !== undefined && typeof p.updated_at !== 'string'))) throw new Error('项目资料返回内容不正确。')
-    for (const item of page.items) projects.set(item.project_id, item)
+    for (const item of page.items) {
+      if (category === 'character' || isWorkProject(item)) projects.set(item.project_id, item)
+    }
     cursor = page.next_cursor || ''
     if (cursor && (!validID(cursor) || cursors.has(cursor))) throw new Error('项目分页没有继续，请刷新后重试。')
     cursors.add(cursor)

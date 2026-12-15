@@ -27,6 +27,7 @@ import DramaPublication from './DramaPublication.vue'
 import ProjectEditDialog from '../ProjectEditDialog.vue'
 import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
 import DramaCharacterPickerDialog from './DramaCharacterPickerDialog.vue'
+import { createBootstrapTracker } from '../../platform/character-bridge'
 import DramaCharacterBootstrapDialog from './DramaCharacterBootstrapDialog.vue'
 
 const props = defineProps<{
@@ -143,9 +144,27 @@ const material = computed(() => drama.value.globals.find(g => g.key === props.q(
 const editingMusicSource = ref(false)
 const pickingCharacterSource = ref(false)
 const bootstrappingCharacter = ref(false)
+const canResumeCharacter = computed(() => {
+  const role = material.value
+  if (role?.kind !== 'character') return false
+  try {
+    const saved = createBootstrapTracker(appSDK, window.localStorage, project.value.project_id, role.key).read()
+    return saved?.dramaProjectId === project.value.project_id && saved?.characterKey === role.key
+  } catch { return false }
+})
+const personError = ref(false)
+async function openPerson() {
+  const current = material.value
+  if (!current?.asset_id || !current.asset_version_id || current.kind !== 'character') return
+  personError.value = false
+  const query = new URLSearchParams({asset:current.asset_id, version:current.asset_version_id})
+  try {
+    await appSDK.capabilities.call('navigation.openApp', {appId:'world', path:'/character?' + query})
+  } catch { if (current === material.value) personError.value = true }
+}
 const musicSource = computed(() => projectSources(props.reader.content).find(s => s.category === 'music' && s.item === material.value?.key))
 const canEditMusic = computed(() => project.value.can_write === true && project.value.revision_id === project.value.head_revision_id)
-watch(() => [props.reader, material.value?.key], () => { editingMusicSource.value = false; pickingCharacterSource.value = false; bootstrappingCharacter.value = false })
+watch(() => [props.reader, material.value?.key], () => { personError.value = false; editingMusicSource.value = false; pickingCharacterSource.value = false; bootstrappingCharacter.value = false })
 const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
 function musicSaved() { editingMusicSource.value = false; reloadProject?.() }
 function characterSourceSaved() { pickingCharacterSource.value = false; bootstrappingCharacter.value = false; reloadProject?.() }
@@ -997,7 +1016,14 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
           </section>
 
           <template v-if="material.kind === 'character'">
+            <section v-if="material.asset_id && material.asset_version_id" class="panel">
+              <h2>人物参考</h2>
+              <button type="button" class="btn" @click="openPerson">查看数字世界中的人物形象</button>
+              <p v-if="personError" role="alert">无法打开该形象，请核对访问权限后重试。</p>
+            </section>
             <DramaCharacterSourceCard
+              v-if="material.character_source || canResumeCharacter"
+              :can-resume="canResumeCharacter"
               :source="material.character_source"
               :drama-revision="project.revision_id"
               :can-edit="canEditMusic"
@@ -1013,7 +1039,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
               @saved="characterSourceSaved"
             />
             <DramaCharacterBootstrapDialog
-              v-if="bootstrappingCharacter"
+              v-if="bootstrappingCharacter && canResumeCharacter"
               :key="`boot:${project.project_id}:${project.revision_id}:${material.key}`"
               :reader="reader"
               :material="material"

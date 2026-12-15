@@ -61,7 +61,7 @@ const filter = computed(() => dramaLocation.value ? 'ai_short_drama' : isCategor
 const sort = computed(() => query('sort') === 'name' ? 'name' : 'updated')
 const categories = projectCategories
 const categoryName = (key: string) => categories.find(c => c.key === key)?.label || '项目'
-const listCategory = computed(() => categories.find(c => c.key === filter.value) ?? {label:'全部项目',description:'查看自己创建或获授权的作品与历史角色档案。'})
+const listCategory = computed(() => categories.find(c => c.key === filter.value) ?? {label:'全部项目',description:'查看自己创建或获授权的作品。'})
 const visibleCount = computed(() => Math.max(12, Math.min(100000, Number(query('shown')) || 12)))
 const creating = ref(false), createDialog = ref<HTMLDialogElement>()
 watch(creating, async open => { await nextTick(); if (open) createDialog.value?.showModal(); else createDialog.value?.close() })

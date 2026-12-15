@@ -34,7 +34,7 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
   finally { if (alive && revision === generation) { sync(); busy.value = false } }
 }
 function create() {
-  if (pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
+  if (category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
   void task(async c => {
     const original=destination.value
     await refreshDestinations()
@@ -91,6 +91,7 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
         <button v-if="state === 'committed' || state === 'conflict' || state === 'failed'" class="btn" :disabled="busy || hidden" @click="createAgain">继续新建</button>
       </div>
     </section>
+    <p v-else-if="returnToCaller && initialCategory === 'character'" role="status">没有待恢复的角色关联。</p>
     <form v-else-if="client" data-testid="submit-project" class="panel" @submit.prevent="create">
       <h2>项目信息</h2>
       <label v-if="destinations.length">项目归属

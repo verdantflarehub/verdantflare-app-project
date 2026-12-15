@@ -1,3 +1,4 @@
+import { isWorkProject } from './project-management.ts'
 import type { AppSDK, Context, Json, Unsubscribe } from './types.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -101,7 +102,7 @@ export function createAssetImport(sdk: AppSDK, storage: RecoveryStorage, asset: 
       return object(response.data)
     } finally { pending.delete(controller) }
   }
-  async function list(cursor = ''): Promise<{ items: ImportProject[]; next_cursor: string }> {
+  async function listPage(cursor = ''): Promise<{ items: ImportProject[]; next_cursor: string }> {
     if (cursor) id(cursor)
     const v = await request('list', { require_write: true, limit: 50, ...(cursor ? { cursor } : {}) })
     if (!Array.isArray(v.items) || v.items.length > 100) return invalid()
@@ -109,6 +110,17 @@ export function createAssetImport(sdk: AppSDK, storage: RecoveryStorage, asset: 
     const next = v.next_cursor === '' ? '' : id(v.next_cursor)
     if (new Set(items.map(p => p.project_id)).size !== items.length || (cursor && next === cursor)) invalid()
     return { items, next_cursor: next }
+  }
+  async function list(cursor = ''): Promise<{ items: ImportProject[]; next_cursor: string }> {
+    const seen = new Set<string>()
+    do {
+      seen.add(cursor)
+      const page = await listPage(cursor)
+      const items = page.items.filter(isWorkProject)
+      cursor = page.next_cursor
+      if (cursor && seen.has(cursor)) return invalid()
+      if (items.length || !cursor) return { items, next_cursor: cursor }
+    } while (true)
   }
   async function open(project: string): Promise<ImportTarget> {
     const v = await request('open', { project_id: id(project), require_write: true }), manifest = object(v.manifest)

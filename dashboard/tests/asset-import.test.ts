@@ -29,6 +29,16 @@ test('the request fingerprint matches the Go use_asset contract and preserves re
   const prior = [{ asset_id: id(6), asset_version_id: id(7), purpose: '旁白' }, { asset_id: id(4), asset_version_id: id(8), purpose: request.purpose }]
   assert.equal(await requestHash(request, prior), '2f959ca57040652db2ecb009cd1dbd3a0655ff98af07702c45c0f4e34114cebe')
 })
+test('World references skip archive-only pages and never offer an archive as a work', async () => {
+  const f = fixture(), client = createAssetImport(f.sdk, f.storage, id(4), id(5))
+  const archive = { project_id:id(1), head_revision_id:id(2), name:'晴子', category:'character' }
+  const work = { ...archive, project_id:id(3), name:'晴子的夏天', category:'video' }
+  f.handler(async (_, body) => ({status:200,data:(body as Record<string,Json>).cursor
+    ? {items:[archive,work],next_cursor:''} : {items:[archive],next_cursor:id(8)}}))
+  assert.deepEqual(await client.list(), {items:[work],next_cursor:''})
+  assert.equal(f.requests.length,2)
+  client.dispose()
+})
 test('target discovery requests write permission and pins the actually opened head', async () => {
   const f = fixture(), client = createAssetImport(f.sdk, f.storage, id(4), id(5))
   f.handler(async path => ({ status: 200, data: path.endsWith('/list') ? { items: [{ project_id: id(1), head_revision_id: id(2), name: 'Project', category: 'video' }], next_cursor: '' } : { project_id: id(1), revision_id: id(3), head_revision_id: id(3), manifest: { project_id: id(1), name: 'Project', asset_refs: [] } } }))

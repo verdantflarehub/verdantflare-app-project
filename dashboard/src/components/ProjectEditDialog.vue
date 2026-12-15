@@ -9,7 +9,7 @@ import ProjectMedia from './ProjectMedia.vue'
 import ProjectCoverCrop from './ProjectCoverCrop.vue'
 import { coverFile, coverMetadata, defaultCoverPosition } from '../platform/cover-position'
 import CreateProjectPage from '../pages/CreateProjectPage.vue'
-import type { CreateResult } from '../platform/project-create'
+import { createProjectCreator, type CreateResult } from '../platform/project-create'
 import { fixedMusicSource } from '../platform/project-source'
 import { ALBUM_ITEM_LIMIT } from '../platform/character-cards'
 
@@ -46,6 +46,14 @@ async function loadMusicSongs() {
 }
 watch(source, () => { void loadMusicSongs() })
 const sourceCreating = ref(false), childBusy = ref(false)
+function hasPendingCastSource() {
+  try {
+    const creator = createProjectCreator(appSDK, window.localStorage)
+    try { return creator.pending()?.request.category === 'character' }
+    finally { creator.dispose() }
+  } catch { return false }
+}
+const resumeSource = ref(props.mode === 'cast' && hasPendingCastSource())
 const title = { rename: '重命名项目', cover: '修改封面', extension: '新建写真集', cast: '引用角色', 'remove-cast': '移出片中角色', 'music-source': '关联配乐来源' }[props.mode]
 const images = computed(() => project.value.manifest.files.filter(f => /\.(png|jpe?g|webp|gif)$/i.test(f.path)))
 let alive = true, editor: ReturnType<typeof createProjectEditor> | undefined
@@ -131,7 +139,7 @@ async function sourceCreated(result: CreateResult) {
     const p = created.project!
     if (p.manifest.category !== 'character') throw new Error('已创建项目属于其他类型，请选择角色项目。')
     sources.value = [{ project_id: p.project_id, head_revision_id: p.revision_id, category: p.manifest.category, name: p.manifest.name }, ...sources.value.filter(s => s.project_id !== p.project_id)]
-    source.value = p.project_id; sourceCreating.value = false
+    source.value = p.project_id; sourceCreating.value = false; resumeSource.value = false
   } catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : '无法读取新角色。' }
   finally { created.dispose() }
 }
@@ -161,7 +169,7 @@ onBeforeUnmount(() => { alive = false; musicGeneration++; musicReader?.dispose()
       <label v-if="mode === 'rename' || mode === 'extension' || mode === 'cast'">{{ mode === 'cast' ? '本片角色名称（可选）' : '名称' }}<input v-model="name" :required="mode !== 'cast'" maxlength="256" :disabled="busy || hidden" autofocus></label>
       <p v-if="mode === 'extension'" class="muted" data-testid="album-limit-hint">单本写真集最多 {{ ALBUM_ITEM_LIMIT }} 张结果图，超过时服务端拒绝保存；通用参考图上限不变。</p>
       <template v-if="mode === 'extension'"><label>概述<textarea v-model="description" rows="3" :disabled="busy || hidden" /></label><label>提示词<textarea v-model="prompt" rows="3" :disabled="busy || hidden" /></label></template>
-      <template v-if="mode === 'cast'"><label>来源角色<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择角色项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>本片身份<select v-model="role" :disabled="busy || hidden"><option value="lead">主角</option><option value="support">配角</option></select></label><button type="button" class="btn source-create" :disabled="busy || hidden" @click="sourceCreating = true">新建角色项目 →</button></template>
+      <template v-if="mode === 'cast'"><label>来源角色<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择角色项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>本片身份<select v-model="role" :disabled="busy || hidden"><option value="lead">主角</option><option value="support">配角</option></select></label><button v-if="resumeSource" type="button" class="btn source-create" :disabled="busy || hidden" @click="sourceCreating = hasPendingCastSource()">恢复原角色关联</button></template>
       <template v-if="mode === 'cover' || mode === 'extension' || mode === 'cast'"><label>{{ mode === 'cover' ? '项目封面' : '使用当前项目已有图片（可选）' }}<select v-model="image" :disabled="busy || hidden"><option value="">{{ mode === 'cover' ? '不设置封面' : '暂不选择' }}</option><option v-for="f in images" :key="f.file_id" :value="f.file_id">{{ f.path }}</option></select></label><ProjectCoverCrop v-if="image && mode === 'cover'" v-model:position="position" :reader="baseReader" :file-id="image" :disabled="busy || hidden" /><ProjectMedia v-else-if="image" :reader="baseReader" :file-id="image" kind="image" label="所选图片" /><button v-if="mode === 'cover' && image" type="button" class="btn" :disabled="busy || hidden" @click="image = ''">恢复类型占位</button><p v-else-if="!images.length" class="muted">当前项目没有可选图片。</p></template>
       <p v-if="mode === 'remove-cast'">移出当前片中的角色引用，来源角色项目保留。</p>
       <div class="actions"><button type="button" class="btn" :disabled="busy" @click="close">取消</button><button type="submit" class="btn primary" :disabled="busy || hidden || !editor">保存</button></div>

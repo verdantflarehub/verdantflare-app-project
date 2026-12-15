@@ -10,6 +10,7 @@ const props = defineProps<{
   source: DramaCharacterSource | null | undefined
   canEdit: boolean
   dramaRevision?: string
+  canResume?: boolean
   compact?: boolean
 }>()
 
@@ -127,14 +128,14 @@ const primaryFileId = computed(() => props.source?.reference_file_ids[0] || null
       </template>
     </template>
 
-    <p v-else class="muted">尚未选用项目内角色设计；可从已有角色设计选用参考图，或从此人物建立角色设计。</p>
+    <p v-else class="muted">有未完成的历史角色关联。</p>
 
     <div v-if="canEdit" class="source-actions">
-      <button type="button" class="btn primary" data-testid="pick-character-design" @click="emit('pick')">
+      <button v-if="source" type="button" class="btn primary" data-testid="pick-character-design" @click="emit('pick')">
         {{ source ? '更换角色设计' : '选用角色设计' }}
       </button>
-      <button type="button" class="btn" data-testid="bootstrap-character-design" @click="emit('bootstrap')">
-        从此人物建立角色设计
+      <button v-if="canResume" type="button" class="btn" data-testid="bootstrap-character-design" @click="emit('bootstrap')">
+        恢复原角色关联
       </button>
     </div>
   </section>

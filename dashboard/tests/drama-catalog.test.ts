@@ -85,7 +85,7 @@ test('catalog name preview is local and only confirmation writes the one selecte
  assert.equal(data.size,1)
 })
 
-test('general directory queries all permitted works and keeps historical character links',async t=>{
+test('general directory lists works only and preserves legacy music and drama links',async t=>{
  setup(t)
  const archive={...card,project_id:id(8),category:'character',name:'人物旧档'}
  const calls:unknown[]=[]
@@ -98,10 +98,11 @@ test('general directory queries all permitted works and keeps historical charact
   assert.deepEqual(calls,[{name:'project.list',args:{limit:100,deleted:false}}])
   assert.match(ui.html(),/全部项目/)
   assert.match(ui.html(),/＋ 新建项目/)
-  assert.match(ui.html(),/人物旧档/)
+  assert.doesNotMatch(ui.html(),/人物旧档|历史角色档案/)
+  assert.match(ui.html(),/共 2 个项目/)
   assert.match(ui.html(),/旧音乐工程/)
   assert.ok(ui.html().includes('/ai_short_drama/'+id(1)))
-  assert.ok(ui.html().includes('category=character'))
+  assert.doesNotMatch(ui.html(),/category=character/)
   assert.doesNotMatch(ui.html(),/catalog-chat|MCP 对话/)
  } finally {ui.unmount()}
 })

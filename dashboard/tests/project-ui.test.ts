@@ -81,6 +81,21 @@ test('drama character identity shows linked looks and preserves source-version o
   assert.equal(JSON.stringify(reader.content), before)
 })
 
+test('project characters stay local and only an explicit fixed World reference opens the person asset', async () => {
+  const render = renderer(), reader = dramaReader()
+  const person = reader.content.ai_short_drama!.globals.find(g => g.kind === 'character')!
+  reader.project.can_write = true
+  reader.project.head_revision_id = reader.project.revision_id
+  const view = () => render.render('components/drama/ShortDramaProject.vue', {reader, tab:'materials'}, '/projects?material=' + person.key)
+  assert.doesNotMatch(await view(), /bootstrap-character-design|查看数字世界中的人物形象/)
+  person.asset_id = id(50)
+  person.asset_version_id = id(51)
+  reader.project.manifest.asset_refs = [{asset_id:id(50), asset_version_id:id(51), purpose:'当前人物身份'}] as never
+  const linked = await view()
+  assert.match(linked, /查看数字世界中的人物形象/)
+  assert.doesNotMatch(linked, /bootstrap-character-design|从此人物建立角色设计/)
+})
+
 test('authored Markdown tables render as readable labels and values, with escaped markup', async () => {
   const html = await renderer().render('components/drama/DramaProse.vue', { text: '| 场景 | 灯光 |\n| --- | --- |\n| 船舱 | <script>unsafe</script> |\n\n| 单独内容 | 必须保留 |' })
   assert.match(html, /场景：/); assert.match(html, /灯光：/); assert.match(html, /单独内容/)
