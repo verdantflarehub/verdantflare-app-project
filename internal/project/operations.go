@@ -52,12 +52,13 @@ func (p Principal) Valid() bool {
 }
 
 type CreateRequest struct {
-	CommitID  string `json:"commit_id"`
-	Name      string `json:"name"`
-	Category  string `json:"category"`
-	EntryPath string `json:"entry_path"`
-	EntryText string `json:"entry_text"`
-	GroupID   string `json:"group_id,omitempty"`
+	CommitID         string `json:"commit_id"`
+	Name             string `json:"name"`
+	Category         string `json:"category"`
+	EntryPath        string `json:"entry_path"`
+	EntryText        string `json:"entry_text"`
+	GroupID          string `json:"group_id,omitempty"`
+	ProductionFormat string `json:"production_format,omitempty"`
 }
 type MetadataChange struct {
 	Name            *string `json:"name,omitempty"`
@@ -123,6 +124,7 @@ type ListRequest struct {
 	Limit                 int    `json:"limit,omitempty"`
 }
 type ListItem struct {
+	ProductionFormat string    `json:"production_format,omitempty"`
 	IsOwner          bool      `json:"is_owner"`
 	ProjectID        string    `json:"project_id"`
 	HeadRevisionID   string    `json:"head_revision_id"`

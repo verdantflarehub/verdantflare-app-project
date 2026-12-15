@@ -42,7 +42,7 @@ func TestManifestReferentialIntegrity(t *testing.T) {
 		"dangling selection":  func(m *Manifest) { m.Selections[0].FileIDs = []string{id(99)} },
 		"duplicate purpose":   func(m *Manifest) { m.Selections = append(m.Selections, m.Selections[0]) },
 		"domain missing file": func(m *Manifest) { m.DomainDocuments = []DomainDocument{{"music", id(99)}} },
-		"unversioned asset":   func(m *Manifest) { m.AssetRefs = []AssetRef{{id(40), "latest", "dance"}} },
+		"unversioned asset":   func(m *Manifest) { m.AssetRefs = []AssetRef{{AssetID: id(40), VersionID: "latest", Purpose: "dance"}} },
 		"duplicate run":       func(m *Manifest) { m.RunRefs = append(m.RunRefs, m.RunRefs[0]) },
 		"missing array":       func(m *Manifest) { m.AssetRefs = nil },
 		"extension namespace": func(m *Manifest) { m.Extensions = map[string]json.RawMessage{"password": json.RawMessage(`"example"`)} },

@@ -91,17 +91,19 @@ for (const entry of ['/projects','/projects?category=character']) test('work dir
  const calls:unknown[]=[]
  const view=renderer({read:async(name,args)=>{
    calls.push({name,args})
-   return {items:[card,archive,{...archive,project_id:id(9),category:'music-mv',name:'旧音乐工程'}]}
+   return {creation_groups:[],can_create_personal:true,items:[card,archive,{...archive,project_id:id(9),category:'music-mv',name:'旧音乐工程'}]}
  }})
  const ui=await view.mount('pages/ProjectBrowser.vue',{},entry,{routerView:true})
  try {
-  assert.deepEqual(calls,[{name:'project.list',args:{limit:100,deleted:false}}])
-  assert.match(ui.html(),/全部项目/)
+  assert.deepEqual(calls,[{name:'project.list',args:{limit:100,deleted:false,include_creation_groups:true}}])
+  assert.doesNotMatch(ui.html(),/全部项目/)
   assert.match(ui.html(),/＋ 新建项目/)
   assert.doesNotMatch(ui.html(),/人物旧档|历史角色档案/)
-  assert.match(ui.html(),/共 2 个项目/)
+  assert.match(ui.html(),/共 1 个项目/)
+  assert.doesNotMatch(ui.html(),/旧音乐工程/)
+  await ui.navigate('/ai_short_drama?scope=type-music-mv')
   assert.match(ui.html(),/旧音乐工程/)
-  assert.ok(ui.html().includes('/ai_short_drama/'+id(1)))
+  assert.ok(ui.html().includes(id(9)))
   assert.doesNotMatch(ui.html(),/人物旧档|角色设计<\/h1>/)
   assert.doesNotMatch(ui.html(),/catalog-chat|MCP 对话/)
  } finally {ui.unmount()}
@@ -260,4 +262,113 @@ test('a same-title card uses that card’s project and revision even when anothe
  assert.match(ui.html(),/本次选择未提交/)
  ui.unmount()
  assert.equal(received.length,1)
+})
+
+test('resuming a catalog with uncertain access never shows previously editable projects',async t=>{
+ setup(t)
+ let calls=0
+ let finish!:(page:unknown)=>void
+ const view=renderer({read:async name=>{
+  assert.equal(name,'project.list')
+  calls++
+  if(calls===1)return {items:[card]}
+  if(calls===2)return new Promise(resolve=>{finish=resolve})
+  throw Error('目录连接中断')
+ }})
+ const ui=await view.mount('pages/ProjectBrowser.vue',{},'/ai_short_drama',{routerView:true})
+ try {
+ assert.match(ui.html(),/潮声/)
+ view.lifecycle('hidden')
+ view.lifecycle('active')
+ await ui.settle()
+ assert.doesNotMatch(ui.html(),/潮声|catalog-chat|重命名/)
+ finish({items:[{...card,can_write:false,can_delete:false}]})
+ await ui.settle()
+ assert.match(ui.html(),/潮声/)
+ assert.doesNotMatch(ui.html(),/catalog-chat|重命名/)
+ view.lifecycle('hidden')
+ view.lifecycle('active')
+ await ui.settle()
+ assert.match(ui.html(),/目录连接中断/)
+ assert.doesNotMatch(ui.html(),/潮声|catalog-chat|重命名/)
+ } finally {ui.unmount()}
+})
+
+test('return from a denied project checks the directory again, preserving only the search',async t=>{
+ setup(t)
+ let lists=0
+ const view=renderer({read:async name=>{
+  if(name==='project.list')return {items:++lists===1?[card]:[]}
+  throw new (view.module('platform/client.ts').MCPRequestError)('denied',403)
+ }})
+ const ui=await view.mount('pages/ProjectBrowser.vue',{},'/ai_short_drama?q=潮',{routerView:true})
+ try {
+ assert.match(ui.html(),/潮声/)
+ await ui.navigate('/ai_short_drama/'+id(1)+'/overview')
+ assert.match(ui.html(),/没有读取此内容的权限/)
+ await ui.navigate('/ai_short_drama?q=潮')
+ assert.equal(lists,2)
+ assert.match(ui.html(),/没有匹配的项目/)
+ assert.doesNotMatch(ui.html(),/潮声|catalog-chat|重命名/)
+ } finally {ui.unmount()}
+})
+
+test('late catalog pages and hidden navigation cannot reinstate an old grant',async t=>{
+ setup(t)
+ let calls=0
+ let finish!:(page:unknown)=>void
+ const view=renderer({read:async (name,args)=>{
+  assert.equal(name,'project.list')
+  calls++
+  if(calls===1)return {items:[card],next_cursor:id(3)}
+  if(calls===2){
+   assert.equal(args.cursor,id(3))
+   return new Promise(resolve=>{finish=resolve})
+  }
+  return {items:[]}
+ }})
+ const ui=await view.mount('pages/ProjectBrowser.vue',{},'/ai_short_drama',{routerView:true})
+ try {
+ assert.equal(calls,2)
+ view.lifecycle('hidden')
+ await ui.navigate('/projects')
+ assert.equal(calls,2)
+ view.lifecycle('active')
+ await ui.settle()
+ assert.equal(calls,3)
+ finish({items:[{...card,project_id:id(4),name:'远山'}]})
+ await ui.settle()
+ assert.doesNotMatch(ui.html(),/潮声|远山|catalog-chat|重命名/)
+ assert.match(ui.html(),/暂无影视剧制作项目/)
+ await ui.navigate('/projects?sort=name&q=潮')
+ assert.equal(calls,3)
+ } finally {ui.unmount()}
+})
+
+test('cover reads can only reduce catalog rights, and a denied card does not hide other works',async t=>{
+ setup(t)
+ const prior=Object.getOwnPropertyDescriptor(globalThis,'IntersectionObserver')
+ Object.defineProperty(globalThis,'IntersectionObserver',{configurable:true,value:class {
+  constructor(private callback: (entries:unknown[])=>void){}
+  observe(target:unknown){this.callback([{target,isIntersecting:true,intersectionRect:{width:200,height:100}}])}
+  unobserve(){}
+  disconnect(){}
+ }})
+ t.after(()=>{if(prior)Object.defineProperty(globalThis,'IntersectionObserver',prior);else Reflect.deleteProperty(globalThis,'IntersectionObserver')})
+ const cards=[{...card},{...card,project_id:id(3),name:'远山'},{...card,project_id:id(4),name:'雨后',can_write:false,can_delete:false}]
+ const view=renderer({read:async(name,args)=>{
+  if(name==='project.list')return {items:cards}
+  assert.equal(name,'project.open')
+  const item=cards.find(row=>row.project_id===args.project_id)!
+  if(item.project_id===id(3))throw new (view.module('platform/client.ts').MCPRequestError)('denied',403)
+  const grant=item.project_id===id(4)
+  return {project_id:item.project_id,revision_id:item.head_revision_id,can_delete:grant,can_write:grant,
+    manifest:{category:item.category,name:item.name,files:[],domain_documents:[]}}
+ }})
+ const ui=await view.mount('pages/ProjectBrowser.vue',{},'/ai_short_drama',{routerView:true})
+ try {
+ assert.match(ui.html(),/潮声/)
+ assert.match(ui.html(),/雨后/)
+ assert.doesNotMatch(ui.html(),/远山|catalog-chat|重命名|class="card-menu"/)
+ } finally {ui.unmount()}
 })

@@ -59,7 +59,7 @@ test('business menus preserve old links while exposing ten drama and three share
   assert.equal(businessKey('ai_short_drama', 'script', 'continuity'), 'continuity')
   assert.equal(businessKey('ai_short_drama', '', ''), 'script')
   assert(projectCategories.some(category => category.key === 'creative_video'))
-  assert.deepEqual(projectMenus('creative_video').slice(0, 6).map(menu => menu.key), ['overview', 'brief', 'story', 'shots', 'edit', 'delivery'])
+  for(const kind of ['video','creative_video']) assert.deepEqual(projectMenus(kind).slice(0,8).map(menu => menu.key), ['overview','brief','cast','storyboards','shots','quality','edit','delivery'])
 })
 test('host category returns restore list context while clearing search within a list stays clear', () => {
   const memory = new Map([['character', { q: '角色', sort: 'name', shown: '36' }]])

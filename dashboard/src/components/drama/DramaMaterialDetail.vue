@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MaterialSource from "../MaterialSource.vue"
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
@@ -555,7 +556,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
                   class="lineage-link-btn"
                   @click="openWorldEmptySet(material.asset_id, material.asset_version_id)"
                 >
-                  世界空景 · {{ material.asset_version_id.slice(0, 8) }} →
+                  数字世界 · 空景
                 </button>
                 <span v-else class="muted">项目自建空景（未引用世界资产）</span>
               </li>
@@ -600,9 +601,8 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
               data-testid="location-world-source-link"
               @click="openWorldEmptySet(material.asset_id, material.asset_version_id)"
             >
-              引用世界空景 · {{ material.asset_version_id.slice(0, 8) }} →
+              数字世界 · 空景
             </button>
-            <span v-else class="meta-chip" data-testid="location-world-source-self">项目自建空景</span>
             <span class="meta-chip tabular-nums">{{ stateVersions.length }} 个制作版本</span>
             <span class="review-pill" :class="`st-${material.review.state}`">{{ reviewStateLabel(material.review.state) }}</span>
             <span class="meta-chip" :class="{ amber: !material.selected_versions.length }">{{ material.selected_versions.length ? '已登记选用' : '未登记选用' }}</span>
@@ -657,6 +657,9 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
         </RouterLink>
       </nav>
 
+      <MaterialSource v-if="state" :refs="reader.project?.manifest.asset_refs" :target="'material/'+material.key+'/'+state.key" :label="state.name"/>
+      <MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'material/'+material.key" :label="material.name"/>
+      <MaterialSource v-if="!['location','character'].includes(material.kind) && material.asset_id && material.asset_version_id" :direct="material" label="素材来源"/>
       <p v-if="tab === 'materials' && material.kind !== 'location' && !material.definition_refs.length" class="material-note material-description">{{ human(material.description) }}</p>
 
       <div :class="[tab === 'materials' ? 'material-detail' : 'reader-layout', { 'location-workspace': material.kind === 'location' && tab === 'materials' }]">
@@ -779,7 +782,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
                     <span class="review-pill" :class="`st-${material.review.state}`">{{ reviewStateLabel(material.review.state) }}</span>
                   </div>
                   <p class="muted">
-                    {{ material.asset_id ? `引用世界空景 · ${material.asset_version_id?.slice(0, 8)}` : '项目自建空景' }} · 不含任何人物替身
+                    空景 · 不含人物替身
                   </p>
                 </div>
               </article>
@@ -990,7 +993,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
                   class="lineage-link-btn"
                   @click="openWorldEmptySet(material.asset_id, material.asset_version_id)"
                 >
-                  数字世界 · {{ material.asset_version_id.slice(0, 8) }} →
+                  数字世界 · 空景
                 </button>
                 <span v-else>项目自建空景</span>
               </dd>

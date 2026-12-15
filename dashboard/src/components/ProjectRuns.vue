@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onMounted,computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useHost} from '../platform/host'
-import {serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
+import {runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
 import type {ProjectOpen,RunRef,ProjectContent} from '../platform/project-content'
 import type {RouteLocationRaw} from 'vue-router'
 import { nativeRunTarget } from '../platform/route-links'
@@ -109,7 +109,7 @@ onMounted(()=>{
   document.addEventListener?.('visibilitychange',network)
   timer=setInterval(()=>{
     if(error.value || states.value.some((s,i)=>s==='排队中'||s==='进行中'||
-      (s==='暂不可核实' && ['image','video','music','speech'].includes(page.value[i]?.service_id)))) resume()
+      (s==='暂不可核实' && ['image','video','music','speech'].includes(runProvider(page.value[i]?.service_id))))) resume()
   },30000)
 })
 onBeforeUnmount(()=>{

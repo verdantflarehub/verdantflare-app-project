@@ -210,11 +210,11 @@ test('neither general creation nor a legacy cast dialog can create standalone ch
   const render=renderer()
   const form=await render.render('pages/CreateProjectPage.vue',{},'/create?category=character')
   assert.match(form,/请选择作品类型/)
-  assert.match(form,/短剧制作/)
+  assert.match(form,/影视剧制作/)
   assert.doesNotMatch(form,/角色设计|value="character"|music-mv/)
   const role=await render.render('pages/CreateProjectPage.vue',{modal:true,initialCategory:'character',returnToCaller:true},'/projects')
   assert.match(role,/没有待恢复的角色关联/)
-  assert.doesNotMatch(role,/短剧制作|submit-project|value="character"/)
+  assert.doesNotMatch(role,/影视剧制作|submit-project|value="character"/)
 })
 test('membership removed while entering a project name cannot silently transfer it to the remaining group',async t=>{
   const f=fixture()

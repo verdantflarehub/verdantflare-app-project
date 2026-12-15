@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
-import { ProjectReader, projectContentView, controlledContentPath } from '../../platform/project-reader'
+import { ProjectReader, projectContentView } from '../../platform/project-reader'
+import { useOriginalDownload } from '../../platform/original-download'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
 import DramaVersions from './DramaVersions.vue'
@@ -32,31 +33,8 @@ function source(d:DramaDeliverable){
 function scope(d:DramaDeliverable){
  return drama.value.episodes.find(e=>e.key===d.episode_key)?.title||'全剧'
 }
-const downloading=ref(false),downloadProblem=ref('')
-let attempt=0
-function cancelDownload(){
- attempt++
- downloading.value=false
- downloadProblem.value=''
-}
+const { downloading, downloadProblem, downloadOriginal, cancelDownload } = useOriginalDownload()
 watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],cancelDownload,{flush:'sync'})
-onBeforeUnmount(cancelDownload)
-async function downloadOriginal(){
- const d=delivery.value,reader=props.reader
- if(!d||!source(d)||downloading.value)return
- const current=++attempt
- downloading.value=true;downloadProblem.value=''
- try{
-  const result=await reader.downloadOriginal(d.file_ids[0])
-  if(current!==attempt||reader!==props.reader||d!==delivery.value)return
-  const link=document.createElement('a')
-  link.href=controlledContentPath(result.content_path)
-  link.download=reader.file(d.file_ids[0]).path.split('/').pop()||d.title
-  document.body.appendChild(link)
-  try{link.click()}finally{link.remove()}
- }catch{if(current===attempt&&d===delivery.value)downloadProblem.value='暂时无法取回原件，请核对权限后重试。'}
- finally{if(current===attempt)downloading.value=false}
-}
 </script>
 
 <template>
@@ -88,7 +66,7 @@ async function downloadOriginal(){
   <template v-else-if="q('deliverable')">
     <template v-if="delivery">
       <div class="section-head">
-        <button v-if="source(delivery)" data-testid="download-original" class="btn primary" :disabled="downloading" @click="downloadOriginal">{{downloading?'正在取回…':'下载原件'}}</button>
+        <button v-if="source(delivery)" data-testid="download-original" class="btn primary" :disabled="downloading" @click="downloadOriginal(reader, delivery.file_ids[0])">{{downloading?'正在取回…':'下载原件'}}</button>
         <RouterLink v-if="!source(delivery)||delivery.delivery_record_file_ids.length" class="btn" :to="link({ package: delivery.key })">查看交付包与回执</RouterLink>
       </div>
       <p v-if="downloadProblem" role="alert">{{downloadProblem}}</p>

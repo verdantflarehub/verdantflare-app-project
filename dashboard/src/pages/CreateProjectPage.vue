@@ -3,15 +3,19 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch 
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useHost } from '../platform/host'
 import { useCreationDestination } from '../platform/creation-destination'
-import { createBodyLimit, createCategories, workCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
+import { formats, type ProductionFormat, createBodyLimit, createCategories, workCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
 import { projectTarget } from '../platform/route-links'
 
 const props = defineProps<{ modal?: boolean; initialCategory?: string; returnToCaller?: boolean }>()
 const emit = defineEmits<{ close: []; created: [result: CreateResult]; busy: [busy: boolean] }>()
 const route = useRoute()
+const legacyVideo=props.returnToCaller && props.initialCategory==='video'
 const choices = props.returnToCaller && props.initialCategory === 'character'
-  ? createCategories.filter(c => c.key === 'character') : workCategories
-const initialCategory = choices.find(c => c.key === (props.initialCategory || route.query.category))?.key || ''
+  ? createCategories.filter(c => c.key === 'character') : workCategories.filter(item=>item.key!==(legacyVideo?'creative_video':'video'))
+const requested = props.initialCategory || route.query.category
+const initialCategory = choices.find(c => c.key === (!props.returnToCaller && requested==='video'?'creative_video':requested))?.key || ''
+const productionFormat=ref<ProductionFormat>('short_drama')
+const formatFields=()=>category.value==='ai_short_drama' && productionFormat.value!=='short_drama'?{production_format:productionFormat.value}:{}
 const router = useRouter(), { appSDK, dashboardHost } = useHost()
 const initialText = '# 制作审核记录\n\n## 目标\n'
 const name = ref(''), category = ref<string>(initialCategory), entryPath = ref('review.md'), entryText = ref(initialText)
@@ -23,8 +27,8 @@ const stateText: Record<CreateState, string> = { unknown: '创建结果待确认
 const {destinations,destination,checking,groupWarning,groupID,permitted,refreshDestinations,selectDestination,resetDestination} =
   useCreationDestination(appSDK,()=>alive && !!client.value && !hidden.value && scope()===initialScope,()=>busy.value)
 onMounted(()=>void refreshDestinations())
-const bodyBytes = computed(() => createRequestBytes({ commit_id: '01900000-0000-7000-8000-000000000000', name: name.value.trim(), category: category.value, entry_path: entryPath.value.trim(), entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) }))
-const draftChanged = computed(() => !pending.value && (name.value !== '' || category.value !== initialCategory || entryPath.value !== 'review.md' || entryText.value !== initialText))
+const bodyBytes = computed(() => createRequestBytes({ commit_id: '01900000-0000-7000-8000-000000000000', name: name.value.trim(), category: category.value, entry_path: entryPath.value.trim(), entry_text: entryText.value, ...formatFields(), ...(groupID.value?{group_id:groupID.value}:{}) }))
+const draftChanged = computed(() => !pending.value && (name.value !== '' || productionFormat.value!=='short_drama' || category.value !== initialCategory || entryPath.value !== 'review.md' || entryText.value !== initialText))
 const current = (c: NonNullable<typeof client.value>) => alive && client.value === c
 function sync() { pending.value = client.value?.pending(); state.value = client.value?.state() || 'unknown' }
 async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>) {
@@ -39,13 +43,13 @@ function create() {
     const original=destination.value
     await refreshDestinations()
     if (!current(c) || hidden.value || !permitted.value || original!==destination.value) return
-    await c.begin({ name: name.value, category: category.value, entry_path: entryPath.value, entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) })
+    await c.begin({ ...formatFields(), name: name.value, category: category.value, entry_path: entryPath.value, entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) })
     if (!current(c)) return
     sync(); const value = await c.submit(); if (current(c)) result.value = value.result
   })
 }
 function recover() { void task(async c => { const value = await c.submit(); if (current(c)) result.value = value.result }) }
-function resetDraft() { name.value = ''; category.value = initialCategory; entryPath.value = 'review.md'; entryText.value = initialText }
+function resetDraft() { productionFormat.value='short_drama'; name.value = ''; category.value = initialCategory; entryPath.value = 'review.md'; entryText.value = initialText }
 function createAgain() { void task(async c => { await c.clearTerminal(); if (current(c)) { result.value = undefined; resetDraft(); sync() } }) }
 async function viewProject() {
   if (!client.value || !result.value || state.value !== 'committed' || busy.value || hidden.value) return
@@ -107,6 +111,7 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
       </p>
       <label>项目名称<input data-testid="project-name" v-model="name" :disabled="busy || hidden" required placeholder="填写项目名称"><span class="hint">最多 256 个字符</span></label>
       <label>项目分类<select data-testid="create-category" v-model="category" required :disabled="busy || hidden || returnToCaller"><option v-if="!returnToCaller" value="" disabled>请选择作品类型</option><option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+      <label v-if="category==='ai_short_drama'">作品形式<select v-model="productionFormat" data-testid="production-format" :disabled="busy || hidden"><option v-for="(label,key) in formats" :key="key" :value="key">{{ label }}</option></select></label>
       <details v-if="!modal"><summary>初始审核文档</summary><label>入口文档路径<input v-model="entryPath" :disabled="busy || hidden" required placeholder="review.md"><span class="hint">使用项目内的相对路径，以 .md 或 .txt 结尾。</span></label>
       <label>入口文档内容<textarea ref="editor" v-model="entryText" :disabled="busy || hidden" rows="8" spellcheck="false" /></label>
       <p class="hint" :class="{ error: bodyBytes > createBodyLimit }">保存大小 {{ (bodyBytes / 1024).toFixed(1) }} / 1024 KiB<span v-if="bodyBytes > createBodyLimit">，请缩短入口内容。</span></p></details>

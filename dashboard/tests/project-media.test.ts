@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { effectScope, nextTick, reactive, ref } from 'vue'
 import { renderer } from './vue-render.ts'
+import { accessStatus } from '../src/platform/client.ts'
 
 const require = createRequire(import.meta.url)
 const { parse, compileScript } = require('vue/compiler-sfc')
@@ -21,6 +22,8 @@ function videoComponent(media: (fileId: string, kind: string) => Promise<string>
   const module = { exports: {} as any }
   const dependencies = {
     vue: { ...require('vue'), onBeforeUnmount: (fn: () => void) => cleanup.push(fn), onServerPrefetch() {} },
+    '../platform/original-download': { useOriginalDownload: () => ({ cancelDownload() {} }) },
+    '../platform/client': { accessStatus },
     '../platform/visible': { useVisible: () => visible },
     '../platform/host': { useHost: () => ({ appSDK: {} }) },
     '../platform/project-reader': { readerError: (error: Error) => error.message },
@@ -226,4 +229,55 @@ test('thumbnail edge resolves explicit overrides and auto-upgrades wide HiDPI co
     if (previousDPR) Object.defineProperty(globalThis, 'devicePixelRatio', previousDPR)
     else Reflect.deleteProperty(globalThis, 'devicePixelRatio')
   }
+})
+
+test('file export uses a fresh grant per click and ignores late responses after hiding', async t => {
+  const clicks: string[] = []
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: 'visible',
+    body: { appendChild() {} },
+    createElement: () => ({ download: '', click() { clicks.push(this.download) }, remove() {} })
+  })
+  for (const [key, value] of Object.entries({
+    document: doc, location: { origin: 'https://studio.test' },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} }
+  })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => { if (old) Object.defineProperty(globalThis, key, old); else Reflect.deleteProperty(globalThis, key) })
+  }
+  let finish!: () => void
+  const wait = new Promise<void>(resolve => { finish = resolve })
+  const signals: AbortSignal[] = []
+  const reader = {
+    file: () => ({ path: 'files/剪辑.prproj' }),
+    downloadOriginal: async (id: string, signal: AbortSignal) => {
+      assert.equal(id, 'edit')
+      signals.push(signal)
+      if (signals.length === 1) await wait
+      if (signals.length === 3) throw Object.assign(Error(), { status: 403 })
+      return { content_path: '/studio/media/' + 'a'.repeat(64) + '/' + 'b'.repeat(64) + '/original-v1' }
+    }
+  }
+  const page = await renderer().mount('components/ProjectMedia.vue', { reader, fileId: 'edit', kind: 'file', label: '剪辑.prproj' })
+  try {
+    assert.match(page.html(), /剪辑\.prproj/)
+    assert.doesNotMatch(page.html(), /准备下载|href=/)
+    await page.click('download-file')
+    await page.click('download-file')
+    assert.equal(signals.length, 1)
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    doc.visibilityState = 'visible'
+    assert.ok(signals[0].aborted)
+    finish()
+    await page.settle()
+    assert.deepEqual(clicks, [])
+    await page.click('download-file')
+    assert.deepEqual(clicks, ['剪辑.prproj'])
+    await page.click('download-file')
+    assert.match(page.html(), /权限/)
+    assert.deepEqual(clicks, ['剪辑.prproj'])
+    assert.equal(signals.length, 3)
+  } finally { finish(); page.unmount() }
 })

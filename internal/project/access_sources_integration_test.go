@@ -13,6 +13,7 @@ import (
 )
 
 func TestProjectAccessSourcesAfterDeparture(t *testing.T) {
+	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
 	ctx := context.Background()
 	db := testdb.New(t)
 	if err := migrations.ApplyFresh(ctx, db, 1, 1); err != nil {
@@ -28,7 +29,8 @@ func TestProjectAccessSourcesAfterDeparture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(ctx, db, &integrationArtifact{versions: map[ContentRef]ContentVersion{}, bytes: map[ContentRef][]byte{}}, integrationAssets{}, &coordination.Engine{Store: store, Peers: map[string]coordination.Peer{"world": &integrationPeer{}}})
+	engine := &coordination.Engine{Store: store, Peers: map[string]coordination.Peer{"world": &integrationPeer{}}}
+	svc, err := NewService(ctx, db, &integrationArtifact{versions: map[ContentRef]ContentVersion{}, bytes: map[ContentRef][]byte{}}, integrationAssets{}, engine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,9 +64,53 @@ func TestProjectAccessSourcesAfterDeparture(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := created.ProjectID
+	wire := newEntryWire(t, svc)
+	tryName := "Permission probe"
+	changeRequest := CommitRequest{ProjectID: project, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Metadata: &MetadataChange{Name: &tryName}}}
+
 	check := func(want string, count int) {
 		t.Helper()
 		opened, err := svc.Open(ctx, user, project, "")
+		for _, mcp := range []bool{false, true} {
+			for _, writable := range []bool{false, true} {
+				user.RequestID = newID()
+				var list ListResult
+				status, e := wire.call(user, "project.list", ListRequest{Category: "ai_short_drama", RequireWrite: writable}, mcp, &list)
+				visible := want == "editor" || want == "reader" && !writable
+				if e != nil || status != 200 || list.NextCursor != "" || visible && len(list.Items) != 1 || !visible && len(list.Items) != 0 {
+					t.Fatalf("catalog mcp=%t role=%s writable=%t status=%d count=%d err=%v", mcp, want, writable, status, len(list.Items), e)
+				}
+				if visible {
+					item := list.Items[0]
+					if item.ProjectID != project || item.HeadRevisionID != created.RevisionID || item.CanDelete || item.IsOwner || item.CanWrite != (want == "editor") {
+						t.Fatalf("wrong catalog grant mcp=%t role=%s", mcp, want)
+					}
+				}
+			}
+			user.RequestID = newID()
+			var result OpenResult
+			var out any = &result
+			if want == "none" {
+				out = nil
+			}
+			status, e := wire.call(user, "project.open", OpenRequest{ProjectID: project, RevisionID: created.RevisionID}, mcp, out)
+			if want == "none" {
+				if e != nil || status != 403 {
+					t.Fatalf("revoked open mcp=%t status=%d err=%v", mcp, status, e)
+				}
+			} else if e != nil || status != 200 || len(result.AccessSources) != count || result.CanWrite != (want == "editor") || result.CanDelete {
+				t.Fatalf("open mcp=%t expected=%s count=%d status=%d err=%v sources=%d", mcp, want, count, status, e, len(result.AccessSources))
+			}
+			if want != "editor" {
+				user.RequestID = newID()
+				status, e = wire.call(user, "project.commit", changeRequest, mcp, nil)
+				if e != nil || status != 403 {
+					t.Fatalf("revoked write mcp=%t status=%d err=%v", mcp, status, e)
+				}
+			}
+			t.Logf("permission mcp=%t role=%s sources=%d", mcp, want, count)
+		}
+
 		if want == "none" {
 			if !errors.Is(err, ErrForbidden) {
 				t.Fatal("access not revoked", err)
@@ -111,6 +157,13 @@ func TestProjectAccessSourcesAfterDeparture(t *testing.T) {
 	op := LifecycleRequest{ProjectID: project, ExpectedRevisionID: opened.HeadRevisionID, ExpectedLifecycleVersion: &zero, ChangeID: newID()}
 	if _, err = svc.ChangeLifecycle(withLifecycleAdmin(ctx, user), user, op, true); !errors.Is(err, ErrForbidden) {
 		t.Fatal("former member gained deletion", err)
+	}
+	// Project creation reserves the grant until the worker delivers its receipt.
+	if _, err = svc.ChangeLifecycle(ctx, owner, op, true); !errors.Is(err, ErrBusy) {
+		t.Fatal("owner delete before delivery", err)
+	}
+	if err = engine.Deliver(ctx); err != nil {
+		t.Fatal("creation receipt delivery", err)
 	}
 	removed, err := svc.ChangeLifecycle(ctx, owner, op, true)
 	if err != nil || !removed.Deleted {

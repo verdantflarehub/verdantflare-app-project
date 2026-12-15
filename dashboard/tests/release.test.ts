@@ -34,8 +34,8 @@ test('navigation binds the same app release and digest without entering the fron
     assert.equal(navigation.entry.route, app === 'project' ? '' : '/')
     if (app === 'project') {
       assert.equal(navigation.schemaVersion, 2)
-      assert.deepEqual(navigation.entry.children.map((c: { title: string }) => c.title), ['全部项目', '音乐制作', '创意视频', '短剧制作', '图像创作'])
-      assert.deepEqual(navigation.entry.children.map((c: { route: string }) => c.route), ['/projects', '/music', '/video', '/ai_short_drama', '/image'])
+      assert.deepEqual(navigation.entry.children.map((c: { title: string }) => c.title), ['音乐制作', '创意视频', '影视剧制作', '图像创作'])
+      assert.deepEqual(navigation.entry.children.map((c: { route: string }) => c.route), ['/music', '/video', '/ai_short_drama', '/image'])
     }
     assert.equal(Object.hasOwn(JSON.parse(result.index.toString()).files, 'navigation-declaration.json'), false)
   }

@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { updateObjectText, type ObjectText } from '../platform/object-text'
+import { literalProposal } from '../platform/drama-rewrite'
+import { textComparison } from '../platform/drama-edit'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ProjectReader, type ProjectItem, type Detail } from '../platform/project-reader'
 import { collectProjects, isCategory } from '../platform/project-management'
 import { callTool } from '../platform/mcp'
+import { accessStatus } from '../platform/client'
 import { contentChanges, createProjectEditor, verifyEditReadback, type EditChanges, type EditState } from '../platform/project-edit'
 import { useHost } from '../platform/host'
 import ProjectMedia from './ProjectMedia.vue'
@@ -13,7 +17,7 @@ import { createProjectCreator, type CreateResult } from '../platform/project-cre
 import { fixedMusicSource } from '../platform/project-source'
 import { ALBUM_ITEM_LIMIT } from '../platform/character-cards'
 
-const props = defineProps<{ reader: ProjectReader; mode: 'rename' | 'cover' | 'extension' | 'cast' | 'remove-cast' | 'music-source'; itemKey?: string }>()
+const props = defineProps<{ reader: ProjectReader; mode: 'rename' | 'cover' | 'extension' | 'cast' | 'remove-cast' | 'music-source' | 'object-text'; textTarget?:ObjectText; itemKey?: string }>()
 const emit = defineEmits<{ close: []; saved: [revision: string] }>()
 const { appSDK, dashboardHost } = useHost()
 const baseReader = shallowRef(props.reader)
@@ -25,12 +29,13 @@ watch(image, () => { position.value = defaultCoverPosition() })
 const description = ref(''), prompt = ref(''), role = ref<'lead' | 'support'>('lead'), source = ref('')
 const sources = ref<ProjectItem[]>([]), error = ref(''), busy = ref(false), hidden = ref(false), state = ref<EditState>('unknown'), pending = ref(false)
 const songs = ref<Detail[]>([]), song = ref(''), sourceRevision = ref('')
+const denied = ref(false)
 let musicGeneration = 0, musicReader: ProjectReader | undefined
 async function loadMusicSongs() {
   const token = ++musicGeneration
   const previousSong = song.value, previousRevision = sourceRevision.value
   musicReader?.dispose(); songs.value = []; song.value = ''; sourceRevision.value = ''
-  if (props.mode !== 'music-source' || !source.value || hidden.value || !alive) return
+  if (props.mode !== 'music-source' || !source.value || hidden.value || !alive || denied.value || pending.value) return
   const chosen = sources.value.find(p => p.project_id === source.value)
   if (!chosen) return
   const next = new ProjectReader(chosen.project_id, chosen.head_revision_id)
@@ -54,7 +59,19 @@ function hasPendingCastSource() {
   } catch { return false }
 }
 const resumeSource = ref(props.mode === 'cast' && hasPendingCastSource())
-const title = { rename: '重命名项目', cover: '修改封面', extension: '新建写真集', cast: '引用角色', 'remove-cast': '移出片中角色', 'music-source': '关联配乐来源' }[props.mode]
+const instruction=ref(''), direct=ref(false), proposal=ref('')
+const comparison=computed(()=>textComparison(props.textTarget?.before||'',proposal.value))
+function preview(){
+  error.value=''
+  try{
+    const original=props.textTarget!.before
+    const next=direct.value?instruction.value:literalProposal(original,instruction.value)
+    if(!next?.trim())throw Error('自由改写尚未连接服务，内容仅留在本页。可直接编辑，或输入“改为：新文字”。')
+    if(next===original)throw Error('内容没有变化。')
+    proposal.value=next
+  }catch(e){error.value=(e as Error).message}
+}
+const title = { 'object-text':'MCP 对话 · '+props.textTarget?.title, rename: '重命名项目', cover: '修改封面', extension: '新建写真集', cast: '引用角色', 'remove-cast': '移出片中角色', 'music-source': '关联配乐来源' }[props.mode]
 const images = computed(() => project.value.manifest.files.filter(f => /\.(png|jpe?g|webp|gif)$/i.test(f.path)))
 let alive = true, editor: ReturnType<typeof createProjectEditor> | undefined
 const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
@@ -67,17 +84,22 @@ async function readContent(): Promise<Record<string, any>> {
 }
 async function changes(): Promise<EditChanges> {
   if (props.mode === 'rename') return { set_metadata: { name: name.value.trim() } }
-  const content = await readContent()
-  if (props.mode === 'cover') Object.assign(content, coverMetadata(image.value, position.value))
   if (props.mode === 'music-source') {
-    const material = content.ai_short_drama?.globals?.find((g: { key: string; kind: string }) => g.key === props.itemKey && g.kind === 'music')
+    const material = baseReader.value.content?.ai_short_drama?.globals.find(g => g.key === props.itemKey && g.kind === 'music')
     if (!material || !source.value || !sourceRevision.value || !song.value) throw Error('请选择当前配乐的来源音乐项目和歌曲。')
+    const token = musicGeneration
+    const selected = song.value
     const fixed = new ProjectReader(source.value, sourceRevision.value)
     try {
       await fixed.load()
-      material.music_source = fixedMusicSource(fixed.project!, fixed.content, song.value)
+      if (!alive || hidden.value || token !== musicGeneration || material.key !== props.itemKey || selected !== song.value)
+        throw Error('配乐来源已变化，请重新核对。')
+      return { set_score_source: { key: material.key, ...fixedMusicSource(fixed.project!, fixed.content, selected) } }
     } finally { fixed.dispose() }
   }
+  const content = await readContent()
+  if(props.mode==='object-text')updateObjectText(content,props.textTarget!,proposal.value)
+  if (props.mode === 'cover') Object.assign(content, coverMetadata(image.value, position.value))
   if (props.mode === 'extension') {
     const body = content.character
     body.extensions ||= []
@@ -103,8 +125,19 @@ async function changes(): Promise<EditChanges> {
   return contentChanges(project.value, JSON.stringify(content))
 }
 function sync() { if (editor && alive) { pending.value = !!editor.pending(); state.value = editor.state() } }
+const pendingElsewhere = computed(() => {
+  if (!pending.value) return false
+  const record = editor?.pending()?.request.changes
+  const link = record?.set_score_source
+  if (link) return props.mode !== 'music-source' || props.itemKey !== link.key
+  return props.mode === 'music-source' && !record?.upsert_files
+})
+const previousRevision = computed(() => {
+  const record = pending.value && editor?.pending()?.request
+  return !!record && !!record.changes.set_score_source && record.expected_revision_id !== project.value.revision_id
+})
 async function save(status = false) {
-  if (!editor || busy.value || hidden.value) return
+  if (!editor || !alive || busy.value || hidden.value || denied.value || pendingElsewhere.value) return
   busy.value = true; error.value = ''; dashboardHost.setDirty(true)
   try {
     if (!editor.pending()) {
@@ -112,7 +145,7 @@ async function save(status = false) {
       await editor.begin(project.value.revision_id, await changes())
     }
     sync()
-    const result = await (status ? editor.status() : editor.submit())
+    const result = await (status || previousRevision.value ? editor.status(previousRevision.value) : editor.submit())
     sync()
     if (result.state === 'committed' && result.revision) {
       const verify = new ProjectReader(project.value.project_id, result.revision)
@@ -123,7 +156,16 @@ async function save(status = false) {
       await editor.clearTerminal()
       if (alive) { dashboardHost.setDirty(false); emit('saved', result.revision) }
     }
-  } catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : '暂未确认保存结果，原请求已保留。' }
+  } catch (cause) {
+    if (!alive) return
+    if (accessStatus(cause) || cause instanceof Error && cause.name === 'ProjectAccessChanged') {
+      instruction.value='';proposal.value=''
+      denied.value = true
+      error.value = '当前访问权限已变化，请重新打开项目核对。'
+    } else if (previousRevision.value && cause instanceof Error && cause.name === 'EditNotReceived') {
+      error.value = '原配乐来源未保存，请读取最新修订。'
+    } else error.value = cause instanceof Error ? cause.message : '暂未确认保存结果，原请求已保留。'
+  }
   finally { if (alive) { sync(); busy.value = false; dashboardHost.setDirty(false) } }
 }
 async function refreshAfterConflict() {
@@ -146,7 +188,7 @@ async function sourceCreated(result: CreateResult) {
 function close() { if (!busy.value && !childBusy.value) emit('close') }
 onMounted(async () => {
   await nextTick(); dialog.value?.showModal()
-  if (props.mode === 'cast' || props.mode === 'music-source') {
+  if ((props.mode === 'cast' || props.mode === 'music-source') && !pendingElsewhere.value) {
     busy.value = true
     try { const list = await collectProjects(props.mode === 'music-source' ? 'music' : 'character', args => callTool('project.list', args), () => alive && !hidden.value); if (alive) sources.value = list }
     catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : '无法读取角色项目。' }
@@ -162,10 +204,24 @@ onBeforeUnmount(() => { alive = false; musicGeneration++; musicReader?.dispose()
     <header><h2 id="edit-title">{{ title }}</h2><button class="btn" :disabled="busy || childBusy" @click="close">关闭</button></header>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="busy" role="status">正在确认结果…</p>
-    <template v-if="pending"><p v-if="editor?.pending()?.request.changes.set_metadata">原名称输入：{{ editor?.pending()?.request.changes.set_metadata?.name }}</p><details v-if="editor?.pending()?.request.changes.upsert_files"><summary>查看原保存内容</summary><pre>{{ editor?.pending()?.request.changes.upsert_files?.[0].text }}</pre></details><p>原保存{{ ({ unknown: '结果待确认', preparing: '正在准备', committed: '已完成，等待回读', conflict: '发生冲突', failed: '已被拒绝' })[state] }}。恢复将使用已保留的原请求。</p><div class="actions"><button class="btn" :disabled="busy || hidden" @click="save(true)">查询结果</button><button v-if="state === 'unknown' || state === 'preparing' || state === 'committed'" class="btn primary" :disabled="busy || hidden" @click="save()">恢复原保存</button><button v-if="state === 'conflict' || state === 'failed'" class="btn" :disabled="busy || hidden" @click="refreshAfterConflict">保留原记录并读取最新修订</button></div></template>
+    <p v-if="pendingElsewhere" role="status">请回到原对象核对上次保存。</p>
+    <p v-else-if="denied" role="status">本次操作已停止。</p>
+    <template v-else-if="pending"><p v-if="editor?.pending()?.request.changes.set_metadata">原名称输入：{{ editor?.pending()?.request.changes.set_metadata?.name }}</p><details v-if="editor?.pending()?.request.changes.upsert_files"><summary>查看原保存内容</summary><pre>{{ editor?.pending()?.request.changes.upsert_files?.[0].text }}</pre></details><p>原保存{{ ({ unknown: '结果待确认', preparing: '正在准备', committed: '已完成，等待回读', conflict: '发生冲突', failed: '已被拒绝' })[state] }}。恢复将使用已保留的原请求。</p><div class="actions"><button class="btn" :disabled="busy || hidden" @click="save(true)">查询结果</button><button v-if="!previousRevision && (state === 'unknown' || state === 'preparing' || state === 'committed')" class="btn primary" :disabled="busy || hidden" @click="save()">恢复原保存</button><button v-if="state === 'conflict' || state === 'failed'" class="btn" :disabled="busy || hidden" @click="refreshAfterConflict">保留原记录并读取最新修订</button></div></template>
     <section v-else-if="sourceCreating"><CreateProjectPage modal initial-category="character" return-to-caller @created="sourceCreated" @busy="childBusy = $event" /><button class="btn" :disabled="childBusy" @click="sourceCreating = false">返回引用角色</button></section>
+    <form v-else-if="mode==='object-text' && textTarget" @submit.prevent="proposal ? save() : preview()">
+      <template v-if="!proposal">
+        <p class="muted">只修改「{{ textTarget.title }}」</p>
+        <button type="button" class="btn" @click="direct=!direct;instruction=direct?textTarget.before:'';error=''">{{direct?'改用文字指令':'直接编辑'}}</button>
+        <label>{{direct?'新内容':'修改要求'}}<textarea v-model="instruction" rows="5" :placeholder="direct?'':'把「原文」改为「新内容」'" required /></label>
+      </template>
+      <template v-else><label>原文</label><p class="prose">{{comparison.before}}</p><label>修改后</label><p class="prose">{{comparison.after}}</p></template>
+      <div class="actions">
+        <button class="btn" type="button" :disabled="busy" @click="proposal?proposal='':close()">{{proposal?'继续修改':'取消'}}</button>
+        <button class="btn primary" type="submit" :disabled="busy||hidden||!editor">{{proposal?'采用并保存':'预览修改'}}</button>
+      </div>
+    </form>
     <form v-else @submit.prevent="save()">
-      <template v-if="mode === 'music-source'"><label>来源音乐项目<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择音乐项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>固定修订中的歌曲<select v-model="song" required :disabled="busy || hidden || !sourceRevision"><option value="" disabled>选择歌曲</option><option v-for="s in songs" :key="s.key" :value="s.key">{{ s.title }}</option></select></label><p v-if="sourceRevision" class="muted">固定修订 {{ sourceRevision }}</p><p v-if="sourceRevision && !songs.length" class="muted">此修订尚未登记歌曲。</p><p class="muted">关联来源保留固定版本；使用许可、审核和选用沿原记录核对。</p></template>
+      <template v-if="mode === 'music-source'"><label>来源音乐项目<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择音乐项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>固定修订中的歌曲<select v-model="song" required :disabled="busy || hidden || !sourceRevision"><option value="" disabled>选择歌曲</option><option v-for="s in songs" :key="s.key" :value="s.key">{{ s.title }}</option></select></label><p v-if="sourceRevision" class="muted">已固定所选音乐项目的版本</p><p v-if="sourceRevision && !songs.length" class="muted">此修订尚未登记歌曲。</p><p class="muted">关联来源保留固定版本；使用许可、审核和选用沿原记录核对。</p></template>
       <label v-if="mode === 'rename' || mode === 'extension' || mode === 'cast'">{{ mode === 'cast' ? '本片角色名称（可选）' : '名称' }}<input v-model="name" :required="mode !== 'cast'" maxlength="256" :disabled="busy || hidden" autofocus></label>
       <p v-if="mode === 'extension'" class="muted" data-testid="album-limit-hint">单本写真集最多 {{ ALBUM_ITEM_LIMIT }} 张结果图，超过时服务端拒绝保存；通用参考图上限不变。</p>
       <template v-if="mode === 'extension'"><label>概述<textarea v-model="description" rows="3" :disabled="busy || hidden" /></label><label>提示词<textarea v-model="prompt" rows="3" :disabled="busy || hidden" /></label></template>

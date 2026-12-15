@@ -3,9 +3,9 @@ const keyPattern = /^[A-Za-z0-9_-]+$/
 const kinds = new Set(['character', 'wardrobe', 'prop', 'location', 'sound', 'music'])
 const scriptKinds = new Set(['character', 'location', 'wardrobe', 'prop', 'continuity', 'sound', 'music'])
 const shared = new Set(['files', 'runs', 'references'])
-const queryKeys = ['revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference', 'candidate', 'file', 'fileType', 'run'] as const
+const queryKeys = ['format','scope', 'revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference', 'candidate', 'file', 'fileType', 'run'] as const
 
-export interface DramaQuery { revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string; candidate?: string; file?: string; fileType?: string; run?: string }
+export interface DramaQuery { format?:string; scope?:string; revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string; candidate?: string; file?: string; fileType?: string; run?: string }
 export interface DramaView {
   projectId?: string
   review?: boolean
@@ -41,6 +41,8 @@ export function dramaQuery(params: URLSearchParams): DramaQuery {
     if (key === 'sort' && value !== 'name') continue
     if (key === 'shown' && !/^\d{1,6}$/.test(value)) continue
     if (key === 'deleted' && value !== 'true') continue
+    if (key === 'format' && !['film','short_drama','series','short_film'].includes(value)) continue
+    if (key === 'scope' && !/^(search|type-[a-z][a-z0-9_-]{0,63})$/.test(value)) continue
     if (key === 'q' && value.length > 256) continue
     if (key === 'run' && !/^[a-z][a-z0-9_-]{0,63}:[^\x00-\x1f\x7f]+$/.test(value)) continue
     if (key === 'fileType' && !['image','video','audio','document','file'].includes(value)) continue
@@ -149,7 +151,7 @@ export function dramaBrowserTarget(currentPath: string, change: Record<string, s
   if (view.projectId && materialTabs.has(view.tab)) view.kind = view.tab
   if ('q' in change) view.query.q = change.q || undefined
   else if ('find' in change) view.query.q = change.find || undefined
-  for (const key of ['revision', 'version', 'status', 'sort', 'shown', 'deleted', 'file', 'fileType', 'reference', 'candidate', 'run'] as const) {
+  for (const key of ['format','scope','revision', 'version', 'status', 'sort', 'shown', 'deleted', 'file', 'fileType', 'reference', 'candidate', 'run'] as const) {
     if (key in change) view.query[key] = change[key] || undefined
   }
   if (!view.projectId) {
@@ -285,7 +287,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   const listRecall = recalledDramaListContext({ tab: 'list', query: { revision: view.query.revision } })
   const items: { label: string; to: DramaView }[] = [
     { label: '项目管理', to: { tab: 'list', query: {} } },
-    { label: '短剧制作', to: { tab: 'list', query: view.query.q || view.query.status ? { q: view.query.q, status: view.query.status } : { q: listRecall?.q, status: listRecall?.status } } },
+    { label: '影视剧制作', to: { tab: 'list', query: view.tab !== 'files' && (view.query.q || view.query.status) ? { q: view.query.q, status: view.query.status } : { q: listRecall?.q, status: listRecall?.status } } },
   ]
   if (!view.projectId) return items
   const work = { label: names.work || '作品', to: { projectId: view.projectId, tab: 'overview', query: { revision: view.query.revision } } }
@@ -293,7 +295,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '项目配乐' }
   if (view.tab === 'overview') return items
   if (shared.has(view.tab)) {
-    const filters = view.tab === 'files' ? { q: view.query.q, fileType: view.query.fileType } : {}
+    const filters = view.tab === 'files' ? { q: view.query.q, fileType: view.query.fileType, shown: view.query.shown } : {}
     items.push({ label: tabLabel[view.tab], to: { projectId: view.projectId, tab: view.tab, query: { revision: view.query.revision, ...filters } } })
     if (names.detail) items.push({ label: names.detail, to: view })
     return items

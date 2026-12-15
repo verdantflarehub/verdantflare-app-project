@@ -61,7 +61,7 @@ test('mounted extensions tab links albums with extFilter and appearances without
   all.unmount()
   const list = await render.mount('pages/ProjectBrowser.vue', {}, '/projects?category=character&extFilter=album')
   const open = hrefs(list.html()).find(h => h.includes(`project=${CHARACTER}`))
-  assert.equal(open, undefined); assert.match(list.html(), /全部项目/); assert.doesNotMatch(list.html(), /晴子 v2 · 角色设计/)
+  assert.equal(open, undefined); assert.doesNotMatch(list.html(), /全部项目/); assert.match(list.html(), /影视剧制作/); assert.doesNotMatch(list.html(), /晴子 v2 · 角色设计/)
   list.unmount()
 })
 

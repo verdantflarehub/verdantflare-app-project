@@ -10,10 +10,10 @@ const text = (v: unknown): string => typeof v === 'string' ? v : invalid()
 const purposeOK = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && [...v].length <= 256 && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(v)
 const principal = (c: Readonly<Context>) => [c.userId, c.organizationId, c.stationId, c.appId, c.installationId]
 const identity = (c: Readonly<Context>) => JSON.stringify([...principal(c), c.contextRevision])
-export interface AssetRef { asset_id: string; asset_version_id: string; purpose: string }
+export interface AssetRef { target?:string; asset_id: string; asset_version_id: string; purpose: string }
 export interface ImportProject { project_id: string; head_revision_id: string; name: string; category: string }
 export interface ImportTarget { project_id: string; revision_id: string; name: string; asset_refs: AssetRef[] }
-export interface ImportRequest { project_id: string; expected_revision_id: string; commit_id: string; asset_id: string; asset_version_id: string; purpose: string }
+export interface ImportRequest { assign_unscoped?:true; target?:string; project_id: string; expected_revision_id: string; commit_id: string; asset_id: string; asset_version_id: string; purpose: string }
 export interface ImportRecord { schemaVersion: 1; request: ImportRequest; requestHash: string }
 export interface ImportResult { project_id: string; revision_id: string }
 export type ImportState = 'unknown' | 'preparing' | 'committed' | 'conflict' | 'failed'
@@ -36,18 +36,24 @@ export function importError(error: unknown): string {
   }
   return typeof code === 'string' && messages[code] || '暂未确认保存结果，原提交记录仍保留。请查询结果或重试原提交。'
 }
+function binding(target:unknown):{target?:string}{
+  if(target===undefined)return {}
+  if(typeof target!=='string'||!/^(material\/[A-Za-z0-9_-]{1,256}(\/[A-Za-z0-9_-]{1,256})?|(cast|board|shot|file|mv|song)\/[A-Za-z0-9_-]{1,256})$/.test(target))return invalid()
+  return {target}
+}
 function parseRefs(value: unknown): AssetRef[] {
   if (!Array.isArray(value) || value.length > 10000) return invalid()
-  return value.map(raw => { const v = object(raw); return { asset_id: id(v.asset_id), asset_version_id: id(v.asset_version_id), purpose: text(v.purpose) } })
+  return value.map(raw => { const v = object(raw); return { asset_id: id(v.asset_id), asset_version_id: id(v.asset_version_id), purpose: text(v.purpose),...binding(v.target) } })
 }
 function parseRecord(value: unknown, asset: string, version: string): ImportRecord {
   const v = object(value), r = object(v.request)
-  if (Object.keys(v).sort().join(',') !== 'request,requestHash,schemaVersion' || v.schemaVersion !== 1 || !hashPattern.test(text(v.requestHash)) || Object.keys(r).sort().join(',') !== 'asset_id,asset_version_id,commit_id,expected_revision_id,project_id,purpose' || r.asset_id !== asset || r.asset_version_id !== version || !purposeOK(r.purpose)) invalid()
-  return { schemaVersion: 1, requestHash: v.requestHash as string, request: { project_id: id(r.project_id), expected_revision_id: id(r.expected_revision_id), commit_id: id(r.commit_id), asset_id: asset, asset_version_id: version, purpose: r.purpose as string } }
+  if (Object.keys(v).sort().join(',') !== 'request,requestHash,schemaVersion' || v.schemaVersion !== 1 || !hashPattern.test(text(v.requestHash)) || Object.keys(r).filter(k=>k!=='target'&&k!=='assign_unscoped').sort().join(',') !== 'asset_id,asset_version_id,commit_id,expected_revision_id,project_id,purpose' || r.asset_id !== asset || r.asset_version_id !== version || !purposeOK(r.purpose)) invalid()
+  if(r.assign_unscoped!==undefined && (r.assign_unscoped!==true||!r.target)) invalid()
+  return { schemaVersion: 1, requestHash: v.requestHash as string, request: { project_id: id(r.project_id), expected_revision_id: id(r.expected_revision_id), commit_id: id(r.commit_id), asset_id: asset, asset_version_id: version, purpose: r.purpose as string,...binding(r.target),...(r.assign_unscoped?{assign_unscoped:true as const}:{}) } }
 }
 function parseResult(value: unknown, request: ImportRequest): ImportResult {
   const v = object(value), manifest = object(v.manifest)
-  if (v.project_id !== request.project_id || manifest.project_id !== request.project_id || !parseRefs(manifest.asset_refs).some(ref => ref.asset_id === request.asset_id && ref.asset_version_id === request.asset_version_id && ref.purpose === request.purpose)) invalid()
+  if (v.project_id !== request.project_id || manifest.project_id !== request.project_id || !parseRefs(manifest.asset_refs).some(ref => ref.asset_id === request.asset_id && ref.asset_version_id === request.asset_version_id && ref.purpose === request.purpose && ref.target === request.target)) invalid()
   return { project_id: request.project_id, revision_id: id(v.revision_id) }
 }
 export function commitID(): string {
@@ -60,8 +66,8 @@ export function commitID(): string {
 }
 /** Same fixed CommitRequest shape used by Project.UseAsset, including Go JSON escapes. */
 export async function requestHash(request: ImportRequest, previous: AssetRef[]): Promise<string> {
-  const refs = previous.filter(ref => !(ref.asset_id === request.asset_id && ref.purpose === request.purpose)).map(ref => ({ asset_id: ref.asset_id, asset_version_id: ref.asset_version_id, purpose: ref.purpose }))
-  refs.push({ asset_id: request.asset_id, asset_version_id: request.asset_version_id, purpose: request.purpose })
+  const refs = previous.filter(ref => !(ref.asset_id === request.asset_id && ref.purpose === request.purpose && (ref.target === request.target || request.assign_unscoped && !ref.target && ref.asset_version_id === request.asset_version_id))).map(ref => ({ asset_id: ref.asset_id, asset_version_id: ref.asset_version_id, purpose: ref.purpose,...binding(ref.target) }))
+  refs.push({ asset_id: request.asset_id, asset_version_id: request.asset_version_id, purpose: request.purpose,...binding(request.target) })
   const payload = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes: { set_asset_refs: refs } }
   const json = JSON.stringify(payload).replace(/[<>&\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json))
@@ -127,12 +133,12 @@ export function createAssetImport(sdk: AppSDK, storage: RecoveryStorage, asset: 
     if (v.project_id !== project || manifest.project_id !== project || v.revision_id !== v.head_revision_id) invalid()
     return { project_id: project, revision_id: id(v.revision_id), name: text(manifest.name), asset_refs: parseRefs(manifest.asset_refs) }
   }
-  async function begin(target: ImportTarget, purpose: string): Promise<ImportRecord> {
+  async function begin(target: ImportTarget, purpose: string, objectKey?:string, assign=false): Promise<ImportRecord> {
     live(); if (hidden || writing || record || readRecord()) throw new ImportError('PENDING_IMPORT')
     if (!purposeOK(purpose)) throw new ImportError('INVALID_PURPOSE')
     writing = true
     try {
-      const req: ImportRequest = { project_id: id(target.project_id), expected_revision_id: id(target.revision_id), commit_id: commitID(), asset_id: asset, asset_version_id: version, purpose }
+      const req: ImportRequest = { project_id: id(target.project_id), expected_revision_id: id(target.revision_id), commit_id: commitID(), asset_id: asset, asset_version_id: version, purpose, ...binding(objectKey), ...(assign?{assign_unscoped:true as const}:{}) }
       const next: ImportRecord = { schemaVersion: 1, request: req, requestHash: await requestHash(req, parseRefs(target.asset_refs)) }
       live(); if (hidden || readRecord()) throw new ImportError('PENDING_IMPORT')
       saveRecord(next); record = next; state = 'unknown'

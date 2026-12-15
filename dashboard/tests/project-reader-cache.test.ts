@@ -48,6 +48,8 @@ test('media descriptors stay in one installation and revision, temporary handles
   preview.project={project_id:id(5),revision_id:id(8),manifest:{name:'sample',category:'ai_short_drama',domain_documents:[],files:[{file_id:id(6),path:'image.png',content_ref:ref}]}}
   await preview.download(id(6))
   assert.equal(calls.length,5)
+  await assert.rejects(preview.downloadOriginal(id(6),AbortSignal.abort()),{name:'AbortError'})
+  assert.equal(calls.length,5)
   denied=true
   await assert.rejects(preview.downloadOriginal(id(6)),{status:403})
   assert.equal(calls.length,6)

@@ -4,14 +4,28 @@ export const projectCategories = [
   { key: 'character', label: '角色设计', description: '管理角色身份、设定图和形象扩展。' },
   { key: 'music', label: '音乐制作', description: '管理专辑中的人声、歌曲与 MV。' },
   { key: 'video', label: '创意视频', description: '管理故事板、片中角色和成片。' },
-  { key: 'ai_short_drama', label: '短剧制作', description: '管理剧本、人物设定、镜头制作与交付。' },
-  { key: 'creative_video', label: '创意视频制作', description: '管理任务书、创意分镜、剪辑版本与交付审核。' },
+  { key: 'ai_short_drama', label: '影视剧制作', description: '管理剧本、人物设定、镜头制作与交付。' },
+  { key: 'creative_video', label: '创意视频', description: '管理任务书、创意分镜、剪辑版本与交付审核。' },
   { key: 'image', label: '图像创作', description: '管理海报、插画、摄影改图与风格化图像作品。' },
 ] as const
 export const commonMenus = [
   { key: 'files', label: '文件' },
   { key: 'runs', label: '运行' }, { key: 'references', label: '资产引用' },
 ]
+export const videoStages = [
+  {key:'overview',label:'全景',icon:'overview'}, {key:'brief',label:'剧本开发',icon:'script'},
+  {key:'cast',label:'拍摄备料',icon:'character'}, {key:'storyboards',label:'分镜设计',icon:'boards'},
+  {key:'shots',label:'拍摄',icon:'film'}, {key:'quality',label:'质检与选用',icon:'quality'},
+  {key:'edit',label:'剪辑',icon:'editing'}, {key:'delivery',label:'成片交付',icon:'delivery'}
+]
+export const isVideoFamily=(category:string)=>category==='video'||category==='creative_video'
+export function inDirectory(item:ProjectItem, category:string, scope:string, format:string) {
+  if (!isWorkProject(item)) return false
+  if (scope==='search') return true
+  if (scope.startsWith('type-')) return item.category===scope.slice(5)
+  if (isVideoFamily(category)) return isVideoFamily(item.category)
+  return item.category===category && (category!=='ai_short_drama'||!format||(item.production_format||'short_drama')===format)
+}
 const typeMenus: Record<Category, { key: string; label: string }[]> = {
   image: [{ key: 'works', label: '图像作品' }, { key: 'image_materials', label: '参考与制作' }],
   character: [{ key: 'setting', label: '角色设定' }, { key: 'extensions', label: '角色扩展' }],
@@ -32,9 +46,10 @@ const typeMenus: Record<Category, { key: string; label: string }[]> = {
 // Character archives are retained for fixed source links and explicit archive lookups only.
 export function isWorkProject(item: { category: string }) { return item.category !== 'character' }
 export function isCategory(value: string): value is Category { return projectCategories.some(c => c.key === value) }
-export function projectMenus(category: string) { return [...(isCategory(category) ? typeMenus[category] : []), ...commonMenus] }
+export function projectMenus(category: string) { return [...(isVideoFamily(category) ? videoStages : isCategory(category) ? typeMenus[category] : []), ...commonMenus] }
 /** Old links remain valid; the displayed navigation always uses the new business hierarchy. */
 export function businessKey(category: string, tab: string, kind = ''): string {
+  if (isVideoFamily(category) && tab==='story') return 'storyboards'
   if (category === 'ai_short_drama') {
     if (tab === 'overview' || tab === 'episodes') return 'script'
     if (tab === 'tasks') return 'production'

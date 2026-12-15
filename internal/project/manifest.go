@@ -43,6 +43,7 @@ type AssetRef struct {
 	AssetID   string `json:"asset_id"`
 	VersionID string `json:"asset_version_id"`
 	Purpose   string `json:"purpose"`
+	Target    string `json:"target,omitempty"`
 }
 type RunRef struct {
 	ServiceID string `json:"service_id"`
@@ -52,6 +53,9 @@ type DomainDocument struct {
 	Type   string `json:"document_type"`
 	FileID string `json:"file_id"`
 }
+
+const productionFormatKey = "studio.production_format"
+
 type Manifest struct {
 	SchemaVersion   int                        `json:"schema_version"`
 	Kind            string                     `json:"kind"`
@@ -172,7 +176,7 @@ func (m Manifest) validate(pending map[string]bool) error {
 	}
 	assets := map[AssetRef]bool{}
 	for _, a := range m.AssetRefs {
-		if !ValidID(a.AssetID) || !ValidID(a.VersionID) || !validText(a.Purpose) || assets[a] {
+		if !ValidID(a.AssetID) || !ValidID(a.VersionID) || !validText(a.Purpose) || a.Target != "" && !bindingKey.MatchString(a.Target) || assets[a] {
 			return errors.New("invalid or duplicate asset reference")
 		}
 		assets[a] = true
@@ -183,6 +187,17 @@ func (m Manifest) validate(pending map[string]bool) error {
 			return errors.New("invalid or duplicate native run reference")
 		}
 		runs[r] = true
+	}
+	if raw, ok := m.Extensions[productionFormatKey]; ok {
+		var format string
+		if m.Category != "ai_short_drama" || json.Unmarshal(raw, &format) != nil {
+			return ErrInvalid
+		}
+		switch format {
+		case "film", "short_drama", "series", "short_film":
+		default:
+			return ErrInvalid
+		}
 	}
 	for key := range m.Extensions {
 		if !extensionPattern.MatchString(key) {
@@ -278,7 +293,7 @@ func exactKeys(data []byte) error {
 	if raw, ok := in["extensions"]; ok && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return errors.New("extensions must be an object")
 	}
-	groups := map[string]string{"files": "file_id path role content_ref", "selections": "purpose file_ids", "asset_refs": "asset_id asset_version_id purpose", "run_refs": "service_id run_id", "domain_documents": "document_type file_id"}
+	groups := map[string]string{"files": "file_id path role content_ref", "selections": "purpose file_ids", "asset_refs": "asset_id asset_version_id purpose target", "run_refs": "service_id run_id", "domain_documents": "document_type file_id"}
 	for group, keys := range groups {
 		var items []map[string]json.RawMessage
 		if err := json.Unmarshal(in[group], &items); err != nil {

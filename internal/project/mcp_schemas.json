@@ -34,6 +34,16 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,63}$"
         },
+        "production_format": {
+          "type": "string",
+          "enum": [
+            "film",
+            "short_drama",
+            "series",
+            "short_film"
+          ],
+          "description": "Only for ai_short_drama. Omission preserves legacy short-drama behavior."
+        },
         "entry_path": {
           "type": "string",
           "minLength": 1,
@@ -330,6 +340,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 256
+                  },
+                  "target": {
+                    "type": "string",
+                    "description": "Exact project target, e.g. material/character-key/state-key, cast/key or file/id. Omit for a project-only reference.",
+                    "pattern": "^(material/[A-Za-z0-9_-]{1,256}(/[A-Za-z0-9_-]{1,256})?|(file|cast|board|shot|song|mv)/[A-Za-z0-9_-]{1,256})$"
                   }
                 }
               }
@@ -536,6 +551,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 256
+                  },
+                  "target": {
+                    "type": "string",
+                    "description": "Exact project target, e.g. material/character-key/state-key, cast/key or file/id. Omit for a project-only reference.",
+                    "pattern": "^(material/[A-Za-z0-9_-]{1,256}(/[A-Za-z0-9_-]{1,256})?|(file|cast|board|shot|song|mv)/[A-Za-z0-9_-]{1,256})$"
                   }
                 }
               }
@@ -702,6 +722,15 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "assign_unscoped": {
+          "type": "boolean",
+          "description": "Move the exact unassigned reference to an unoccupied target on explicit selection."
+        },
+        "target": {
+          "type": "string",
+          "description": "Exact project target, e.g. material/character-key/state-key, cast/key or file/id. Omit for a project-only reference.",
+          "pattern": "^(material/[A-Za-z0-9_-]{1,256}(/[A-Za-z0-9_-]{1,256})?|(file|cast|board|shot|song|mv)/[A-Za-z0-9_-]{1,256})$"
         }
       }
     }

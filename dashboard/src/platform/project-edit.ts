@@ -6,6 +6,7 @@ import { commitID, type RecoveryStorage } from './asset-import.ts'
 import { parseProjectContent, type ProjectOpen } from './project-content.ts'
 
 export interface EditChanges {
+  set_score_source?: { key: string; project_id: string; revision_id: string; song_key: string }
   set_drama_text?: DramaTextEdit
   set_metadata?: { name: string }
   upsert_files?: { file_id: string; path: string; role: string; text: string; mime: 'application/json' }[]
@@ -29,8 +30,15 @@ export function hasProjectEditRecovery(context: Readonly<Context>, storage: Reco
 /** Match Go CommitRequest / Changes field order and escaping for exact recovery. */
 export function orderedEdit(request: EditRequest): EditRequest {
   const c = request.changes
-  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text'].includes(k))) fail('保存请求不完整。')
+  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_score_source'].includes(k))) fail('保存请求不完整。')
   const changes: EditChanges = {}
+  if ('set_score_source' in c) {
+    const src = c.set_score_source
+    if (!src || Object.keys(c).length !== 1 || Object.keys(src).sort().join(',') !== 'key,project_id,revision_id,song_key' ||
+        !validID(src.project_id) || src.project_id === request.project_id || !validID(src.revision_id) ||
+        ![src.key,src.song_key].every(key => typeof key === 'string' && /^[a-zA-Z0-9_-]+$/.test(key))) throw Error('配乐来源不完整。')
+    changes.set_score_source = { key:src.key, project_id:src.project_id, revision_id:src.revision_id, song_key:src.song_key }
+  }
   if ('set_drama_text' in c) {
     if (!c.set_drama_text || Object.keys(c).length !== 1) fail('一次只能修改一个对象。')
     changes.set_drama_text = orderedDramaEdit(c.set_drama_text!)
@@ -54,7 +62,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
       return { document_type: d.document_type, file_id: d.file_id }
     })
   }
-  if (!changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
+  if (!changes.set_score_source && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
   const result = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes }
   if (new TextEncoder().encode(JSON.stringify(result)).length > 1024 * 1024) fail('修改超过单次保存大小，请缩短内容。')
   return result
@@ -75,12 +83,19 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
   if (project.project_id !== request.project_id) fail('保存回读项目不匹配。')
   if (request.changes.set_metadata && project.manifest.name !== request.changes.set_metadata.name) fail('名称保存回读不匹配。')
   const edit = request.changes.set_drama_text
-  if (edit) {
+  const source = request.changes.set_score_source
+  if (edit || source) {
     const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
     if (!doc || project.parent_revision_id !== request.expected_revision_id) fail('保存回读的修订与原稿不匹配。')
     const body = parseProjectContent((await document(doc!.file_id)).text, project).ai_short_drama
     if (!body)fail('保存回读的对象或正文不匹配。')
-    if(edit.kind==='score'){
+    if(source){
+      const cues = body!.globals.filter(g => g.kind==='music' && g.key===source.key)
+      const pinned = cues[0]?.music_source
+      if (cues.length!==1 || pinned?.project_id!==source.project_id || pinned.revision_id!==source.revision_id ||
+          pinned.song_key!==source.song_key) fail('配乐来源回读不一致。')
+    }else if(!edit) throw Error('没有可核对的修改。')
+    else if(edit.kind==='score'){
       const cue=body!.globals.filter(g=>g.kind==='music' && g.key===edit.key)
       const uses=body!.usages.filter(u=>u.global_key===edit.key)
       const scope=uses[0]?.target
@@ -149,7 +164,8 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (accessStatus(response) || accessStatus(response.data)) throw denied()
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
-        if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' && record?.request.changes.set_drama_text) {
+        if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' &&
+            (record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
           const error = new Error('未查到原提交，可使用相同的提交编号重试。')
           error.name = 'EditNotReceived'
           throw error

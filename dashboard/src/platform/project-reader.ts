@@ -101,8 +101,8 @@ export class ProjectReader {
     return this.downloads.get(id)!
   }
   // Every explicit export needs a current grant, even after previewing.
-  async downloadOriginal(id: string): Promise<Download> {
-    return this.reads.run(() => this.describeOriginal(id, true), 0)
+  async downloadOriginal(id: string, signal?: AbortSignal): Promise<Download> {
+    return this.reads.run(() => this.describeOriginal(id, true), 0, () => !signal?.aborted)
   }
   private async describeOriginal(id: string, fresh = false): Promise<Download> {
     const file = this.file(id)

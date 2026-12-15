@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readProduction, episodeProgress, workTarget } from '../src/platform/production-board.ts'
+import { readProduction, episodeProgress, workLabel, workTarget } from '../src/platform/production-board.ts'
 import { dramaHref, parseDramaPath, dramaBreadcrumb } from '../src/platform/drama-route.ts'
 const id = '019abcde-0000-7000-8000-000000000001'
 const work = {task_id:'job',kind:'crew',phase:'working',brief:'镜头',input_count:1,input_revision_id:'revision',target_key:'sh',target_kind:'shot'}
 const ep = {key:'ep',title:'开场',scenes:[{key:'sc',title:'客厅',shots:[{key:'sh',title:'开门',image_file_id:'still',result_file_ids:['candidate']}]}]}
+test('task summaries name a stage once and retain distinct specialist names',()=>{
+ const row={...work,generation:'current'}
+ assert.equal(workLabel({...row,stage:'editing',specialists:['editing']}),'剪辑')
+ assert.equal(workLabel({...row,stage:'shooting',specialists:['camera','shot','lighting']}),'拍摄 · 摄影 · 灯光')
+ assert.equal(workLabel({...row,specialists:['editing']}),'剪辑')
+})
 test('biography has an independent script location and stable breadcrumb',()=>{
  const path='/ai_short_drama/'+id+'/script/character/hero'
  const view=parseDramaPath(path)!

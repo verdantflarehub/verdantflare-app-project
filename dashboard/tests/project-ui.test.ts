@@ -26,10 +26,10 @@ export function dramaReader() {
 test('video overview and standalone detail render the approved hierarchy with honest missing media', async () => {
   const render = renderer(), reader = videoReader()
   const overview = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' })
-  assert(overview.indexOf('成片预览') < overview.indexOf('short-video-boards'))
+  assert.doesNotMatch(overview,/成片预览/)
   assert.match(overview, /<ol[^>]*short-video-board-grid/)
   assert.match(overview, /item=a/)
-  assert.match(overview, /01/); assert.match(overview, /5 秒/); assert.match(overview, /未添加视频/)
+  assert.match(overview, /01/); assert.match(overview, /5 秒/); assert.match(await render.render('components/video/ShortVideoProject.vue',{reader,tab:'delivery'}), /未添加视频/)
   const detail = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' }, '/projects?item=a')
   assert(detail.indexOf('概述') < detail.indexOf('参考图'))
   assert(detail.indexOf('参考图') < detail.indexOf('提示词'))
@@ -54,7 +54,7 @@ test('video cast separates lead and supporting roles and pins character navigati
   const local = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'cast' }, '/projects?item=partner')
   assert.match(local, /尚未关联来源角色项目/)
   const empty = await render.render('components/video/ShortVideoProject.vue', { reader: videoReader(true), tab: 'cast' })
-  assert.match(empty, /未添加主角/); assert.match(empty, /未添加配角/)
+  assert.doesNotMatch(empty,/未添加主角|未添加配角/); assert.match(empty,/0 位角色/)
 })
 
 test('drama missing deep links stay recoverable and material detail returns to its own category', async () => {
@@ -171,7 +171,7 @@ test('common lists and object details use the fixed manifest and reject absent r
   assert.match(run, /制作进度/)
   assert.match(run, /视频制作/)
   const reference = await render.render('components/ProjectShared.vue', { reader, tab: 'references' }, `/projects?reference=${id(50)}:${id(51)}:${encodeURIComponent('角色身份')}`)
-  assert.match(reference, /角色身份/); assert(reference.includes(id(51)))
+  assert.match(reference, /角色身份/); assert.match(reference,/打开来源详情/); assert(!reference.replace(/<[^>]+>/g,'').includes(id(51)))
   const missingReference = await render.render('components/ProjectShared.vue', { reader, tab: 'references' }, '/projects?reference=missing')
   assert.match(missingReference, /资产引用不在当前修订/)
 })
@@ -256,18 +256,19 @@ test('full-film selector defaults to current with only one centered preview', as
     { key: 'v3', title: '第三版粗剪', overview: '带旁白', duration_seconds: 120, result_file_ids: [id(10)] },
     { key: 'v2', title: '第二版粗剪', overview: '舞台结尾', duration_seconds: 120, result_file_ids: [id(11)] },
   ]
-  const html = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' })
-  for (const title of ['第三版粗剪', '第二版粗剪']) assert(html.indexOf(title) < html.indexOf('short-video-boards'))
+  const html = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'delivery' })
+  for (const title of ['第三版粗剪', '第二版粗剪']) assert(html.includes(title))
+  assert.doesNotMatch(html,/short-video-boards/)
   assert.match(html, /选择版本/); assert.match(html, /preview-stage/)
   assert.match(html, /当前版本/); assert.match(html, /舞台结尾/)
   assert.doesNotMatch(html, /带旁白/)
   assert.equal((html.match(/播放视频/g) || []).length, 1)
   reader.content.video.output_file_id = id(12)
-  const unmatched = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' })
+  const unmatched = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'delivery' })
   assert.equal((unmatched.match(/播放视频/g) || []).length, 1)
   assert.match(unmatched, /aria-label="当前版本"/)
   reader.content.video.output_file_id = null
-  const first = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' })
+  const first = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'delivery' })
   assert.match(first, /带旁白/); assert.doesNotMatch(first, /舞台结尾/)
   assert.equal((first.match(/播放视频/g) || []).length, 1)
 })
@@ -277,6 +278,7 @@ test('SSR renders image placeholders and auxiliary file entries without download
   const reader = { ...base,
     file: (fileId: string) => ({ file_id: fileId, path: 'files/bath.png', content_ref: base.project.manifest.files[0].content_ref }),
     download: async () => { calls.push('download'); throw new Error('unexpected') },
+    downloadOriginal: async () => { calls.push('export'); throw new Error('unexpected') },
     thumbnail: async () => { calls.push('thumbnail'); return 'blob:thumb' },
     media: async () => { calls.push('original'); return 'blob:original' },
   }
@@ -284,7 +286,8 @@ test('SSR renders image placeholders and auxiliary file entries without download
   assert.deepEqual(calls, []); assert.doesNotMatch(html, /blob:thumb|blob:original/)
   reader.file = fileId => ({ file_id: fileId, path: 'files/scene.exr', content_ref: base.project.manifest.files[0].content_ref })
   const file = await render.render('components/drama/DramaFile.vue', { reader, fileId: id(10), label: '源工程', thumbnail: true })
-  assert.deepEqual(calls, []); assert.match(file, /准备下载/)
+  assert.deepEqual(calls, []); assert.match(file, /下载原件/)
+  assert.doesNotMatch(file, /准备下载|href=/)
 })
 
 test('drama production view renders 16:9 storyboard wall, 4-tier camera previs fallback, single-line 36px toolbar and scene filter', async () => {
@@ -367,7 +370,7 @@ test('drama production view renders 16:9 storyboard wall, 4-tier camera previs f
   }]
   const locListHtml = await render.render('components/drama/ShortDramaProject.vue', { reader: mediaReader, tab: 'location' }, `/ai_short_drama/${id(1)}/materials/location`)
   assert.match(locListHtml, /<span aria-current="page"[^>]*>场景<\/span>/)
-  assert.match(locListHtml, /href="\/ai_short_drama"[^>]*>短剧制作<\/a>/)
+  assert.match(locListHtml, /href="\/ai_short_drama"[^>]*>影视剧制作<\/a>/)
   assert.doesNotMatch(locListHtml, />剧本<\/a>|<span>\/<\/span><a[^>]*>素材<\/a>|version=whitebox_v5/)
 })
 
@@ -472,7 +475,7 @@ test('location and setup details enforce single h1 ownership, 7-level setup brea
   )
   assert.equal((setupDetailHtml.match(/<h1\b/g) || []).length, 1)
   assert.match(setupDetailHtml, /<h1[^>]*>\s*S03 · 广场比武\s*<\/h1>/)
-  for (const crumb of ['项目管理', '短剧制作', '短剧页面测试', '场景', location.name, '白昼·完整片场', 'S03 · 广场比武']) {
+  for (const crumb of ['项目管理', '影视剧制作', '短剧页面测试', '场景', location.name, '白昼·完整片场', 'S03 · 广场比武']) {
     assert(setupDetailHtml.includes(crumb), `expected 7-level setup breadcrumb segment: ${crumb}`)
   }
 
@@ -638,16 +641,20 @@ test('explicit original export checks the current file and ignores a late respon
   t.after(()=>{if(saved)Object.defineProperty(globalThis,k,saved);else Reflect.deleteProperty(globalThis,k)})
  }
  const descriptor={content_path:'/studio/media/'+'a'.repeat(64)+'/'+'b'.repeat(64)+'/original-v1'}
- let resolve!:()=>void
+ let resolve!:()=>void, resolveHidden!:()=>void
  const wait=new Promise<void>(done=>{resolve=done})
+ const hidden=new Promise<void>(done=>{resolveHidden=done})
  let count=0
  Object.assign(reader,{file:()=>file,downloadOriginal:async(id:string)=>{
   assert.equal(id,file.file_id)
   count++
   if(count===2)await wait
+  if(count===3)await hidden
+  if(count===4)throw Object.assign(Error(),{status:403})
   return descriptor
  }})
- const page=await renderer().mount('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery/'+key)
+ const view=renderer()
+ const page=await view.mount('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery/'+key)
  try{
   await page.click('download-original')
   assert.deepEqual(clicks,[name])
@@ -657,7 +664,18 @@ test('explicit original export checks the current file and ignores a late respon
   await page.settle()
   assert.equal(count,2)
   assert.deepEqual(clicks,[name])
- }finally{resolve();page.unmount()}
+  await page.navigate('/ai_short_drama/'+reader.projectID+'/delivery/'+key)
+  await page.click('download-original')
+  view.lifecycle('hidden')
+  view.lifecycle('active')
+  resolveHidden()
+  await page.settle()
+  assert.deepEqual(clicks,[name])
+  await page.click('download-original')
+  assert.match(page.html(),/权限/)
+  assert.deepEqual(clicks,[name])
+  assert.equal(count,4)
+ }finally{resolve();resolveHidden();page.unmount()}
 })
 
 test('original manuscript opens its own local editor from the expanded script and respects read-only access',async t=>{
@@ -810,17 +828,17 @@ test('approved production navigation opens eight distinct stages and preserves a
   const base='/ai_short_drama/'+reader.projectID
   const render=(url:string)=>view.render('pages/ProjectBrowser.vue',{testReader:reader},url)
   const page=await render(base)
-  const nav=page.split('aria-label="短剧制作阶段"')[1].split('</nav>')[0]
+  const nav=page.split('aria-label="影视剧制作阶段"')[1].split('</nav>')[0]
   const paths=Array.from(nav.matchAll(/href="([^"]+)"/g),m=>m[1])
   assert.equal(new Set(paths).size,8)
   assert.equal((nav.match(/<svg/g)||[]).length,8)
   for(const path of paths) {
     const stage=await render(path)
-    const current=stage.split('aria-label="短剧制作阶段"')[1].split('</nav>')[0]
+    const current=stage.split('aria-label="影视剧制作阶段"')[1].split('</nav>')[0]
     assert.equal((current.match(/aria-current="step"/g)||[]).length,1)
     if(path!==base)assert.ok(stage.includes('href="'+base+'"'))
     if(path.endsWith('/editing'))assert.match(stage,/剪辑表与后期工程/)
-    if(path.endsWith('/delivery'))assert.match(stage,/文件.*运行.*资产引用/s)
+    if(path.endsWith('/delivery')){assert.match(stage,/文件/);assert.doesNotMatch(stage,/>运行<|>资产引用</)}
     if(path.endsWith('/script/body'))assert.match(stage,/人物小传/)
     if(path.endsWith('/materials/character')) {
       assert.match(stage,/服装造型.*道具.*场景.*声音/s)
@@ -853,4 +871,78 @@ test('empty drama cast never requests the shared character catalogue',async()=>{
   const page=await view.render('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+reader.projectID+'/materials/character')
   assert.doesNotMatch(page,/character-designs|已有角色设计|MCP 对话|open-score/)
   assert.ok(!calls.includes('project.list'))
+})
+
+test('large file lists search all paths and purposes without rendering every row', async () => {
+  const render = renderer(), reader = dramaReader()
+  const original = reader.project.manifest.files[0]
+  reader.project.manifest.files = Array.from({length:121},(_,i)=>({
+    ...original,file_id:id(1000+i),path:'source/'+i+'.md',role:i===120?'character_bio':'review'
+  }))
+  const base='/ai_short_drama/'+id(1)+'/files'
+  const first = await render.render('components/ProjectShared.vue',{reader,tab:'files'},base)
+  assert.match(first,/60 \/ 121/); assert.match(first,/审核记录/);assert.match(first,/显示更多文件/)
+  assert.doesNotMatch(first,/source\/60.md|>review</)
+  const more=await render.render('components/ProjectShared.vue',{reader,tab:'files'},base+'?shown=120')
+  assert.match(more,/source\/119.md/);assert.doesNotMatch(more,/source\/120.md/)
+  const last=await render.render('components/ProjectShared.vue',{reader,tab:'files'},base+'?q='+encodeURIComponent('小传'))
+  assert.match(last,/人物小传/); assert.match(last,/source\/120.md/)
+  assert.doesNotMatch(last,/character_bio|显示更多文件|source\/0.md/)
+})
+
+test('PhotoCraft outputs share a group across filters and keep internal paths out of the list', async () => {
+  const render = renderer(), reader = dramaReader()
+  const original = reader.project.manifest.files[0]
+  const a = 'photocraft/pcop_' + 'a'.repeat(19) + '/'
+  const b = 'photocraft/pcop_' + 'b'.repeat(19) + '/'
+  reader.project.manifest.files = [a+'result.png', b+'result.psd',a+'comparison_ab.png',a+'result.psd',
+    'other/result.psd', a+'other.png', 'photocraft/pcop_short/result.psd'].map((path,i)=>({
+      ...original,file_id:id(1000+i),path,role:'asset'
+    }))
+  const files = (q: string) => render.render('components/ProjectShared.vue',{reader,tab:'files'},
+    '/ai_short_drama/'+id(1)+'/files?q='+encodeURIComponent(q))
+  const list = await files('图像后期')
+  assert.match(list,/第 1 组 · 效果图/)
+  assert.match(list,/第 1 组 · 前后对比/)
+  assert.match(list,/第 2 组 · 分层工程/)
+  assert.doesNotMatch(list,/pcop_|other.png|other\/result.psd/)
+  assert.match(list,/4 \/ 4/)
+  const psd = await files('分层工程')
+  assert.match(psd,/2 \/ 2/)
+  assert.match(psd,/第 2 组 · 分层工程/)
+  assert.match(psd,/第 1 组 · 分层工程/)
+  assert.match(psd,/result.psd/)
+  assert.match(await files(b),/第 2 组 · 分层工程/)
+  assert.match(await files('other'),/2 \/ 2/)
+  assert.match(await files('short'),/制作素材/)
+})
+
+test('speech labels distinguish complete takes by episode and keep ambiguous files searchable',async()=>{
+  const render=renderer(),reader=dramaReader(),source=reader.project.manifest.files[0]
+  let n=0
+  function take(dir:string,legacy=false) {
+    return ['original.wav','editing.wav','report.json','generation.json'].map((name,i)=>({
+      ...source,file_id:id(2000+n++),path:dir+'/'+name,
+      role:legacy?'reference':['audio','audio','report','metadata'][i]
+    }))
+  }
+  const a='episodes/E01/production-v3/audio/takes/'
+  const b='episodes/E02/production-v1/model-motion-v2/'
+  const ambiguous=take(a+'duplicate'),bad=take(a+'wrong')
+  bad[2].role='script'
+  reader.project.manifest.files=[...take(a+'take-one'),...take(a+'partial').slice(0,3),
+    ...take(b+'voice-validation-v1/take-one',true),...take(a+'take-two',true),...take('outside/take'),
+    ...ambiguous,{...ambiguous[1],file_id:id(3000)},...bad]
+  const files=(q:string)=>render.render('components/ProjectShared.vue',{reader,tab:'files'},
+    '/ai_short_drama/'+id(1)+'/files?q='+encodeURIComponent(q))
+  const editing=await files('剪辑副本')
+  assert.match(editing,/3 \/ 3/)
+  for(const label of ['第 1 集 · 第 1 组','第 1 集 · 第 2 组','第 2 集 · 第 1 组'])
+    assert.ok(editing.includes(label+' · 剪辑副本'))
+  assert.doesNotMatch(editing,/take-one|take-two|outside|wrong|duplicate|partial/)
+  assert.match(await files('take-two'),/第 1 集 · 第 2 组 · 配音原声/)
+  assert.match(await files('editing.wav'),/8 \/ 8/)
+  assert.match(await files('配音报告'),/3 \/ 3/)
+  assert.match(await files('生成记录'),/3 \/ 3/)
+  assert.match(await files('partial'),/partial\/editing.wav/)
 })

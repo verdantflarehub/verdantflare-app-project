@@ -28,6 +28,13 @@ func initial(r CreateRequest, projectID string) (preparePlan, error) {
 		kind = "text/plain"
 	}
 	m := Manifest{SchemaVersion: 1, Kind: "project", ProjectID: projectID, Name: r.Name, Category: r.Category, Status: "draft", EntryDocumentID: entryID, Files: []File{{ID: entryID, Path: r.EntryPath, Role: "review"}}, Selections: []Selection{}, AssetRefs: []AssetRef{}, RunRefs: []RunRef{}, DomainDocuments: []DomainDocument{}}
+	if r.ProductionFormat != "" {
+		value, err := json.Marshal(r.ProductionFormat)
+		if err != nil {
+			return preparePlan{}, ErrInvalid
+		}
+		m.Extensions = map[string]json.RawMessage{productionFormatKey: value}
+	}
 	if m.validate(map[string]bool{entryID: true}) != nil {
 		return preparePlan{}, ErrInvalid
 	}
@@ -62,6 +69,15 @@ func changedWithInlineLimit(previous Manifest, r CommitRequest, inlineLimit int)
 		}
 		if json.Unmarshal(raw, &m) != nil {
 			return preparePlan{}, ErrInvalid
+		}
+		// Older clients omit extension keys on full-manifest saves.
+		if value, ok := previous.Extensions[productionFormatKey]; ok && m.Category == previous.Category {
+			if m.Extensions == nil {
+				m.Extensions = map[string]json.RawMessage{}
+			}
+			if _, provided := m.Extensions[productionFormatKey]; !provided {
+				m.Extensions[productionFormatKey] = value
+			}
 		}
 		// New IDs in a complete client manifest are local placeholders. Allocate
 		// stable server IDs and rewrite all references in this preparation plan.

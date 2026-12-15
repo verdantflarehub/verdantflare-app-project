@@ -1,11 +1,16 @@
+import { runProvider } from './production-runs.ts'
 import { canonicalDramaRoute } from './drama-route.ts'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const projectCategories = new Set(['image', 'character', 'music', 'video', 'ai_short_drama', 'creative_video'])
 type Domain = 'project' | 'world'
 export interface AppTarget { appId: Domain | 'image-mcp' | 'video-mcp'; path: string }
 export function nativeRunTarget(service: string, run: string): AppTarget | null {
-  if (!['image', 'video'].includes(service) || !/^[a-zA-Z0-9_-]{1,256}$/.test(run)) return null
-  return { appId: service === 'image' ? 'image-mcp' : 'video-mcp', path: '/dashboard/tasks/' + run }
+  // The engine's operation key is accepted by video.status, but it isn't
+  // a Video dashboard task. Its own console doesn't support detail links.
+  if (service === 'video-engine-cluster') return null
+  const provider = runProvider(service)
+  if (!['image', 'video'].includes(provider) || !/^[a-zA-Z0-9_-]{1,256}$/.test(run)) return null
+  return { appId: provider === 'image' ? 'image-mcp' : 'video-mcp', path: '/dashboard/tasks/' + run }
 }
 const invalid = (): never => { throw new Error('应用地址无效。') }
 function parsed(path: string): URL {

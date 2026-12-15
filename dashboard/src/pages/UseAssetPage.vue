@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useHost } from '../platform/host'
 import { createAssetImport, importError, type ImportProject, type ImportRecord, type ImportResult, type ImportState, type ImportTarget } from '../platform/asset-import'
-import { isProjectID } from '../platform/project-reader'
+import { projectCategories } from '../platform/project-management'
+import { sourceTargets } from '../platform/material-source'
+import { isProjectID, ProjectReader } from '../platform/project-reader'
 import { projectTarget, worldTarget } from '../platform/route-links'
 
 const route = useRoute(), router = useRouter(), { appSDK, dashboardHost } = useHost()
@@ -16,7 +18,18 @@ const busy = ref(false), error = ref(''), hidden = ref(false), ready = ref(false
 let alive = true, generation = 0, scroll = 0
 let navigationRequest: AbortController | undefined
 const short = (v: string) => v.slice(0, 8) + '…'
-const existing = computed(() => target.value?.asset_refs.filter(ref => ref.asset_id === asset.value && ref.purpose === purpose.value.trim()) || [])
+const selectedObject=ref('')
+const targets=ref<ReturnType<typeof sourceTargets>>([])
+let activeReader:ProjectReader|undefined
+function clearTargets(){
+  activeReader?.dispose()
+  activeReader=undefined
+  targets.value=[]
+  selectedObject.value=''
+}
+onBeforeUnmount(clearTargets)
+watch(target, value=>{if(!value)clearTargets()})
+const existing = computed(() => target.value?.asset_refs.filter(ref => ref.asset_id === asset.value && ref.target === (selectedObject.value||undefined) && ref.purpose === purpose.value.trim()) || [])
 const stateText: Record<ImportState, string> = { unknown: '结果待确认', preparing: '正在准备，请恢复原提交', committed: '已保存固定引用', conflict: '目标项目修订已变化', failed: '原提交已失败' }
 function sync() { pending.value = client.value?.pending() }
 const current = (c: NonNullable<typeof client.value>) => alive && client.value === c
@@ -28,14 +41,25 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
 }
 function loadMore() { void task(async c => { const data = await c.list(cursor.value); if (!current(c)) return; projects.value = [...new Map([...projects.value, ...data.items].map(p => [p.project_id, p])).values()]; cursor.value = data.next_cursor; ready.value = true }) }
 function selectTarget() {
+  clearTargets()
   target.value = undefined
   if (!chosen.value) return
-  void task(async c => { const value = await c.open(chosen.value); if (current(c)) target.value = value })
+  void task(async c => {
+    const value=await c.open(chosen.value)
+    if(!current(c)||hidden.value||value.project_id!==chosen.value)return
+    const reader=activeReader=new ProjectReader(value.project_id,value.revision_id)
+    try {
+      await reader.load()
+      if(!current(c)||reader!==activeReader||hidden.value)return
+      targets.value=sourceTargets(reader.content,reader.project?.manifest.files||[])
+      target.value=value
+    }finally{reader.dispose()}
+  })
 }
 function confirm() {
   const selected = target.value, use = purpose.value.trim()
   if (!selected || !use || pending.value) return
-  void task(async c => { const journal = await c.begin(selected, use); if (!current(c)) return; pending.value = journal; const value = await c.submit(); if (current(c)) { result.value = value; state.value = 'committed' } })
+  void task(async c => { const journal = await c.begin(selected, use, selectedObject.value||undefined); if (!current(c)) return; pending.value = journal; const value = await c.submit(); if (current(c)) { result.value = value; state.value = 'committed' } })
 }
 function retry() { void task(async c => { const value = await c.submit(); if (current(c)) { result.value = value; state.value = 'committed' } }) }
 function status() { void task(async c => { const next = await c.status(); if (current(c)) { state.value = next.state; result.value = next.result } }) }
@@ -97,9 +121,9 @@ onBeforeUnmount(() => { alive = false; generation++; navigationRequest?.abort();
     </section>
     <section v-else-if="client" class="panel">
       <h2>选择可写项目</h2><p v-if="ready && !projects.length" class="hint">当前身份没有可写项目。请先创建项目或取得项目编辑权限。</p>
-      <label>目标项目<select v-model="chosen" :disabled="busy || hidden" @change="selectTarget"><option value="">请选择项目</option><option v-for="project in projects" :key="project.project_id" :value="project.project_id">{{ project.name }} · {{ project.category }} · {{ short(project.project_id) }}</option></select></label>
+      <label>目标项目<select v-model="chosen" :disabled="busy || hidden" @change="selectTarget"><option value="">请选择项目</option><option v-for="project in projects" :key="project.project_id" :value="project.project_id">{{ project.name }} · {{ projectCategories.find(t=>t.key===project.category)?.label||'工程' }}</option></select></label>
       <button v-if="cursor" class="btn more" :disabled="busy || hidden" @click="loadMore">加载更多项目</button>
-      <template v-if="target"><p class="hint">确认目标：{{ target.name }}。当前修订 <code>{{ target.revision_id }}</code></p><label>引用用途<input v-model="purpose" :disabled="busy || hidden" maxlength="256" placeholder="例如：主角形象、背景音乐"></label><p v-if="existing.length" class="hint">此项目已为相同用途引用该资产。本次将替换为所选固定版本，历史修订保持原引用。</p><button class="btn primary confirm" :disabled="busy || hidden || !purpose.trim()" @click="confirm">确认带入并保存项目修订</button></template>
+      <template v-if="target"><p class="hint">确认目标：{{ target.name }}</p><label>用于<select v-model="selectedObject" :disabled="busy||hidden"><option value="">待归属参考</option><option v-for="item in targets" :value="item.key" :key="item.key">{{item.label}}</option></select></label><label>引用用途<input v-model="purpose" :disabled="busy || hidden" maxlength="256" placeholder="例如：主角形象、背景音乐"></label><p v-if="existing.length" class="hint">此项目已为相同用途引用该资产。本次将替换为所选固定版本，历史修订保持原引用。</p><button class="btn primary confirm" :disabled="busy || hidden || !purpose.trim()" @click="confirm">确认带入并保存项目修订</button></template>
       <button v-if="!ready && !busy" class="btn more" :disabled="hidden" @click="loadMore">重新读取项目</button>
     </section>
   </main>

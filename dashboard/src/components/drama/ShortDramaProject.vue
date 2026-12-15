@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import UnassignedSources from "../UnassignedSources.vue"
 import {manuscriptIndex} from '../../platform/manuscript'
+import { followScriptScene } from '../../platform/script-position'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ProjectReader, projectContentView, type DramaGlobal } from '../../platform/project-reader'
@@ -169,6 +171,9 @@ function rememberChapter(key: string, event: Event) {
   try { sessionStorage.setItem(chapterKey(key), chapter.open ? 'open' : 'closed') } catch { /* The browser retains the current fold. */ }
 }
 const readerRoot = ref<HTMLElement>()
+watch([readerRoot, () => route.fullPath, visibleEpisodes], ([root], _, cleanup) => {
+  if (root && !q('scene')) cleanup(followScriptScene(root))
+}, { flush: 'post' })
 function jumpScene(ep: string, sceneKey: string) {
   const target = Array.from(readerRoot.value?.querySelectorAll<HTMLElement>('[data-scene]') || [])
     .find(node => node.dataset.episode === ep && node.dataset.scene === sceneKey)
@@ -355,15 +360,16 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <template v-else-if="tab === 'materials' || tab === 'script'">
+      <UnassignedSources v-if="tab==='materials' && !material" :reader="reader" :to="link({tab:'references'})"/>
         <template v-if="tab === 'script' && activeKind === 'script'">
           <p v-if="q('episode') && !episode || q('scene') && !scene" class="empty">{{ q('scene') ? '当前修订没有此剧本场次。' : '当前修订没有此集。' }}</p>
           <div v-else-if="visibleEpisodes.length" ref="readerRoot" class="script-room">
             <nav aria-label="集场目录" class="chapter-index">
               <h2>集场目录</h2>
               <RouterLink v-if="q('episode')" :to="link({ episode: undefined, scene: undefined })">阅读全剧</RouterLink>
-              <details v-for="(ep, i) in visibleEpisodes" :key="ep.key" :open="i === 0">
+              <details v-for="(ep, i) in visibleEpisodes" :key="ep.key" :data-index-episode="ep.key" :open="i === 0">
                 <summary>{{ ep.title }}</summary>
-                <button v-for="(sc, j) in ep.scenes" :key="sc.key" :aria-current="sc.key === q('scene') ? 'location' : undefined"
+                <button v-for="(sc, j) in ep.scenes" :key="sc.key" :data-index-scene="sc.key" :aria-current="sc.key === q('scene') ? 'location' : undefined"
                   @click="q('scene') && q('scene') !== sc.key ? router.push(link({ episode: ep.key, scene: sc.key })) : jumpScene(ep.key, sc.key)">
                   {{ j + 1 }}　{{ sc.title }}
                 </button>
@@ -498,8 +504,8 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
                 <DramaCharacterSourceCard v-else-if="g.kind === 'character' && g.character_source" :source="g.character_source" :can-edit="false" compact />
                 <span v-else class="material-empty-icon">{{ ({ character: '人', wardrobe: '衣', prop: '物', location: '景', sound: '♪', music: '♫' } as Record<string, string>)[g.kind] }}</span>
                 <div v-if="g.kind === 'location'" class="location-card-badges" data-testid="location-card-badges">
-                  <span class="loc-badge source" :class="{ world: Boolean(g.asset_id) }" data-testid="location-source-badge">
-                    {{ g.asset_id ? `世界 · ${g.asset_version_id?.slice(0, 8) || '固定空景'}` : '项目自建' }}
+                  <span v-if="g.asset_id && g.asset_version_id" class="loc-badge source world" data-testid="location-source-badge">
+                    数字世界
                   </span>
                   <span class="loc-badge setups" data-testid="location-setup-count-badge">
                     戏份 {{ g.setups?.length || 0 }}

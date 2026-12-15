@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {renderer} from './vue-render.ts'
-import {verifyEditReadback} from '../src/platform/project-edit.ts'
+import {contentChanges,orderedEdit,verifyEditReadback} from '../src/platform/project-edit.ts'
 import {orderedDramaEdit} from '../src/platform/drama-edit.ts'
 const id=(n:number)=>'01900000-0000-7000-8000-'+String(n).padStart(12,'0')
 const project_id=id(1),revision_id=id(2),commit_id=id(3)
@@ -12,6 +12,30 @@ const episode={key:'one',title:'第一集',scenes:[{key:'door',title:'门前'}]}
 const drama={episodes:[episode],globals:[],usages:[]}
 const reader={project,content:{ai_short_drama:drama}}
 const path='components/drama/ScoreStart.vue'
+test('link a fixed song without serializing the drama and verify the exact cue on readback',async()=>{
+ const root=process.env.VERDANTFLARE_DESIGN_ROOT||'../..'
+ const raw=JSON.parse(readFileSync(resolve(root,'docs/design/contracts/drafts/examples/ai-short-drama-globals.json'),'utf8'))
+ raw.overview='x'.repeat(1024*1024)
+ const song={project_id:id(60),revision_id:id(61),song_key:'outro'}
+ const cue={kind:'music',key:'end',name:'片尾',music_source:song,file_ids:[],reference_file_ids:[],definition_refs:[],input_global_keys:[],states:[],versions:[],selected_versions:[],generation_record_file_ids:[],review:{state:'unreviewed'},definition_review:{state:'unreviewed'}}
+ raw.ai_short_drama.globals.push(cue,{...cue,key:'another',music_source:null})
+ const base={project_id,expected_revision_id:revision_id,commit_id}
+ const serialized=contentChanges(project,JSON.stringify(raw))
+ assert.throws(()=>orderedEdit({...base,changes:serialized}),/超过单次保存/)
+ const link={key:'end',...song}
+ const req=orderedEdit({...base,changes:{set_score_source:link}})
+ assert.ok(JSON.stringify(req).length<512)
+ assert.throws(()=>orderedEdit({...base,changes:{...serialized,set_score_source:link}}))
+ for(const wrong of [{project_id},{song_key:''},{revision_id:'head'}]){
+   assert.throws(()=>orderedEdit({...base,changes:{set_score_source:{...link,...wrong}}}))
+ }
+ const verify=()=>verifyEditReadback(req,{...project,revision_id:id(50),parent_revision_id:revision_id},async()=>({text:JSON.stringify(raw)}))
+ await verify()
+ for(const wrong of [{project_id:id(65)},{revision_id:id(66)},{song_key:'intro'}]){
+   cue.music_source={...song,...wrong}
+   await assert.rejects(verify,/配乐来源回读不一致/)
+ }
+})
 test('global score entry requests existing writable dramas only and links without creating a project',async t=>{
  const requests:any[]=[]
  const view=renderer({read:async(name,args)=>{

@@ -26,8 +26,8 @@ const groups:Record<string,string[][]>={
   script:[['script','全剧剧本'],['bio','人物小传']],
   materials:[['character','人物'],['wardrobe','服装造型'],['prop','道具'],['location','场景'],['sound','声音']],
   editing:[['editing','剪辑与后期'],['music','项目配乐']],
-  quality:[['quality','镜头选用'],['continuity','逐镜连续性']],
-  delivery:[['delivery','成果与交付'],['files','文件'],['runs','运行'],['references','资产引用']]
+  quality:[['quality','镜头选用'],['continuity','镜头衔接']],
+  delivery:[['delivery','成果与交付'],['files','文件'],]
 }
 const current=computed(()=>props.location.tab==='script'&&props.location.kind==='character'?'bio':
   props.location.tab==='production'?stage.value:props.location.tab)
@@ -40,7 +40,7 @@ function path(key:string,tab=key) {
 }
 </script>
 <template>
-  <nav class="stages" aria-label="短剧制作阶段">
+  <nav class="stages" aria-label="影视剧制作阶段">
     <RouterLink v-for="[key,name,icon,tab] in stages" :key="key" :to="path(key,tab)"
         :aria-current="stage===key?'step':undefined">
       <DramaIcon :kind="icon"/>{{name}}

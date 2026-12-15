@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {seasonOf,episodeMatches} from '../../platform/work-structure'
 import {serviceLabel,shotRunLink} from '../../platform/production-runs'
 import {useProductionWatch} from '../../platform/production-watch'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -13,13 +14,18 @@ import type { DramaBody } from '../../platform/drama-edit'
 const refreshProject=ref(false)
 const emit=defineEmits<{refresh:[]}>()
 const props = defineProps<{
-  reader:ProjectReader; body: DramaBody; files: ProjectFile[]; projectId: string; revision: string; authorized: boolean
+  single?:boolean; reader:ProjectReader; body: DramaBody; files: ProjectFile[]; projectId: string; revision: string; authorized: boolean
   link: (change:Record<string,string|undefined>)=>RouteLocationRaw
 }>()
 const split = ref(false), rows = ref<WorkItem[]>([]), error = ref(''), busy = ref(false)
 const phases:Record<string,string> = {assigned:'待接单',working:'进行中',waiting_human:'待人工处理',waiting_external:'等待服务结果',selected:'已采用',cancelled:'已取消',submitted:'已提交'}
 const outputs=computed(()=>importedOutputs(props.body.deliverables,props.files))
 const episodes = computed(()=>props.body.episodes.map(ep=>({ep,...episodeProgress(ep,outputs.value)})))
+const season=ref(''), search=ref('')
+const seasons=computed(()=>Array.from(new Set(episodes.value.map(e=>seasonOf(e.ep.title)).filter(Boolean))))
+const visibleEpisodes=computed(()=>episodes.value.filter(({ep},i)=>
+  (!season.value || seasonOf(ep.title)===season.value) && episodeMatches(ep.title,i,search.value)))
+watch([season,search],()=>{if(selectedEpisode.value&&!visibleEpisodes.value.some(e=>e.ep.key===selectedEpisode.value))filterEpisode('')})
 const work = computed(()=>currentWork(props.body.episodes, rows.value,props.files,props.revision))
 const selectedEpisode=ref(''),selectedTask=ref('')
 const scope=computed(()=>split.value && selectedEpisode.value ? work.value.filter(w=>w.target?.episode===selectedEpisode.value):work.value)
@@ -45,6 +51,10 @@ const counts = computed(() => {
   return result
 })
 const matrix=computed(()=>productionMatrix(scope.value.map(w=>w.row)))
+const locations=computed(()=>new Map(scope.value.map(({row,target})=>[row.task_id,target?.label])))
+function pointLabel(row:WorkItem) {
+  return [phase(row),locations.value.get(row.task_id),row.brief].filter(Boolean).join(' · ')
+}
 const shown=computed(()=>selectedTask.value?scope.value.filter(w=>w.row.task_id===selectedTask.value):scope.value)
 const {appSDK}=useHost()
 const identity=appSDK.context.get()
@@ -78,7 +88,7 @@ function restore() {
     try {
       const saved=JSON.parse(window.sessionStorage.getItem(storageKey.value)||'null')
       if(saved){
-        split.value=saved.split===true
+        split.value=!props.single && saved.split===true
         selectedEpisode.value=props.body.episodes.some(e=>e.key===saved.episode)?saved.episode:''
         if (!split.value || !saved.episode || selectedEpisode.value) {
           const hit=scope.value.find(w=>w.row.task_id===saved.task && w.row.generation && w.row.generation===saved.generation)
@@ -97,13 +107,13 @@ function phase(row:WorkItem){
 const stages = computed(()=>{
   const sum=(key:'total'|'selected'|'frames'|'film'|'edit')=>episodes.value.reduce((n,e)=>n+Number(e[key]),0)
   return [
-    ['script',episodes.value.length+' 集','script'],
+    ['script',props.single?(props.body.script_file_id||episodes.value.some(e=>e.ep.script_file_id)?'已有原稿':'待补充'):episodes.value.length+' 集','script'],
     ['preparation',props.body.globals.filter(g=>g.kind!=='script'&&(g.file_ids.length||g.selected_versions.length)).length+' 项','character'],
     ['storyboard',sum('frames')+' 镜','production'],
     ['shooting',sum('total')+' 镜计划','production'],
     ['quality',sum('selected')+' 镜选用','production'],
-    ['editing',sum('edit')+' 集','production'],
-    ['delivery',sum('film')+' 集成片','delivery']
+    ['editing',sum('edit')+(props.single?' 份':' 集'),'production'],
+    ['delivery',sum('film')+(props.single?' 部成片':' 集成片'),'delivery']
   ]
 })
 let sequence=0
@@ -165,7 +175,7 @@ onBeforeUnmount(()=>{ ++sequence })
 <template>
   <section class="board" aria-label="项目全景">
     <header><h2>项目全景</h2>
-      <button :aria-pressed="!split" @click="changeTab(false)">全剧</button><button data-testid="episode-tab" :aria-pressed="split" @click="changeTab(true)">分集进度</button>
+      <template v-if="!single"><button :aria-pressed="!split" @click="changeTab(false)">全剧</button><button data-testid="episode-tab" :aria-pressed="split" @click="changeTab(true)">分集进度</button></template>
       <span v-if="authorized && !error && (!busy || rows.length)">{{ counts.working }} 项进行中<template v-if="counts.review"> · {{counts.review}} 项待决定</template><template v-if="counts.human"> · {{counts.human}} 项待人工处理</template><template v-if="counts.external"> · {{counts.external}} 项等待服务结果</template><template v-if="counts.overdue"> · {{counts.overdue}} 项等待超时</template></span>
     </header>
     <div v-if="!split" class="track">
@@ -174,7 +184,10 @@ onBeforeUnmount(()=>{ ++sequence })
       </RouterLink>
     </div>
     <div v-else class="episodes">
-      <div class="episode-row" v-for="e in episodes" :key="e.ep.key">
+      <select v-if="seasons.length" v-model="season" aria-label="选择季"><option value="">全部季</option><option v-for="name in seasons" :key="name">{{name}}</option></select>
+      <input v-if="episodes.length>10" v-model="search" type="search" aria-label="搜索集数或名称" placeholder="集数或名称" />
+      <p v-if="!visibleEpisodes.length">没有匹配的剧集</p>
+      <div class="episode-row" v-for="e in visibleEpisodes" :key="e.ep.key">
         <button :data-testid="'episode-'+e.ep.key" :aria-pressed="selectedEpisode===e.ep.key" @click="filterEpisode(e.ep.key)">
         <b>{{ e.ep.title }}</b><span>{{ e.scenes }} 场</span><progress :max="e.total||1" :value="e.selected" aria-label="已选用镜头"></progress>
         <span>{{ e.selected }} / {{ e.total }} 镜</span><span>{{ e.film ? '已有成片' : e.edit ? '已有剪辑' : '尚无成片' }}</span>
@@ -191,8 +204,8 @@ onBeforeUnmount(()=>{ ++sequence })
             <td v-for="role in matrix.roles" :key="role">
               <button v-for="row in matrix.cells.get(k+'/'+role)" :key="row.task_id" class="point"
                 :data-state="phase(row)" :aria-pressed="row.task_id===selectedTask"
-                :title="phase(row)+' · '+row.brief" @click="selectTask(row)">
-                {{phase(row)}}
+                :title="pointLabel(row)" :aria-label="pointLabel(row)" @click="selectTask(row)">
+                {{phase(row)}}<span v-if="locations.get(row.task_id)" class="location">{{locations.get(row.task_id)}}</span>
               </button>
             </td>
           </tr>
@@ -205,7 +218,7 @@ onBeforeUnmount(()=>{ ++sequence })
     <div v-else class="work">
       <details v-for="{row,target,inputs,file} in shown" :key="row.task_id+row.generation" :open="selectedTask===row.task_id">
         <summary data-testid="work-detail" @click.prevent="selectTask(row)"><span :class="{active:row.phase==='working'&&!row.timed_out&&!row.candidate_event_id}">{{phase(row)}}</span>
-          {{ workLabel(row) }} · {{ row.brief }}</summary>
+          {{ workLabel(row) }}<template v-if="target"> · {{target.label}}</template> · {{ row.brief }}</summary>
         <p v-if="row.last_revision_note">上次返修 · {{ row.last_revision_note }} <small v-if="row.last_revision_at">{{new Date(row.last_revision_at).toLocaleString('zh-CN')}}</small></p>
         <p v-if="row.progress">{{ row.progress }}</p>
         <small>{{ row.input_count }} 份输入</small>
@@ -276,6 +289,7 @@ details span,small { margin-right:16px }
 .matrix .occupied th {color:var(--ink);font-weight:600}
 .matrix tbody tr:last-child>* {border-bottom:0}
 .matrix .point {font:inherit;font-size:12px;display:inline-flex;align-items:center;gap:6px;margin:1px 2px;padding:6px 10px;border:0;background:var(--panel);border-radius:7px}
+.point .location {max-width:18ch;overflow:hidden;text-overflow:ellipsis}
 .point::before {content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
 .matrix .point[data-state=进行中] {color:var(--accent);background:var(--accent-soft)}
 .matrix .point:is([data-state=待审核],[data-state=待决定],[data-state=已超时]) {color:var(--amber);background:var(--subtle)}

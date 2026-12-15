@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ProjectReader, type ProjectItem } from '../platform/project-reader'
+import { accessStatus } from '../platform/client'
 import ProjectMedia from './ProjectMedia.vue'
 import { useVisible } from '../platform/visible'
 import { coverFile, defaultCoverPosition, type CoverPosition } from '../platform/cover-position'
 import { dramaPoster, dramaProgress } from '../platform/drama-card'
 import DramaIcon from './drama/DramaIcon.vue'
 const status=ref(''), source=ref('')
+const emit = defineEmits<{
+  access: [item: ProjectItem, rights: Pick<ProjectItem, 'can_write' | 'can_delete'> | 401 | 403]
+}>()
 const props = defineProps<{ project: ProjectItem }>()
 const root = ref<HTMLElement | null>(null), visible = useVisible(root)
 const reader = shallowRef<ProjectReader | null>(null), fileID = ref<string | null>(null)
@@ -23,6 +27,7 @@ watch(() => [visible.value, props.project.project_id, props.project.head_revisio
   try {
     await next.load()
     if (current !== generation) return
+    emit('access', props.project, next.project!)
     if (props.project.category==='ai_short_drama') {
       const project=next.project!
       if (project.manifest.category!==props.project.category || (project.head_revision_id && project.head_revision_id!==project.revision_id)) {
@@ -35,7 +40,10 @@ watch(() => [visible.value, props.project.project_id, props.project.head_revisio
       status.value=dramaProgress(next.content?.ai_short_drama,project.manifest.files)
     } else fileID.value = coverFile(next.content)
     position.value = next.content?.cover_position || defaultCoverPosition()
-  } catch { if (current === generation) { next.dispose(); reader.value = null
+  } catch (cause) { if (current === generation) {
+      const denied = accessStatus(cause)
+      if (denied && !next.project) emit('access', props.project, denied)
+      next.dispose(); reader.value = null
       if (props.project.category==='ai_short_drama') status.value='进度暂不可用'
     } }
 })

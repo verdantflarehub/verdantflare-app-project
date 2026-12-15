@@ -14,7 +14,7 @@ const props = defineProps<{
   ready: boolean
   remove: (item: ProjectItem) => Promise<void>
 }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: [message?:string] }>()
 const { appSDK } = useHost()
 const open = ref(false), text = ref(''), note = ref(''), busy = ref(false)
 const pending = shallowRef<CatalogAction>()
@@ -102,7 +102,7 @@ async function confirm(checkOnly = false) {
     text.value = ''
     recovery.value = undefined
     note.value = op.action === 'delete' ? '已删除《' + item.name + '》，可在已删除项目中恢复。' : '片名已改为《' + op.next + '》。'
-    emit('changed')
+    emit('changed',note.value)
   } catch (error) {
     if (!current()) return
     if (accessStatus(error) || (error instanceof Error && error.name === 'ProjectAccessChanged')) {
@@ -140,7 +140,7 @@ onBeforeUnmount(() => { close(); stop(); identityStop() })
       <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8m-8 4h5"/></svg>
       MCP 对话
     </button>
-    <aside v-if="open" id="drama-catalog-chat" aria-label="全部项目对话" :aria-busy="busy">
+    <aside v-if="open" id="drama-catalog-chat" aria-label="当前作品对话" :aria-busy="busy">
       <div class="row"><strong>短剧制作 · 全部项目</strong><button aria-label="关闭对话" class="btn close" @click="close">×</button></div>
       <p v-if="note" role="status">{{ note }}</p>
       <button v-if="recovery && !pending && ready" type="button" class="btn" :disabled="busy"

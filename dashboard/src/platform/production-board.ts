@@ -179,5 +179,6 @@ export function workMedia(path:string) {
 export function workLabel(item: WorkItem){
   const roles = new Set((item.specialists??[]).filter(k=>Object.hasOwn(specialistNames,k)).map(k=>specialistNames[k]))
   const stage = item.stage && Object.hasOwn(stageNames,item.stage) ? stageNames[item.stage] : ''
+  roles.delete(stage)
   return [stage,...roles].filter(Boolean).join(' · ') || (item.kind==='craft'?'工艺咨询':'制作任务')
 }

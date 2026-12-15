@@ -22,7 +22,7 @@ const kind = computed(() => {
   <details class="project-attachment" @toggle="expanded = ($event.target as HTMLDetailsElement).open">
     <summary :title="file.path">{{ file.path.split('/').slice(-2).join(' / ') }}</summary>
     <div v-if="expanded" class="attachment-content">
-      <DramaDocument v-if="kind === 'document'" :reader="reader" :file-id="fileId" :title="file.path.split('/').pop() || file.path" initially-expanded />
+      <DramaDocument v-if="kind === 'document'" :reader="reader" :file-id="fileId" :title="file.path.split('/').pop() || file.path" initially-expanded external-download />
       <ProjectMedia v-else :reader="reader" :file-id="fileId" :kind="kind" :label="file.path" />
       <ProjectMedia v-if="kind !== 'file'" :reader="reader" :file-id="fileId" kind="file" label="原文件" />
     </div>

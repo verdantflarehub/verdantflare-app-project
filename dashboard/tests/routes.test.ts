@@ -35,11 +35,11 @@ test('legacy bookmarks preserve filters and app route while stripping drama revi
 test('drama breadcrumbs match top-level business tabs, include historical version/package/continuity/shared detail and recall list filters', () => {
   const listView = parseDramaPath(`/ai_short_drama/${a}/materials/location?revision=${b}&q=bath&status=ready`)!
   rememberDramaListContext(listView)
-  assert.deepEqual(dramaBreadcrumb(listView, { work: '密室样片' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '场景'])
+  assert.deepEqual(dramaBreadcrumb(listView, { work: '密室样片' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '场景'])
 
   for (const [kind, label] of [['character', '人物'], ['wardrobe', '服装造型'], ['prop', '道具'], ['location', '场景'], ['sound', '声音']] as const) {
     const kView = parseDramaPath(`/ai_short_drama/${a}/materials/${kind}?revision=${b}`)!
-    assert.deepEqual(dramaBreadcrumb(kView, { work: '密室样片' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', label])
+    assert.deepEqual(dramaBreadcrumb(kView, { work: '密室样片' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', label])
   }
 
   for (const [path, labels] of [['music',['剪辑','项目配乐']]] as const) {
@@ -49,7 +49,7 @@ test('drama breadcrumbs match top-level business tabs, include historical versio
   }
   const detailView = parseDramaPath(`/ai_short_drama/${a}/materials/location/bath/day?revision=${b}&version=v2`)!
   const crumbs = dramaBreadcrumb(detailView, { work: '密室样片', material: '废弃浴室', state: '日景', version: 'V2' })
-  assert.deepEqual(crumbs.map(c => c.label), ['项目管理', '短剧制作', '密室样片', '场景', '废弃浴室', '日景', 'V2'])
+  assert.deepEqual(crumbs.map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '场景', '废弃浴室', '日景', 'V2'])
   assert.equal(crumbs[3].to.query.q, 'bath')
   assert.equal(crumbs[3].to.query.status, 'ready')
   assert.equal(crumbs[4].to.state, undefined)
@@ -58,31 +58,31 @@ test('drama breadcrumbs match top-level business tabs, include historical versio
   assert.equal(setupView.setup, 's03_whip')
   assert.equal(canonicalRoute('project', `/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip?revision=${b}`), `/ai_short_drama/${a}/materials/location/anxi/morning/setups/s03_whip`)
   const setupCrumbs = dramaBreadcrumb(setupView, { work: '张飞鞭督邮', material: '安喜县临河街区', state: '清晨自然光', setup: 'S03 马桩鞭打' })
-  assert.deepEqual(setupCrumbs.map(c => c.label), ['项目管理', '短剧制作', '张飞鞭督邮', '场景', '安喜县临河街区', '清晨自然光', 'S03 马桩鞭打'])
+  assert.deepEqual(setupCrumbs.map(c => c.label), ['项目管理', '影视剧制作', '张飞鞭督邮', '场景', '安喜县临河街区', '清晨自然光', 'S03 马桩鞭打'])
   assert.equal(setupCrumbs[5].to.setup, undefined)
 
   const pkgView = parseDramaPath(`/ai_short_drama/${a}/delivery/trailer/package?revision=${b}`)!
-  assert.deepEqual(dramaBreadcrumb(pkgView, { work: '密室样片', deliverable: '样片预告' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '成果与交付', '样片预告', '交付包'])
+  assert.deepEqual(dramaBreadcrumb(pkgView, { work: '密室样片', deliverable: '样片预告' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '成果与交付', '样片预告', '交付包'])
 
   const contListView = parseDramaPath(`/ai_short_drama/${a}/script/continuity?revision=${b}`)!
-  assert.deepEqual(dramaBreadcrumb(contListView, { work: '密室样片' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '连续性'])
+  assert.deepEqual(dramaBreadcrumb(contListView, { work: '密室样片' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '连续性'])
   const contView = parseDramaPath(`/ai_short_drama/${a}/script/continuity/sh01?revision=${b}`)!
-  assert.deepEqual(dramaBreadcrumb(contView, { work: '密室样片', shot: '镜头一' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '连续性', '镜头一'])
+  assert.deepEqual(dramaBreadcrumb(contView, { work: '密室样片', shot: '镜头一' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '连续性', '镜头一'])
 
   const scriptRootView = parseDramaPath(`/ai_short_drama/${a}/script/body?revision=${b}`)!
-  assert.deepEqual(dramaBreadcrumb(scriptRootView, { work: '密室样片', episode: '第一集' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '剧本正文'])
+  assert.deepEqual(dramaBreadcrumb(scriptRootView, { work: '密室样片', episode: '第一集' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '剧本正文'])
   const scriptSceneView = parseDramaPath(`/ai_short_drama/${a}/script/body/ep01/sc01?revision=${b}`)!
   const scriptSceneCrumbs = dramaBreadcrumb(scriptSceneView, { work: '密室样片', episode: '第一集', scene: '第一场' })
-  assert.deepEqual(scriptSceneCrumbs.map(c => c.label), ['项目管理', '短剧制作', '密室样片', '剧本正文', '第一集', '第一场'])
+  assert.deepEqual(scriptSceneCrumbs.map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '剧本正文', '第一集', '第一场'])
   assert.equal(scriptSceneCrumbs[4].to.scene, undefined)
 
   const prodRootView = parseDramaPath(`/ai_short_drama/${a}/production/shots?revision=${b}`)!
-  assert.deepEqual(dramaBreadcrumb(prodRootView, { work: '密室样片', episode: '第一集' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '镜头制作'])
+  assert.deepEqual(dramaBreadcrumb(prodRootView, { work: '密室样片', episode: '第一集' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '镜头制作'])
   const spacesView = parseDramaPath(`/ai_short_drama/${a}/production/spaces?revision=${b}`)!
-  assert.deepEqual(dramaBreadcrumb(spacesView, { work: '密室样片', episode: '第一集' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '镜头制作', '场景白模与灯光'])
+  assert.deepEqual(dramaBreadcrumb(spacesView, { work: '密室样片', episode: '第一集' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '镜头制作', '场景白模与灯光'])
 
   const filesDetailView = parseDramaPath(`/ai_short_drama/${a}/files?revision=${b}&file=f1`)!
-  assert.deepEqual(dramaBreadcrumb(filesDetailView, { work: '密室样片', detail: 'script.md' }).map(c => c.label), ['项目管理', '短剧制作', '密室样片', '文件', 'script.md'])
+  assert.deepEqual(dramaBreadcrumb(filesDetailView, { work: '密室样片', detail: 'script.md' }).map(c => c.label), ['项目管理', '影视剧制作', '密室样片', '文件', 'script.md'])
 })
 test('short-drama project tabs keep the work instead of falling back to character and omit revision', () => {
   const here = `/ai_short_drama/${a}?revision=${b}`
@@ -112,4 +112,12 @@ test('native runs keep original IDs and only expose verified media task routes',
   assert.deepEqual(nativeRunTarget('video', 'video_task_original'), { appId: 'video-mcp', path: '/dashboard/tasks/video_task_original' })
   assert.deepEqual(nativeRunTarget('image', 'imgtask-original'), { appId: 'image-mcp', path: '/dashboard/tasks/imgtask-original' })
   for (const [service, id] of [['music', 'unknown'], ['video', '../new'], ['image', 'id?submit=true'], ['video', '']]) assert.equal(nativeRunTarget(service, id), null)
+})
+
+test('file detail returns to the filtered batch without leaking its search into the project catalog',()=>{
+  const path='/ai_short_drama/'+a+'/files?file=demo&shown=120&q=sample&fileType=document'
+  const crumbs=dramaBreadcrumb(parseDramaPath(path)!,{detail:'sample'})
+  const files=crumbs.find(item=>item.to.tab==='files')!.to.query
+  assert.equal(files.q,'sample');assert.equal(files.shown,'120');assert.equal(files.fileType,'document')
+  assert.notEqual(crumbs[1].to.query.q,'sample')
 })

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ObjectTextEdit from "../ObjectTextEdit.vue"
+import UnassignedSources from "../UnassignedSources.vue"
+import MaterialSource from "../MaterialSource.vue"
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ProjectReader, projectContentView, type Cast } from '../../platform/project-reader'
@@ -13,7 +16,7 @@ const props = defineProps<{ reader: ProjectReader; tab: string }>()
 const route = useRoute(), router = useRouter()
 const editing = ref<'cast' | 'remove-cast'>()
 const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
-const canEdit = computed(() => project.value.can_write === true)
+const canEdit = computed(() => project.value.can_write === true && project.value.revision_id===project.value.head_revision_id)
 function saved() { editing.value = undefined; reloadProject?.(); void router.replace({ path: route.path, query: { ...route.query, revision: undefined, item: undefined } }) }
 const project = computed(() => props.reader.project!)
 const content = computed(() => projectContentView(project.value, props.reader.content)!)
@@ -44,7 +47,7 @@ const roles = [{ key: 'lead', label: '主角' }, { key: 'support', label: '配�
 const duration = (seconds?: number | null) => seconds == null ? '时长未填写' : `${Number(seconds.toFixed(2))} 秒`
 const value = (text?: string | null) => text?.trim() ? text : '未填写'
 function boardLink(key: string) {
-  return { path: route.path, query: { ...route.query, tab: 'storyboards', item: key } }
+  return { path: route.path, query: { ...route.query, tab: props.tab, item: key } }
 }
 function castLink(cast: Cast) {
   return { path: route.path, query: {
@@ -58,17 +61,17 @@ function castLink(cast: Cast) {
   <div class="short-video-page"><ProjectEditDialog v-if="editing" :reader="reader" :mode="editing" :item-key="item" @close="editing = undefined" @saved="saved" />
     <template v-if="item && tab === 'cast'">
       <p v-if="!castDetail" class="empty">当前项目修订中没有此片中角色。</p>
-      <section v-else class="panel"><h2>{{ castDetail.name }}</h2><p class="cast-role">本片角色：{{ castDetail.role === 'lead' ? '主角' : '配角' }}</p><ProjectMedia :reader="reader" :file-id="castDetail.portrait_file_id" kind="image" :label="castDetail.name" /><RouterLink v-if="castDetail.project_id" class="btn" :to="castLink(castDetail)">打开来源角色固定版本</RouterLink><p v-else class="muted">尚未关联来源角色项目。</p><button v-if="canEdit" class="btn" @click="editing = 'remove-cast'">移出本片</button></section>
+      <section v-else class="panel"><h2>{{ castDetail.name }}</h2><ObjectTextEdit :reader="reader" :target="{kind:'cast',key:castDetail.key,title:'本片角色名称',before:castDetail.name}"/><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'cast/'+castDetail.key" /><p class="cast-role">本片角色：{{ castDetail.role === 'lead' ? '主角' : '配角' }}</p><ProjectMedia :reader="reader" :file-id="castDetail.portrait_file_id" kind="image" :label="castDetail.name" /><RouterLink v-if="castDetail.project_id" class="btn" :to="castLink(castDetail)">打开来源角色固定版本</RouterLink><p v-else-if="!project.manifest.asset_refs?.some(r=>r.target==='cast/'+castDetail?.key)" class="muted">尚未关联来源角色项目。</p><button v-if="canEdit" class="btn" @click="editing = 'remove-cast'">移出本片</button></section>
     </template>
     <template v-else-if="item">
       <p v-if="!board" class="empty">当前项目修订中没有这项故事板。</p>
       <article v-else class="short-video-detail">
         <section class="panel">
-          <h2>概述</h2><p class="overview">{{ value(board.overview) }}</p>
+          <h2>概述</h2><ObjectTextEdit :reader="reader" :target="{kind:'board',key:board.key,title:board.title+' · 分镜说明',before:board.overview||''}"/><p class="overview">{{ value(board.overview) }}</p>
           <dl class="fields"><dt>时长</dt><dd>{{ duration(board.duration_seconds) }}</dd><template v-for="(field, i) in board.fields" :key="i"><dt>{{ field.label }}</dt><dd>{{ value(field.value) }}</dd></template></dl>
         </section>
         <section class="panel">
-          <h2>参考图</h2>
+          <h2>参考图</h2><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'board/'+board.key" />
           <div v-if="board.reference_file_ids.length" class="short-video-references" tabindex="0" role="region" aria-label="参考图，可横向滚动">
             <ProjectMedia v-for="(id, i) in board.reference_file_ids" :key="`${id}:${i}`" :reader="reader" :file-id="id" kind="image" :label="`参考图 ${i + 1}`" />
           </div>
@@ -84,8 +87,9 @@ function castLink(cast: Cast) {
       </article>
     </template>
     <template v-else-if="tab === 'cast'">
-      <header class="section-heading"><h2>角色创作</h2><button v-if="canEdit" class="btn" @click="editing = 'cast'">引用角色</button><span class="muted">{{ video.cast.length }} 位角色</span></header>
-      <section v-for="role in roles" :key="role.key" class="panel">
+      <header class="section-heading"><h2>角色创作</h2>
+      <UnassignedSources :reader="reader" :to="{path:route.path,query:{...route.query,tab:'references',item:undefined}}"/><button v-if="canEdit" class="btn" @click="editing = 'cast'">引用角色</button><span class="muted">{{ video.cast.length }} 位角色</span></header>
+      <section v-for="role in roles.filter(r=>video.cast.some(c=>c.role===r.key))" :key="role.key" class="panel">
         <h2>{{ role.label }}</h2>
         <div v-if="video.cast.some(cast => cast.role === role.key)" class="short-video-cast-grid">
           <article v-for="cast in video.cast.filter(cast => cast.role === role.key)" :key="cast.key" class="short-video-cast-card">
@@ -99,9 +103,15 @@ function castLink(cast: Cast) {
       </section>
     </template>
     <template v-else>
-      <section class="panel video-preview">
+      <section v-if="tab==='brief'" class="panel"><h2>创作说明</h2><ObjectTextEdit :reader="reader" :target="{kind:'overview',key:'',title:'创作说明',before:content.overview||''}"/>
+        <p v-if="content.overview">{{content.overview}}</p>
+        <p v-if="video.duration_seconds">{{duration(video.duration_seconds)}} · {{video.aspect}}</p>
+        <RouterLink :to="{path:route.path,query:{...route.query,tab:'files'}}">查看项目文档</RouterLink>
+      </section>
+      <section v-else-if="tab==='delivery'||tab==='edit'" class="panel video-preview">
         <div class="preview-heading">
-          <h2>成片预览</h2>
+          <h2>{{tab==='edit'?'剪辑与后期':'成片预览'}}</h2>
+          <RouterLink v-if="tab==='edit'" :to="{path:route.path,query:{...route.query,tab:'files'}}">工程与文件</RouterLink>
           <label v-if="previewVersions.length > 1" class="version-picker">选择版本
             <select :value="activeVersion?.key" @change="selectedVersion = ($event.target as HTMLSelectElement).value">
               <option v-for="version in previewVersions" :key="version.key" :value="version.key">{{ version.title }}{{ version.fileId && version.fileId === video.output_file_id ? ' · 当前版本' : '' }}</option>
@@ -118,13 +128,14 @@ function castLink(cast: Cast) {
         </div>
         <details v-if="content.overview" class="project-overview"><summary>项目说明</summary><p class="overview">{{ content.overview }}</p></details>
       </section>
-      <section class="short-video-boards">
-        <header class="section-heading"><h2>故事板</h2><span class="muted">{{ video.storyboards.length }} 个故事板 · {{ duration(video.duration_seconds) }}<template v-if="video.aspect"> · {{ video.aspect }}</template></span></header>
+      <section v-else class="short-video-boards">
+        <header class="section-heading"><h2>{{tab==='quality'?'镜头选用':tab==='shots'?'拍摄进度':'故事板'}}</h2><span class="muted">{{ video.storyboards.length }} 个故事板 · {{ duration(video.duration_seconds) }}<template v-if="video.aspect"> · {{ video.aspect }}</template></span></header>
         <ol v-if="video.storyboards.length" class="short-video-board-grid">
           <li v-for="(entry, index) in video.storyboards" :key="entry.key">
             <RouterLink class="short-video-board" :to="boardLink(entry.key)">
-              <ProjectMedia :reader="reader" :file-id="entry.image_file_id" kind="image" :label="entry.title" thumbnail :edge="640" />
-              <div class="short-video-board-caption"><small>{{ String(index + 1).padStart(2, '0') }}</small><h3>{{ entry.title }}</h3><small>{{ duration(entry.duration_seconds) }}</small></div>
+              <ProjectMedia v-if="tab==='quality' && entry.result_file_ids.length" :reader="reader" :file-id="entry.result_file_ids[0]" kind="video" :label="entry.title"/>
+              <ProjectMedia v-else :reader="reader" :file-id="entry.image_file_id" kind="image" :label="entry.title" thumbnail :edge="640" />
+              <div class="short-video-board-caption"><small>{{ String(index + 1).padStart(2, '0') }}</small><h3>{{ entry.title }}</h3><small v-if="tab==='storyboards'">{{ duration(entry.duration_seconds) }}</small><small v-else>{{entry.result_file_ids.length?entry.result_file_ids.length+' 条素材':'待拍摄'}}</small></div>
             </RouterLink>
           </li>
         </ol>

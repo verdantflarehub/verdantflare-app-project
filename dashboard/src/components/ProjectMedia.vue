@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useOriginalDownload } from '../platform/original-download'
+import { accessStatus } from '../platform/client'
 import { useVisible } from '../platform/visible'
 import { useHost } from '../platform/host'
 import { ProjectReader, readerError } from '../platform/project-reader'
@@ -11,7 +13,7 @@ import {
   type ViewerLaunchOutcome,
 } from '../platform/set-viewer-entry'
 export interface MediaGallery { id: string; items: { fileId: string; label: string }[]; index: number }
-const emit = defineEmits<{ imageSize: [width: number, height: number] }>()
+const emit = defineEmits<{ imageSize: [width: number, height: number]; denied: [] }>()
 function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement
   emit('imageSize', image.naturalWidth, image.naturalHeight)
@@ -26,7 +28,8 @@ function resolvedEdge(): 320 | 640 {
   return Math.max(el?.clientWidth || 0, el?.clientHeight || 0) * dpr > 320 ? 640 : 320
 }
 const posterSource = ref(''), posterBusy = ref(false), posterFailed = ref(false)
-const source = ref(''), lightboxSource = ref(''), lightboxLabel = ref(''), error = ref(''), busy = ref(false), downloadPath = ref('')
+const source = ref(''), lightboxSource = ref(''), lightboxLabel = ref(''), error = ref(''), busy = ref(false)
+const { downloading, downloadProblem, downloadOriginal, cancelDownload } = useOriginalDownload(() => emit('denied'))
 const viewerState = ref<ViewerLaunchOutcome | 'idle'>('idle'), viewerBusy = ref(false)
 const matchedSetPackage = computed(() => findSetPackageForFile(props.reader.project?.manifest.files, props.fileId))
 
@@ -109,7 +112,11 @@ async function openLightbox(event?: Event) {
     lightboxSource.value = preview
     resetZoom(); viewer.value?.showModal()
   }
-  catch { previewError.value = '无法打开图片预览，请刷新后重试。' }
+  catch (cause) {
+    if (current !== generation || request !== imageRequest) return
+    if (accessStatus(cause)) emit('denied')
+    previewError.value = '无法打开图片预览，请刷新后重试。'
+  }
 }
 async function stepGallery(delta: -1 | 1) {
   if (!props.gallery || props.gallery.items.length <= 1) return
@@ -176,12 +183,11 @@ function onPointerUp() { isDragging.value = false }
 
 async function load(automatic = false) {
   const current = ++generation
-  source.value = ''; lightboxSource.value = ''; error.value = ''; downloadPath.value = ''; oversizedThumb.value = false; nonImageFallback.value = false; busy.value = true
+  source.value = ''; lightboxSource.value = ''; error.value = ''; oversizedThumb.value = false; nonImageFallback.value = false; busy.value = true
   try {
     if (!props.fileId) return
     if (props.kind === 'file') {
-      const read = await props.reader.download(props.fileId)
-      if (current === generation) downloadPath.value = read.content_path
+      await downloadOriginal(props.reader, props.fileId)
     } else {
       if (props.kind === 'image' && typeof props.reader.thumbnail === 'function') {
         try {
@@ -198,17 +204,16 @@ async function load(automatic = false) {
       const result = await props.reader.media(props.fileId, props.kind)
       if (current === generation) source.value = result
     }
-  } catch (cause) { if (current === generation) error.value = readerError(cause) }
+  } catch (cause) {
+    if (current !== generation) return
+    if (accessStatus(cause)) emit('denied')
+    error.value = readerError(cause)
+  }
   finally { if (current === generation) busy.value = false }
 }
-async function prepareDownload() {
-  if (!props.fileId) return
-  const current = generation
-  try { const read = await props.reader.download(props.fileId); if (current === generation) downloadPath.value = read.content_path }
-  catch (cause) { if (current === generation) error.value = readerError(cause) }
-}
 watch(() => [props.reader, props.fileId, props.kind, props.thumbnail, props.edge], () => {
-  generation++; posterSource.value = ''; posterBusy.value = false; posterFailed.value = false; source.value = ''; lightboxSource.value = ''; error.value = ''; downloadPath.value = ''; oversizedThumb.value = false; nonImageFallback.value = false; busy.value = false
+  cancelDownload()
+  generation++; posterSource.value = ''; posterBusy.value = false; posterFailed.value = false; source.value = ''; lightboxSource.value = ''; error.value = ''; oversizedThumb.value = false; nonImageFallback.value = false; busy.value = false
   closeLightbox(false)
 }, { immediate: true })
 watch(() => [visible.value, props.reader, props.fileId, props.kind, props.thumbnail, props.edge, busy.value, posterBusy.value], () => {
@@ -249,11 +254,10 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
     <div v-else class="media-state" :class="{ 'thumb-frame': thumbnail && kind === 'file' }">
       <span v-if="!fileId">{{ kind === 'image' ? '未添加图片' : kind === 'audio' ? '未添加音频' : kind === 'video' ? '未添加视频' : '未添加文件' }}</span>
       <span v-else-if="busy" role="status">正在读取…</span>
-      <template v-else-if="error"><span role="alert">{{ error }}</span><button class="btn" @click.stop.prevent="load()">重试</button><button v-if="!thumbnail && !downloadPath" class="btn" @click="prepareDownload">下载查看</button></template>
+      <template v-else-if="error"><span role="alert">{{ error }}</span><button class="btn" @click.stop.prevent="load()">重试</button><button v-if="!thumbnail" type="button" class="btn" :disabled="downloading" @click="downloadOriginal(reader, fileId)">下载查看</button></template>
       <template v-else-if="kind === 'file' && matchedSetPackage">
         <button type="button" class="btn primary" :disabled="viewerBusy" @click="openInSetViewer">在片场查看器中打开</button>
-        <button v-if="!downloadPath" type="button" class="btn" @click="load()">准备下载 {{ label }}</button>
-        <a v-if="downloadPath" class="btn" :href="downloadPath" download>下载 {{ label }}</a>
+        <button type="button" class="btn" :disabled="downloading" @click="downloadOriginal(reader, fileId)">下载原件</button>
         <div v-if="viewerState === 'not_installed'" class="set-viewer-fallback" role="status">
           <strong>当前工作站尚未安装「片场查看器 (viewer)」</strong>
           <span>安装后可在浏览器内直接环绕、第一人称漫游与核对 Blender 实拍机位；您仍可直接下载片场包文件。</span>
@@ -261,8 +265,12 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
         </div>
         <p v-else-if="viewerState === 'forbidden'" class="set-viewer-fallback" role="alert">当前会话无权打开片场查看器或读取此固定修订。</p>
       </template>
-      <button v-else-if="!downloadPath" class="btn" @click="load()">{{ kind === 'file' ? `准备下载 ${label}` : kind === 'image' ? '加载预览' : kind === 'audio' ? '播放音频' : '播放视频' }}</button>
-      <a v-if="downloadPath" class="btn" :href="downloadPath" download>{{ kind === 'file' ? `下载 ${label}` : '下载文件' }}</a>
+      <template v-else-if="kind === 'file'">
+        <span v-if="label && !['原文件', '下载原文件', '原件'].includes(label)" :title="label">{{ label.split('/').pop() }}</span>
+        <button type="button" data-testid="download-file" class="btn" :disabled="downloading" @click="downloadOriginal(reader, fileId)">{{ downloading ? '正在取回…' : '下载原件' }}</button>
+      </template>
+      <button v-else class="btn" @click="load()">{{ kind === 'image' ? '加载预览' : kind === 'audio' ? '播放音频' : '播放视频' }}</button>
+      <span v-if="downloadProblem" role="alert">{{ downloadProblem }}</span>
     </div>
     <dialog v-if="kind === 'video' && thumbnail" ref="videoViewer" class="lightbox-dialog video-dialog" :aria-label="label" @click="($event.target === videoViewer) && closeVideo()" @cancel.prevent="closeVideo()" @close="videoOpen = false">
       <div class="zoom-toolbar"><span>{{ label }}</span><button class="btn close" autofocus aria-label="关闭视频" @click="closeVideo()">关闭</button></div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { singleFilm } from '../../platform/work-structure'
 import ProjectRuns from '../ProjectRuns.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 import { dramaPoster, dramaSectionCount } from '../../platform/drama-card'
@@ -17,6 +18,7 @@ const props = defineProps<{
 
 const project = computed(() => props.reader.project!)
 const drama = computed(() => projectContentView(project.value, props.reader.content)!.ai_short_drama!)
+const single = computed(()=>singleFilm(project.value.manifest.extensions?.['studio.production_format'],drama.value.episodes))
 const allShots = computed(() => drama.value.episodes.flatMap(e => e.scenes.flatMap(s => s.shots)))
 const access = computed(()=>{
   const account=project.value
@@ -54,11 +56,11 @@ const scriptKinds = [
   <div class="overview-grid">
     <section class="story-cover">
       <div class="story-copy">
-        <span class="eyebrow">全剧故事</span>
+        <span class="eyebrow">{{single?'故事简介':'全剧故事'}}</span>
         <h2>{{ project.manifest.name }}</h2>
         <p v-if="story">{{ story }}</p>
         <div class="story-numbers">
-          <span>{{ drama.episodes.length }} 集</span><span>{{ sceneCount }} 场</span><span>{{ shotCount }} 镜</span>
+          <span v-if="!single">{{ drama.episodes.length }} 集</span><span>{{ sceneCount }} 场</span><span>{{ shotCount }} 镜</span>
         </div>
       </div>
       <div v-if="poster.file" class="poster">
@@ -71,7 +73,7 @@ const scriptKinds = [
       <p class="muted">{{ allShots.filter(sh=>sh.selected_result_file_id).length }} / {{ shotCount }} 镜已选用</p>
       <dl>
         <dt>篇幅</dt>
-        <dd>{{ drama.episodes.length }} 集 · {{ sceneCount }} 场 · {{ shotCount }} 镜</dd>
+        <dd><template v-if="!single">{{ drama.episodes.length }} 集 · </template>{{ sceneCount }} 场 · {{ shotCount }} 镜</dd>
         <dt>画面预算</dt>
         <dd>{{ budget ? `${Math.floor(budget / 60)} 分 ${budget % 60} 秒` : '尚未填写' }}</dd>
         <dt>剧本</dt>
@@ -88,7 +90,7 @@ const scriptKinds = [
       </details>
     </aside>
   </div>
-  <ProductionBoard @refresh="emit('refresh')" :reader="reader" :body="drama" :files="project.manifest.files" :link="link" :project-id="project.project_id" :revision="project.revision_id"
+  <ProductionBoard :single="single" @refresh="emit('refresh')" :reader="reader" :body="drama" :files="project.manifest.files" :link="link" :project-id="project.project_id" :revision="project.revision_id"
     :authorized="!!project.can_write && project.revision_id===project.head_revision_id" />
   <ProjectRuns :project="project" :drama="drama" :to="r=>({ ...link({tab:'runs'}) as object,query:{run:r.service_id+':'+r.run_id} })" />
   <header class="section-head">

@@ -149,6 +149,12 @@ func validProjectNavigation(schema int, route string, children *[]navigationChil
 		}
 		expected = append(expected, navigationChild{"image", "图像创作", "/image", "project-read", 4})
 	}
+	if len(*children) == 4 && (*children)[0].EntryID == "music" {
+		return (*children)[0] == (navigationChild{"music", "音乐制作", "/music", "project-read", 0}) &&
+			(*children)[1] == (navigationChild{"video", "创意视频", "/video", "project-read", 1}) &&
+			(*children)[2] == (navigationChild{"ai_short_drama", "影视剧制作", "/ai_short_drama", "project-read", 2}) &&
+			(*children)[3] == (navigationChild{"image", "图像创作", "/image", "project-read", 3})
+	}
 	for i, child := range *children {
 		// Current declarations use category paths. Existing immutable releases
 		// retain their original query routes and must remain loadable.

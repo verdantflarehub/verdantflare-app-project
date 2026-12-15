@@ -23,7 +23,8 @@ function setup(t:test.TestContext,blocked=false) {
     t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else Reflect.deleteProperty(globalThis,key)})
   }
   const sent:Decision[]=[]
-  const state={items:[row],status:200,reads:0,head:revision_id,denyRead:false,decisionDelay:undefined as Promise<void>|undefined,delay:undefined as Promise<void>|undefined}
+  const state={items:[row],status:200,reads:0,head:revision_id,denyRead:false,decisionDelay:undefined as Promise<void>|undefined,delay:undefined as Promise<void>|undefined,
+    accessDelay:undefined as Promise<void>|undefined,accessStatus:200,decisionError:'',decisionCode:''}
   const view=renderer({read:async name=>{assert.equal(name,'project.crew_task_list')
       state.reads++
       const response={project_id,head_revision_id:state.head,items:state.items}
@@ -32,10 +33,15 @@ function setup(t:test.TestContext,blocked=false) {
       return response},
     request:async args=>{
       const {path,body}=args as {path:string;body:Decision}
-      if(path==='/api/v1/project/drama_rewrite_available')return {status:200,data:{project_id,revision_id,available:false}}
+      if(path==='/api/v1/project/drama_rewrite_available'){
+        if(state.accessDelay)await state.accessDelay
+        return {status:state.accessStatus,data:{project_id,revision_id,available:false}}
+      }
       assert.equal(path,'/api/v1/project/crew_task')
       sent.push(body)
       if(state.decisionDelay)await state.decisionDelay
+      if(state.decisionError)throw {code:state.decisionError}
+      if(state.decisionCode)return {status:state.status,data:{code:state.decisionCode}}
       if(!state.status) throw Error('offline')
       return {status:state.status,data:{event_id:body.event_id,generation:body.generation,phase:body.action==='select'?'selected':'working'}}
     }})
@@ -70,6 +76,25 @@ test('panorama separates running, external, human and review phases by episode',
   await board.click('episode-e2')
   assert.match(board.html(),/0 项进行中.*1 项等待服务结果/)
   assert.doesNotMatch(board.html(),/待决定|待人工处理|待核对|review-select/)
+})
+
+test('panorama identifies matching shot names in different episodes before opening either task',async t=>{
+  const items=[row,{...row,task_id:id(52),episode_key:'e2'}]
+  const view=renderer({read:async()=>({project_id,head_revision_id:revision_id,items})})
+  const board=await view.mount('components/drama/ProductionBoard.vue',{
+    reader:{project:{manifest:{files}}},projectId:project_id,revision:revision_id,authorized:true,files,
+    body:{episodes,deliverables:[],globals:[]},link:()=>'/'
+  })
+  t.after(()=>board.unmount())
+  const html=board.html()
+  const summaries=html.match(/<summary[^>]*>.*?<\/summary>/gs)??[]
+  assert.equal(summaries.length,2)
+  for(const ep of episodes){
+    const label=ep.title+' · 室内 · 开门'
+    assert.equal(summaries.filter(summary=>summary.includes(label)).length,1)
+    assert.ok(html.includes('aria-label="待决定 · '+label+' · 开门"'))
+  }
+  assert.doesNotMatch(html,/01900000-0000-7000-/)
 })
 
 test('an overdue service is separate from a failed job and only links to the matching project run',async t=>{
@@ -513,6 +538,40 @@ test('comparison failure can be retried, closing suppresses stale images and los
  }finally{ui.unmount()}
 })
 
+test('a late denial for an old comparison does not dismiss the replacement candidate',async t=>{
+  const {mount,state,sent,tick}=follow(t)
+  let reject!:(reason:unknown)=>void
+  const waiting=new Promise<string>((_,fail)=>{reject=fail})
+  const ui=await mount(async file=>file===inputRef.file_id?waiting:'blob:example',imageFiles)
+  try{
+    await ui.click('compare-original')
+    state.items=[next]
+    tick()
+    await ui.settle()
+    reject({code:'CONTENT_DENIED'})
+    await ui.settle()
+    assert.match(ui.html(),/待审 · 关门/)
+    assert.doesNotMatch(ui.html(),/无法继续查看|待审 · 开门/)
+    assert.deepEqual(sent,[])
+  }finally{ui.unmount()}
+})
+test('a temporary failure of one comparison image cannot mask denial of the other',async t=>{
+  const {mount,sent}=setup(t)
+  let reject!:(reason:unknown)=>void
+  const waiting=new Promise<string>((_,fail)=>{reject=fail})
+  const ui=await mount(async file=>{
+    if(file===inputRef.file_id)throw Error('unavailable')
+    return waiting
+  },imageFiles)
+  try{
+    await ui.click('compare-original')
+    reject({code:'CONTENT_DENIED'})
+    await ui.settle()
+    assert.match(ui.html(),/无法继续查看审核画面/)
+    assert.doesNotMatch(ui.html(),/review-select|当前对象对话|MCP 对话|对照原图/)
+    assert.deepEqual(sent,[])
+  }finally{ui.unmount()}
+})
 test('host hiding a still visible tab clears comparison and rechecks once on return',async t=>{
   const {mount,state,sent,view,tick,online}=follow(t)
   const ui=await mount(async file=>'blob:'+file,imageFiles)
@@ -543,6 +602,153 @@ test('host hiding a still visible tab clears comparison and rechecks once on ret
 
 const selectedImage={...row,phase:'selected',selected_event_id:row.candidate_event_id,selected_file:row.candidate_file,candidate_event_id:undefined,candidate_file:undefined}
 const fixedImage=[files[0],{...imageFiles[1],content_ref:{version_id:id(4),store_id:id(98),artifact_id:id(99)}}]
+test('review does not dispatch a decision while access is being rechecked',async t=>{
+  const {mount,state,sent,data}=setup(t)
+  let release!:()=>void
+  state.accessStatus=403
+  state.accessDelay=new Promise(resolve=>{release=resolve})
+  const ui=await mount()
+  try{
+    await ui.click('review-select')
+    assert.equal(sent.length,0)
+    assert.equal(data.size,0)
+    release()
+    await ui.settle()
+    assert.doesNotMatch(ui.html(),/review-select|MCP 对话/)
+  }finally{release();ui.unmount()}
+})
+test('review closes on SDK denial or expired session instead of offering a retry',async t=>{
+  const {mount,state,sent,data}=setup(t)
+  for(const [status,thrown,code] of [[200,'SESSION_REVOKED',''],[410,'',''],[503,'','DASHBOARD_DENIED']] as const){
+    data.clear()
+    sent.length=0
+    state.status=status
+    state.decisionError=thrown
+    state.decisionCode=code
+    const ui=await mount()
+    try{
+      await ui.click('review-select')
+      assert.match(ui.html(),/已无审核权限/)
+      assert.doesNotMatch(ui.html(),/review-select|MCP 对话|重试原决定|待审作品/)
+      assert.equal(sent.length,1)
+      assert.ok([...data.values()].includes(JSON.stringify(sent[0])))
+    }finally{ui.unmount()}
+  }
+})
+test('denied media closes standalone candidate, comparison preview and adopted image alike',async t=>{
+  const {mount,state,sent}=setup(t)
+  const old=Object.getOwnPropertyDescriptor(globalThis,'IntersectionObserver')
+  let show=()=>{}
+  Object.defineProperty(globalThis,'IntersectionObserver',{configurable:true,value:class {
+    notify:Function; constructor(notify:Function){this.notify=notify}
+    observe(target:unknown){show=()=>this.notify([{target,isIntersecting:true,intersectionRect:{width:10,height:10}}])}
+    unobserve(){} disconnect(){}
+  }})
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'IntersectionObserver',old);else Reflect.deleteProperty(globalThis,'IntersectionObserver')})
+  for(const item of [row,{...row,input_revision_id:revision_id,input_count:0,input_files:[]},selectedImage]){
+    state.items=[item]
+    const ui=await mount(async()=>{throw {code:'CONTENT_DENIED'}},fixedImage)
+    try{
+      assert.match(ui.html(),/MCP 对话/)
+      show()
+      await ui.settle()
+      assert.match(ui.html(),/无法继续查看/)
+      assert.doesNotMatch(ui.html(),/review-select|当前对象对话|MCP 对话|用作视频首帧|对照原图/)
+      assert.deepEqual(sent,[])
+    }finally{ui.unmount()}
+  }
+})
+test('reopening the conversation does not reopen a first frame draft before permission is known',async t=>{
+  const {mount,state,data,sent}=setup(t)
+  state.items=[selectedImage]
+  const ui=await mount(undefined,fixedImage)
+  let release!:()=>void
+  try{
+    await ui.click('use-first-frame')
+    await ui.fill('video-request','慢慢推进')
+    await ui.click('toggle-text')
+    state.accessDelay=new Promise(resolve=>{release=resolve})
+    state.accessStatus=403
+    await ui.click('toggle-text')
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    release()
+    await ui.settle()
+    assert.match(ui.html(),/项目编辑权已变化/)
+    assert.doesNotMatch(ui.html(),/视频首帧草稿|用作视频首帧|当前对象对话/)
+    assert.ok([...data.values()].some(value=>value.includes('慢慢推进')))
+    assert.deepEqual(sent,[])
+  }finally{release?.();ui.unmount()}
+})
+test('a single first frame click waits for access and ignores a late response after closing',async t=>{
+  const {mount,state,sent}=setup(t)
+  state.items=[selectedImage]
+  const ui=await mount(undefined,fixedImage)
+  let release!:()=>void
+  try{
+    await ui.click('toggle-text')
+    state.accessDelay=new Promise(resolve=>{release=resolve})
+    await ui.click('use-first-frame')
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    await ui.click('toggle-text')
+    await ui.click('toggle-text')
+    release()
+    await ui.settle()
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    await ui.click('toggle-text')
+    state.accessDelay=new Promise(resolve=>{release=resolve})
+    await ui.click('use-first-frame')
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    release()
+    await ui.settle()
+    assert.match(ui.html(),/视频首帧草稿/)
+    assert.deepEqual(sent,[])
+  }finally{release?.();ui.unmount()}
+})
+test('opening from the works area checks the exact adoption again even when the same image was selected',async t=>{
+  const {mount,state,sent}=setup(t)
+  state.items=[selectedImage]
+  const ui=await mount(undefined,fixedImage)
+  try{
+    await ui.click('use-first-frame')
+    await ui.fill('video-request','慢慢推进')
+    await ui.click('toggle-text')
+    state.items=[{...selectedImage,selected_event_id:id(85)}]
+    await ui.click('use-first-frame')
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    await ui.click('use-first-frame')
+    assert.match(ui.html(),/视频首帧草稿/)
+    assert.doesNotMatch(ui.html(),/草稿已保留/)
+    assert.deepEqual(sent,[])
+  }finally{ui.unmount()}
+})
+test('first frame waits for a matching editable revision and leaves changed instructions alone',async t=>{
+  const {mount,state,data,sent}=setup(t)
+  state.items=[selectedImage]
+  const ui=await mount(undefined,fixedImage)
+  let release!:()=>void
+  try{
+    const instruction='用开门作首帧，慢慢推进'
+    await ui.fill('request-draft',instruction)
+    state.accessStatus=503
+    await ui.click('preview-text')
+    assert.match(ui.html(),/暂时无法核对编辑权限/)
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    state.accessStatus=200
+    state.delay=new Promise(resolve=>{release=resolve})
+    await ui.click('preview-text')
+    await ui.fill('request-draft','用开门作首帧，拉远')
+    release()
+    await ui.settle()
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    assert.ok([...data.values()].includes('用开门作首帧，拉远'))
+    state.items=[selectedImage,{...selectedImage,task_id:id(64),selected_event_id:id(65)}]
+    await ui.click('preview-text')
+    assert.match(ui.html(),/已采用作品有变化/)
+    assert.doesNotMatch(ui.html(),/视频首帧草稿/)
+    assert.ok(![...data.keys()].some(key=>key.includes('.firstFrame.')))
+    assert.deepEqual(sent,[])
+  }finally{release?.();ui.unmount()}
+})
 test('a named first frame shares the button draft without replacing different instructions',async t=>{
  const {mount,state,data,sent}=setup(t)
  state.items=[{...selectedImage,brief:'B'}]

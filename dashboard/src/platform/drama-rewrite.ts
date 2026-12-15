@@ -22,17 +22,22 @@ export function draftOf(storage:Pick<Storage,'getItem'>,key:string,instruction:s
 // A failed or outdated capability lookup always leaves the editor local.
 // No user text or business target is needed to check availability.
 export async function rewriteAvailable(sdk:AppSDK,project:string,revision:string,signal:AbortSignal) {
+  return (await checkEditAccess(sdk,project,revision,signal))?.available===true
+}
+// An authorized editor can work locally even without a text model. A failed
+// lookup cannot establish that the editor is still authorized.
+export async function checkEditAccess(sdk:AppSDK,project:string,revision:string,signal:AbortSignal) {
   try {
     const response=await sdk.app.request({method:'POST',path:'/api/v1/project/drama_rewrite_available',body:{project_id:project,revision_id:revision}},{signal})
     const data=response.data as Record<string,unknown>|null
     if (!signal.aborted && (accessStatus(response) || accessStatus(data))) throw accessError()
     if(!signal.aborted && response.status===409) throw Object.assign(Error('项目已有更新，请读取最新项目。'),{name:'ProjectRevisionChanged'})
-    return !signal.aborted && response.status===200 && data?.project_id===project && data.revision_id===revision && data.available===true
+    if (!signal.aborted && response.status===200 && data?.project_id===project && data.revision_id===revision && typeof data.available==='boolean')
+      return {available:data.available}
   } catch (error) {
-    if (signal.aborted) return false
+    if (signal.aborted) return
     if (accessStatus(error)) throw accessError()
     if (error instanceof Error && ['ProjectAccessChanged','ProjectRevisionChanged'].includes(error.name)) throw error
-    return false
   }
 }
 function accessError() {

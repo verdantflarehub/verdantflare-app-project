@@ -3,15 +3,15 @@ import { coverPosition, type CoverPosition } from './cover-position.ts'
 import { parseMusicProduction, type MusicProduction, type MusicGroup } from './music-production.ts'
 export type Category = 'image' | 'character' | 'music' | 'video' | 'ai_short_drama' | 'creative_video'
 export interface ContentRef { store_id: string; artifact_id: string; version_id: string }
-export interface ProjectItem { project_id: string; head_revision_id: string; name: string; category: string; updated_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number }
+export interface ProjectItem { production_format?: string; project_id: string; head_revision_id: string; name: string; category: string; updated_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number }
 export interface ProjectFile { file_id: string; path: string; role?: string; content_ref: ContentRef }
 export interface ProjectOpen {
   access_sources?: {kind:'ownership'|'direct'|'group'; role:'owner'|'editor'|'reader'; name?:string}[]
   project_id: string; revision_id: string; head_revision_id?: string; parent_revision_id?: string; created_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number
-  manifest: { project_id?: string; name: string; category: string; entry_document_id?: string; selections?: { purpose: string; file_ids: string[] }[]; files: ProjectFile[]; domain_documents: { document_type: string; file_id: string }[]; run_refs?: RunRef[]; asset_refs?: AssetRef[] }
+  manifest: { extensions?:Record<string,unknown>; project_id?: string; name: string; category: string; entry_document_id?: string; selections?: { purpose: string; file_ids: string[] }[]; files: ProjectFile[]; domain_documents: { document_type: string; file_id: string }[]; run_refs?: RunRef[]; asset_refs?: AssetRef[] }
 }
 export interface RunRef { service_id: string; run_id: string }
-export interface AssetRef { asset_id: string; asset_version_id: string; purpose: string }
+export interface AssetRef { target?:string; asset_id: string; asset_version_id: string; purpose: string }
 export interface CharacterReferenceGroup { key: string; title: string; images: { key: string; label: string; file_id: string }[] }
 export interface Field { label: string; value: string | null }
 export interface ResultMeta { label?: string; prompt?: string }

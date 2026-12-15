@@ -3,7 +3,7 @@ import { commitID, type RecoveryStorage } from './asset-import.ts'
 
 export const createCategories = [
   { key: 'character', label: '角色设计' }, { key: 'music', label: '音乐制作' }, { key: 'video', label: '创意视频' },
-  { key: 'ai_short_drama', label: '短剧制作' }, { key: 'creative_video', label: '创意视频制作' },
+  { key: 'ai_short_drama', label: '影视剧制作' }, { key: 'creative_video', label: '创意视频' },
   { key: 'image', label: '图像创作' },
   { key: 'music-mv', label: 'music-mv（历史）' },
 ] as const
@@ -18,7 +18,9 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const invalid = (): never => { throw new CreateError('INVALID_RESPONSE') }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : invalid()
 const id = (v: unknown): string => typeof v === 'string' && uuid.test(v) ? v : invalid()
-export interface CreateInput { group_id?:string; name: string; category: string; entry_path: string; entry_text: string }
+export const formats = {film:'电影',short_drama:'短剧',series:'中长剧',short_film:'短片'} as const
+export type ProductionFormat = keyof typeof formats
+export interface CreateInput { production_format?: ProductionFormat; group_id?:string; name: string; category: string; entry_path: string; entry_text: string }
 export interface CreateRequest extends CreateInput { commit_id: string }
 export interface CreateResult { project_id: string; revision_id: string }
 export interface CreateRecord { schemaVersion: 1; request: CreateRequest; requestHash: string; result?: CreateResult }
@@ -48,14 +50,16 @@ function validPath(path: string): boolean {
 }
 function parseRequest(value: unknown): CreateRequest {
   const r = object(value)
-  if (Object.keys(r).filter(k=>k!=='group_id').sort().join(',') !== 'category,commit_id,entry_path,entry_text,name') invalid()
+  if (Object.keys(r).filter(k=>k!=='group_id' && k!=='production_format').sort().join(',') !== 'category,commit_id,entry_path,entry_text,name') invalid()
   if ('group_id' in r) id(r.group_id)
   id(r.commit_id)
   if (typeof r.name !== 'string' || !r.name.trim() || !/[^\p{White_Space}]/u.test(r.name) || [...r.name].length > 256 || /[\ud800-\udfff]/u.test(r.name)) throw new CreateError('INVALID_NAME')
   if (typeof r.category !== 'string' || !createCategories.some(c => c.key === r.category)) throw new CreateError('INVALID_CATEGORY')
   if (typeof r.entry_path !== 'string' || !validPath(r.entry_path)) throw new CreateError('INVALID_PATH')
   if (typeof r.entry_text !== 'string' || /[\ud800-\udfff]/u.test(r.entry_text)) throw new CreateError('INVALID_TEXT')
-  const request = { commit_id: r.commit_id as string, name: r.name, category: r.category, entry_path: r.entry_path, entry_text: r.entry_text, ...(r.group_id?{group_id:r.group_id as string}:{}) }
+  const format = r.production_format
+  if (format !== undefined && (r.category !== 'ai_short_drama'||typeof format!=='string'||!Object.hasOwn(formats,format))) invalid()
+  const request = { commit_id: r.commit_id as string, name: r.name, category: r.category, entry_path: r.entry_path, entry_text: r.entry_text, ...(r.group_id?{group_id:r.group_id as string}:{}), ...(format?{production_format:format as ProductionFormat}:{}) }
   if (createRequestBytes(request) > createBodyLimit) throw new CreateError('BODY_TOO_LARGE')
   return request
 }
@@ -78,6 +82,7 @@ function parseResult(value: unknown, request: CreateRequest): CreateResult {
   const project = id(result.project_id), revision = id(result.revision_id)
   id(ref.store_id); id(ref.artifact_id); id(ref.version_id)
   if (manifest.schema_version !== 1 || manifest.kind !== 'project' || manifest.project_id !== project || manifest.name !== request.name || manifest.category !== request.category || manifest.status !== 'draft' || !Array.isArray(manifest.files) || manifest.files.length !== 1) invalid()
+  if (request.production_format && object(manifest.extensions)['studio.production_format']!==request.production_format) invalid()
   const file = object((manifest.files as unknown[])[0]), content = object(file.content_ref)
   if (file.file_id !== manifest.entry_document_id || file.path !== request.entry_path || file.role !== 'review') invalid()
   id(file.file_id); id(content.store_id); id(content.artifact_id); id(content.version_id)
@@ -126,7 +131,7 @@ export function createProjectCreator(sdk: AppSDK, storage: RecoveryStorage) {
     live(); if (hidden || working || record || readRecord()) throw new CreateError('PENDING_CREATE')
     working = true
     try {
-      const request = parseRequest({ commit_id: explicitCommitId || commitID(), name: input.name.trim(), category: input.category, entry_path: input.entry_path.trim(), entry_text: input.entry_text, ...(input.group_id?{group_id:input.group_id}:{}) })
+      const request = parseRequest({ commit_id: explicitCommitId || commitID(), name: input.name.trim(), category: input.category, entry_path: input.entry_path.trim(), entry_text: input.entry_text, ...(input.group_id?{group_id:input.group_id}:{}), ...(input.production_format?{production_format:input.production_format}:{}) })
       const requestHash = await createRequestHash(request)
       live(); if (hidden || readRecord()) throw new CreateError('PENDING_CREATE')
       save({ schemaVersion: 1, request, requestHash }); state = 'unknown'

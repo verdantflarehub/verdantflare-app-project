@@ -130,6 +130,67 @@ test('shot progress follows the bound task, suppresses late status and stops on 
   }
  }finally{finish();ui.unmount()}
 })
+test('a late refusal for the previous episode cannot close the current shot',async t=>{
+ let finish!:()=>void, count=0
+ const wait=new Promise<void>(resolve=>{finish=resolve})
+ const {mount}=await setup(t,async()=>{
+  if(++count===1){await wait;throw Object.assign(Error(),{code:'SESSION_REVOKED'})}
+  return {status:200,data:receipt}
+ })
+ const previous=await mount()
+ assert.match(previous.html(),/正在核对原任务/)
+ previous.unmount()
+ const current=await mount('e2')
+ try{
+  assert.match(current.html(),/图像制作 · 已完成/)
+  finish()
+  await current.settle()
+  assert.match(current.html(),/图像制作 · 已完成/)
+  assert.doesNotMatch(current.html(),/权限已变化/)
+  assert.equal(count,2)
+ }finally{finish();current.unmount()}
+})
+test('pausing drops the frame and blocks both preview paths while keeping production drafts local',async t=>{
+ const {mount,calls,view}=await setup(t)
+ const network=new EventTarget()
+ Object.assign(window,{addEventListener:network.addEventListener.bind(network),removeEventListener:network.removeEventListener.bind(network)})
+ const panel=await mount()
+ try{
+  await panel.click('shot-frame')
+  assert.match(panel.html(),/画面已在作品区展开/)
+  const before=calls.length
+  network.dispatchEvent(new Event('offline'))
+  await panel.settle()
+  assert.doesNotMatch(panel.html(),/当前镜头作品|画面已在作品区展开/)
+  assert.match(panel.html(),/data-testid="shot-frame"[^>]*disabled/)
+  for(const text of ['查看当前画面','查看制作进度']){
+   await panel.fill('request-draft',text)
+   assert.match(panel.html(),/<button(?=[^>]*data-testid="preview-text")(?=[^>]*disabled)/)
+   await panel.click('preview-text')
+  }
+  await panel.fill('request-draft','调亮人物，保留背景')
+  await panel.click('preview-text')
+  assert.match(panel.html(),/制作草稿 · 尚未提交/)
+  assert.doesNotMatch(panel.html(),/当前镜头作品|画面已在作品区展开/)
+  assert.equal(calls.length,before)
+  view.lifecycle('hidden')
+  network.dispatchEvent(new Event('online'))
+  await panel.settle()
+  assert.equal(calls.length,before)
+  view.lifecycle('active')
+  await panel.settle()
+  assert.match(panel.html(),/图像制作 · 已完成/)
+  assert.doesNotMatch(panel.html(),/当前镜头作品|画面已在作品区展开/)
+  assert.deepEqual(calls.slice(before).map(c=>c.path.split('/').pop()).sort(),['drama_rewrite_available','run_status','shot_input'])
+  assert.deepEqual(calls.find(c=>c.path.endsWith('/shot_input')).body,{project_id,revision_id,episode:'e1',scene:'room',shot:'door',file_id:id(3),version_id:id(13)})
+  assert.doesNotMatch(JSON.stringify(calls),/调亮人物/)
+  await panel.click('shot-frame')
+  assert.match(panel.html(),/当前镜头作品/)
+  view.lifecycle('hidden')
+  await panel.settle()
+  assert.doesNotMatch(panel.html(),/当前镜头作品|画面已在作品区展开/)
+ }finally{panel.unmount()}
+})
 test('current frame is outside the text dialog; progress uses the original page without leaking the request',async t=>{
  const {mount,calls}=await setup(t)
  const panel=await mount()

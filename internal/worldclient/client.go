@@ -125,6 +125,7 @@ func (c *Client) Resolve(ctx context.Context, p project.Principal, ref project.A
 	if !project.ValidID(ref.AssetID) || !project.ValidID(ref.VersionID) {
 		return result, project.ErrInvalid
 	}
+	ref.Target = "" // Project-local identity is not part of World authorization.
 	err := c.json(ctx, p, "POST", "/internal/v1/world/references", ref, &result)
 	if err != nil {
 		return result, err

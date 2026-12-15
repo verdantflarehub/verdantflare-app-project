@@ -100,6 +100,8 @@ type WorldGrantResult struct {
 	Role      string `json:"role"`
 }
 type UseAssetRequest struct {
+	AssignUnscoped     bool   `json:"assign_unscoped,omitempty"`
+	Target             string `json:"target,omitempty"`
 	ProjectID          string `json:"project_id"`
 	ExpectedRevisionID string `json:"expected_revision_id"`
 	CommitID           string `json:"commit_id"`

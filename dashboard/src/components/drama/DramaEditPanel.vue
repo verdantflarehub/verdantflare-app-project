@@ -7,12 +7,12 @@ import ProjectMedia from '../ProjectMedia.vue'
 import ShotComparison from './ShotComparison.vue'
 import { reviewScope, newDecision, restoreDecision, candidateKey, type Decision } from '../../platform/crew-decision'
 import { accessStatus } from '../../platform/client'
-import { callTool, MCPRequestError } from '../../platform/mcp'
+import { callTool } from '../../platform/mcp'
 import { readProduction, reviewForShot, type WorkPage, type WorkItem } from '../../platform/production-board'
 import { useHost } from '../../platform/host'
 import { ProjectReader, readerError } from '../../platform/project-reader'
 import { createProjectEditor, verifyEditReadback } from '../../platform/project-edit'
-import { allowsRewrite, previewChange, draftOf, rewriteAvailable } from '../../platform/drama-rewrite'
+import { allowsRewrite, previewChange, draftOf, checkEditAccess } from '../../platform/drama-rewrite'
 import { matchesPendingEdit, textComparison, orderedDramaEdit, type DramaChoice } from '../../platform/drama-edit'
 
 const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean }>()
@@ -148,10 +148,28 @@ function requestFirstFrame(){
 }
 async function useFirstFrame(row:WorkItem, request?:ReturnType<typeof firstFrameRequest>) {
   const id=videoKey(row)
-  if (!id || !active() || paused.value || loading.value || busy.value || pending.value || failed.value || outdated.value ||
-      !adopted.value.some(item=>item.kind==='image' && videoKey(item.row)===id)) return
-  if (!open.value) toggle()
-  if (pending.value) return
+  const ready=()=>active() && !paused.value && !loading.value && !busy.value && !pending.value && !failed.value && !outdated.value && !verifying.value
+  const matches=()=>adopted.value.some(item=>item.kind==='image' && videoKey(item.row)===id)
+  if (!id || !ready() || !matches()) return
+  // A new adoption can reuse the very same file between two polls. Recheck
+  // the event and editing scope together before reading any stored draft.
+  const instruction=input.value
+  const mode=manual.value
+  const check=open.value ? recheckAccess() : toggle()
+  const attempt=lookup
+  const [confirmed]=await Promise.all([check,loadReviews()])
+  if (!open.value || !ready() || lookup!==attempt || attempt?.signal.aborted ||
+      input.value!==instruction || manual.value!==mode) return
+  if (!confirmed) {
+    message.value='暂时无法核对编辑权限，请稍后重试。'
+    return
+  }
+  const selected=adopted.value.filter(item=>item.kind==='image' && videoKey(item.row) &&
+    (request ? !request.title || item.row.brief.trim()===request.title : videoKey(item.row)===id))
+  if (selected.length!==1 || videoKey(selected[0].row)!==id) {
+    message.value='已采用作品有变化，请重新选择首帧。'
+    return
+  }
   if(!request && frameOptions.has(id))request=firstFrameRequest(input.value)
   frameOptions.clear()
   message.value=''
@@ -192,10 +210,17 @@ const intent=computed(()=>!manual.value&&shot.value?shotIntent(input.value):'edi
 const submitLabel=computed(()=>({frame:'查看当前画面',firstFrame:'填写首帧草稿',status:'查看制作进度',produce:'暂存制作要求',edit:'预览改稿'})[intent.value])
 let statusAbort:AbortController|undefined
 let terminalRun=false
+const frameHint=computed(()=>frame.value?'画面已在作品区展开。':frames.value.length?'请选择本镜头的一张画面。':'本镜头尚无可核对的原图或已选画面。')
+const queryPaused=computed(()=>paused.value || outdated.value)
+const queryDisabled=computed(()=>intent.value==='frame'?queryPaused.value:intent.value==='status' && (queryPaused.value || checking.value))
+function hideFrame(){
+  frameVisible.value=false
+  if(message.value===frameHint.value)message.value=''
+}
 function showFrame(){
-  if(!active()||!shot.value)return
+  if(!active()||!shot.value||queryPaused.value)return
   frameVisible.value=true
-  message.value=frame.value?'画面已在作品区展开。':frames.value.length?'请选择本镜头的一张画面。':'本镜头尚无可核对的原图或已选画面。'
+  message.value=frameHint.value
 }
 function chooseFrame(file:string){
   if(!active()||!frames.value.some(f=>f.file===file))return
@@ -241,7 +266,7 @@ function stopInputCheck(){
 async function checkInput(){
   stopInputCheck()
   const file=project.manifest.files.find(f=>f.file_id===workFrame.value?.file)
-  if(!active()||!target||!file||!workDraft.value)return
+  if(!active()||queryPaused.value||!target||!file||!workDraft.value)return
   const check=inputCheck=new AbortController()
   inputStatus.value='正在核对画面格式和大小…'
   try{
@@ -326,6 +351,7 @@ const paused=useProductionWatch(()=>{
   if (!key) return
   stopStatus()
   stopInputCheck()
+  hideFrame()
   frameOptions.clear()
   ++reviewSequence
   loading.value=false
@@ -334,7 +360,10 @@ const paused=useProductionWatch(()=>{
   failed.value=true
   if (offline) reviewStatus.value='网络已断开，恢复后会重新核对本镜头作品。'
 }, Boolean(key))
-watch(paused, () => recheckAccess(), {flush:'sync'})
+watch(paused, suspended => {
+  recheckAccess()
+  if(!suspended && open.value && workFrame.value)void checkInput()
+}, {flush:'sync'})
 // A resume while a decision is in flight may be the last wake-up for 30s.
 // Coalesce those reads, never the decision itself.
 let reviewRefreshDue=false
@@ -371,7 +400,7 @@ async function loadReviews(preserveMessage=false) {
     }
   } catch (error) {
     if (current()) {
-      if (error instanceof MCPRequestError && [401,403].includes(error.status)) {
+      if (accessStatus(error)) {
         denyAccess('当前账号已无审核权限，请重新打开项目。')
         return
       }
@@ -387,8 +416,13 @@ async function loadReviews(preserveMessage=false) {
     }
   } finally {if (sequence===reviewSequence) loading.value=false}
 }
+const reviewLocked=computed(()=>!open.value || paused.value || verifying.value || busy.value || pending.value ||
+  failed.value || loading.value || outdated.value)
+function mediaDenied(){
+  denyAccess('当前账号无法继续查看审核画面，请重新打开项目。')
+}
 function decide(row:WorkItem,action:'select'|'revise'){
-  if (!active() || paused.value || busy.value || pending.value || decision.value || failed.value || loading.value || !key ||
+  if (!active() || reviewLocked.value || decision.value || !key ||
       !reviews.value.some(item=>candidateKey(item.row)===candidateKey(row))) return
   let request:Decision
   try {request=newDecision(project.project_id,project.revision_id,row,action,feedback.value[candidateKey(row)]||'')}
@@ -403,7 +437,7 @@ function decide(row:WorkItem,action:'select'|'revise'){
   void submitDecision()
 }
 async function submitDecision(){
-  if(!active() || paused.value || busy.value || pending.value || failed.value || loading.value || !decision.value)return
+  if(!active() || reviewLocked.value || !decision.value)return
   const request=decision.value
   const original=JSON.stringify(request)
   busy.value=true
@@ -418,7 +452,7 @@ async function submitDecision(){
     const result=await appSDK.app.request({method:'POST',path:'/api/v1/project/crew_task',body:JSON.parse(original)})
     if(!active())return
     const receipt=result.data as {event_id?:string;phase?:string;generation?:string}
-    if(result.status===401 || result.status===403){
+    if(accessStatus(result) || accessStatus(result.data)){
       denyAccess('当前账号已无审核权限，请重新打开项目。')
       return
     }
@@ -448,7 +482,11 @@ async function submitDecision(){
         reviewStatus.value+='尚未从当前修订核对到作品。'
       }
     }
-  } catch { if(active())reviewStatus.value='回执未确认，请重试原决定。' }
+  } catch (error) {
+    if (!active()) return
+    if (accessStatus(error)) denyAccess('当前账号已无审核权限，请重新打开项目。')
+    else reviewStatus.value='回执未确认，请重试原决定。'
+  }
   finally {busy.value=false}
 }
 function restore() {
@@ -475,7 +513,7 @@ async function readSelected(){
     if(epoch===documentEpoch && active() && open.value && selected.value?.documentId===id)loadedDocument.value={id,text}
   }catch(error){
     if(epoch!==documentEpoch||!active())return
-    if(error instanceof MCPRequestError && [401,403].includes(error.status)){denyAccess('当前账号已无原稿访问权限。');return}
+    if(accessStatus(error)){denyAccess('当前账号已无原稿访问权限。');return}
     documentError.value=readerError(error)
   }finally{if(epoch===documentEpoch)reading.value=false}
 }
@@ -493,8 +531,11 @@ function recheckAccess() {
   if (!open.value || !active() || paused.value || outdated.value) return
   const current=lookup=new AbortController()
   verifying.value=true
-  void rewriteAvailable(appSDK,project.project_id,project.revision_id,current.signal).then(ok=>{
-    if (active() && !current.signal.aborted) available.value=ok
+  return checkEditAccess(appSDK,project.project_id,project.revision_id,current.signal).then(result=>{
+    if (active() && !current.signal.aborted && result) {
+      available.value=result.available
+      return true
+    }
   }).catch(error=>{
     if (!active() || current.signal.aborted)return
     if (error?.name==='ProjectAccessChanged')denyAccess(error.message)
@@ -512,8 +553,8 @@ function toggle() {
   if (!active()) return
   open.value = !open.value
   if(open.value && shot.value?.run_ref && !paused.value)void checkRun()
-  recheckAccess()
-  if (!open.value){stopStatus();return}
+  const check=recheckAccess()
+  if (!open.value){videoId.value='';stopStatus();return}
   try {
     editor ??= createProjectEditor(appSDK, window.localStorage, project.project_id)
     canSave.value = !editor.pending()
@@ -531,6 +572,7 @@ function toggle() {
     }
     if (editor.pending() && !pending.value) message.value = '此项目还有一笔保存待确认，请先回到原对象核对。'
   } catch { canSave.value=false; message.value = '无法核对浏览器保存记录，可以在本页预览。' }
+  return check
 }
 const dialog=ref<HTMLElement>()
 function openDocument(id:string) {
@@ -653,26 +695,26 @@ onBeforeUnmount(() => {
 <template>
   <p v-if="accessWarning" role="status">{{accessWarning}} <button v-if="outdated && !pending" class="btn" data-testid="refresh-project" @click="emit('saved')">读取最新项目</button></p>
   <section v-if="shot && frameVisible && !stale && frames.length" class="shot-review" aria-label="当前镜头作品">
-    <header><h3>{{frame?.label||'选择镜头画面'}}</h3><button class="btn" aria-label="收起当前画面" @click="frameVisible=false">×</button></header>
+    <header><h3>{{frame?.label||'选择镜头画面'}}</h3><button class="btn" aria-label="收起当前画面" @click="hideFrame">×</button></header>
     <div v-if="frames.length>1" class="frame-picks">
       <button v-for="(item,i) in frames" :key="item.file" :data-testid="'frame-'+i" class="btn" :aria-pressed="item.file===frame?.file" @click="chooseFrame(item.file)">
-        <ProjectMedia :reader="reader" :file-id="item.file" kind="image" :label="item.label" thumbnail contain/>
+        <ProjectMedia @denied="mediaDenied" :reader="reader" :file-id="item.file" kind="image" :label="item.label" thumbnail contain/>
         {{item.label}}
       </button>
     </div>
-    <ProjectMedia v-if="frame" :key="frame.file" :reader="reader" :file-id="frame.file" kind="image" :label="frame.label" contain/>
+    <ProjectMedia @denied="mediaDenied" v-if="frame" :key="frame.file" :reader="reader" :file-id="frame.file" kind="image" :label="frame.label" contain/>
   </section>
   <section v-for="{row,file,kind} in adopted" :key="row.selected_event_id" class="shot-review">
     <h3>已采用作品 · {{row.brief}}</h3>
-    <ProjectMedia :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头已采用作品" contain/>
+    <ProjectMedia @denied="mediaDenied" :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头已采用作品" contain/>
     <button v-if="kind==='image' && videoKey(row)" type="button" class="btn" data-testid="use-first-frame"
-      :disabled="busy || loading || pending || failed" @click="useFirstFrame(row)">用作视频首帧</button>
+      :disabled="busy || loading || pending || failed || verifying || outdated" @click="useFirstFrame(row)">用作视频首帧</button>
   </section>
   <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review">
     <h3>待审作品 · {{ row.brief }}</h3>
     <ShotComparison v-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
-      @denied="denyAccess('当前账号无法继续查看审核画面，请重新打开项目。')"/>
-    <ProjectMedia v-else :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
+      @denied="mediaDenied"/>
+    <ProjectMedia @denied="mediaDenied" v-else :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
   </section>
   <div v-if="!stale" class="edit-trigger"><button class="btn" data-testid="toggle-text" :aria-expanded="open" @click="toggle">MCP 对话{{ decision ? ' · 待核对' : reviews.length ? ' · '+reviews.length+' 项待审':'' }}</button></div>
   <aside v-if="open" ref="dialog" tabindex="-1" aria-label="当前对象对话" class="drama-dialog">
@@ -697,8 +739,8 @@ onBeforeUnmount(() => {
     </section>
     <section v-else-if="shot" class="shot-work" aria-label="本镜头工作">
       <div class="work-actions">
-        <button class="btn" data-testid="shot-frame" @click="showFrame">查看当前画面</button>
-        <button class="btn" data-testid="shot-status" :disabled="checking || paused || outdated" @click="checkRun">{{progress?'刷新进度':'查看制作进度'}}</button>
+        <button class="btn" data-testid="shot-frame" :disabled="queryPaused" @click="showFrame">查看当前画面</button>
+        <button class="btn" data-testid="shot-status" :disabled="checking || queryPaused" @click="checkRun">{{progress?'刷新进度':'查看制作进度'}}</button>
       </div>
       <p v-if="progress" role="status">{{progress}}</p>
       <template v-if="workDraft">
@@ -720,13 +762,13 @@ onBeforeUnmount(() => {
     <section v-if="decision" class="review-actions">
       <strong>上次{{decision.action==='select'?'采用':'返修'}}尚未确认</strong>
       <p v-if="decision.submission.note">{{decision.submission.note}}</p>
-      <button class="btn" data-testid="retry-decision" :disabled="busy || pending || failed || loading" @click="submitDecision">重试原决定</button>
+      <button class="btn" data-testid="retry-decision" :disabled="reviewLocked" @click="submitDecision">重试原决定</button>
     </section>
     <section v-for="{row} in reviews" :key="candidateKey(row)" class="review-actions">
       <strong>待审 · {{ row.brief }}</strong>
       <p v-if="row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
       <textarea autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" aria-label="审核意见" placeholder="退回时填写返修意见" :disabled="busy || !!decision || failed || loading" />
-      <button v-for="action in (['select','revise'] as const)" :key="action" :data-testid="'review-'+action" class="btn" :disabled="busy || pending || !!decision || failed || loading" @click="decide(row,action)">{{ action==='select'?'采用':'退回返修' }}</button>
+      <button v-for="action in (['select','revise'] as const)" :key="action" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="decide(row,action)">{{ action==='select'?'采用':'退回返修' }}</button>
     </section>
     <template v-if="!videoSource">
     <select v-if="choices.length > 1" data-testid="edit-object" v-model="index" aria-label="编辑对象" :disabled="busy || pending">
@@ -749,7 +791,7 @@ onBeforeUnmount(() => {
         <p v-else-if="!manual" class="availability">自由改稿会将所选文字和要求发送至已配置的文本服务。直接编辑和指定替换在本页完成。</p>
         <label v-if="manual">{{nameField?'名称':'正文'}}<textarea autocomplete="off" spellcheck="false" data-testid="manual-draft" v-model="manualText" :rows="nameField?2:choice.documentId?14:8" :disabled="busy" /></label>
         <label v-else>{{shot?'本镜头要求':'修改要求'}}<textarea autocomplete="off" spellcheck="false" data-testid="request-draft" v-model="input" rows="4" :disabled="busy" maxlength="4000" :placeholder="addingLook?'11 岁 · 冬装':nameField?'改为：新名称':canRewrite?'让这段对白更克制，保留最后一句。':'把「原话」改为「新台词」，或输入“追加：新台词”'" /></label>
-        <button v-if="!proposed" class="btn" :disabled="busy || !!decision || !(manual?manualText:input).trim()" data-testid="preview-text" @click="preview">{{rewriting?'正在核对…':submitLabel}}</button>
+        <button v-if="!proposed" class="btn" :disabled="busy || !!decision || queryDisabled || !(manual?manualText:input).trim()" data-testid="preview-text" @click="preview">{{rewriting?'正在核对…':submitLabel}}</button>
         <section v-if="proposed">
           <p v-if="paused" role="status">连接已暂停，恢复后可继续保存。</p>
           <p v-else-if="verifying" role="status">正在核对编辑权限…</p>

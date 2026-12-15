@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ProjectReader } from '../../platform/project-reader'
-import { MCPRequestError } from '../../platform/mcp'
+import { accessStatus } from '../../platform/client'
 import ProjectMedia from '../ProjectMedia.vue'
 
 const props = defineProps<{reader:ProjectReader; candidate:string; originals:string[]}>()
@@ -28,20 +28,24 @@ async function compare(i:number) {
   pair.value = undefined
   divider.value = 50
   failed.value = false
+  // Either image can report revocation after the other has already failed.
+  async function read(file:string) {
+    try { return await props.reader.media(file,'image') }
+    catch (error) {
+      if (current === sequence && accessStatus(error)) {
+        close()
+        emit('denied')
+      }
+      throw error
+    }
+  }
   try {
-    const [original,candidate] = await Promise.all([
-      props.reader.media(source.value,'image'),
-      props.reader.media(props.candidate,'image')
-    ])
+    const [original,candidate] = await Promise.all([read(source.value),read(props.candidate)])
     if (current !== sequence) return
     if (!original.startsWith('blob:') || !candidate.startsWith('blob:')) throw Error()
     pair.value = { original,candidate }
-  } catch (error) {
-    if (current !== sequence) return
-    if (error instanceof MCPRequestError && [401,403].includes(error.status)) {
-      close()
-      emit('denied')
-    } else failed.value = true
+  } catch {
+    if (current === sequence) failed.value = true
   }
 }
 watch(() => JSON.stringify([props.candidate,props.originals]), close)
@@ -60,7 +64,7 @@ onBeforeUnmount(close)
       <button class="btn" type="button" data-testid="exit-compare" @click="close">退出对照</button>
     </template>
   </div>
-  <ProjectMedia v-if="!comparing" :reader="reader" :file-id="candidate" kind="image" label="当前镜头待审作品" contain/>
+  <ProjectMedia v-if="!comparing" :reader="reader" :file-id="candidate" kind="image" label="当前镜头待审作品" contain @denied="emit('denied')"/>
   <div v-else-if="failed" role="alert" class="compare-tools">
     暂时无法对照，请重试或退出查看待审作品。
     <button class="btn" type="button" data-testid="retry-compare" @click="compare(index)">重试</button>

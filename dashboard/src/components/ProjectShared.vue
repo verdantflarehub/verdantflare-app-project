@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import UnassignedSources from "./UnassignedSources.vue"
+import MaterialSource from "./MaterialSource.vue"
+import { sourceTargets, unassignedSources } from '../platform/material-source'
+import { createAssetImport, importError } from '../platform/asset-import'
+import { inject, computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ProjectReader, readerError } from '../platform/project-reader'
 import { useHost } from '../platform/host'
 import { dramaBrowserTarget, parseDramaPath } from '../platform/drama-route'
 import { worldTarget } from '../platform/route-links'
+import { filePurpose, fileLimit, groupedFileLabels } from '../platform/file-purpose'
 import ProjectRuns from './ProjectRuns.vue'
 import { selectedRun } from '../platform/production-runs'
 import ProjectMedia from './ProjectMedia.vue'
@@ -22,8 +27,20 @@ const q = (key: string) => {
 }
 const project = computed(() => props.reader.project!)
 const fileType = (path: string) => /\.(md|txt|json)$/i.test(path) ? 'document' : kind(path)
-const files = computed(() => project.value.manifest.files.filter(f => f.path.toLocaleLowerCase().includes(q('find').toLocaleLowerCase()) && (!q('fileType') || q('fileType') === fileType(f.path))))
+const labels = computed(() => groupedFileLabels(project.value.manifest.files))
+function purpose(f: { file_id: string; role?: string }) {
+  return labels.value.get(f.file_id)?.category ?? filePurpose(f.role)
+}
+const files = computed(() => {
+  const term = q('find').trim().toLocaleLowerCase(), type = q('fileType')
+  return project.value.manifest.files.filter(f =>
+    (!type || type === fileType(f.path)) &&
+    (!term || f.path.toLocaleLowerCase().includes(term) || filePurpose(f.role).includes(term) ||
+      (labels.value.has(f.file_id) && (purpose(f) + ' · ' + labels.value.get(f.file_id)?.title).includes(term))))
+})
+const visibleFiles = computed(() => files.value.slice(0, fileLimit(q('shown'))))
 const file = computed(() => project.value.manifest.files.find(f => f.file_id === q('file')))
+const fileLabel = computed(() => labels.value.get(q('file'))?.title)
 const fileInfo = ref<{ mime: string; size: number; sha256: string }>(), fileBusy = ref(false)
 let fileGeneration = 0
 const error = ref('')
@@ -35,6 +52,51 @@ const source = computed(() => sources.value.find(s => s.key === q('reference')))
 const reference = computed(() => refs.value.find(r => `${r.asset_id}:${r.asset_version_id}:${r.purpose}` === q('reference')))
 const referenceMaterials = computed(() => reference.value ? (props.reader.content?.ai_short_drama?.globals || []).filter(g => g.asset_id === reference.value!.asset_id && g.asset_version_id === reference.value!.asset_version_id) : [])
 const referenceUsages = computed(() => (props.reader.content?.ai_short_drama?.usages || []).filter(u => referenceMaterials.value.some(g => g.key === u.global_key)))
+const unassigned=computed(()=>unassignedSources(props.reader.content,refs.value))
+const choices=computed(()=>sourceTargets(props.reader.content,project.value.manifest.files))
+const selected=ref(''), assigning=ref(false)
+const reload=inject<()=>void>('reloadProject')
+let importer:ReturnType<typeof createAssetImport>|undefined
+function resetAssignment(){
+  importer?.dispose()
+  importer=undefined
+  selected.value=''
+  assigning.value=false
+  error.value=''
+}
+watch(reference,resetAssignment)
+onBeforeUnmount(resetAssignment)
+async function assign(){
+  const r=reference.value, p=project.value
+  if(!r||!unassigned.value.includes(r)||!p.can_write||assigning.value||hidden||!choices.value.some(t=>t.key===selected.value))return
+  assigning.value=true
+  error.value=''
+  let client:typeof importer
+  try{
+    importer?.dispose()
+    client=importer=createAssetImport(appSDK,window.localStorage,r.asset_id,r.asset_version_id)
+    const saved=client.pending()
+    if(saved){
+      const request=saved.request
+      if(!request.assign_unscoped||request.project_id!==p.project_id||request.purpose!==r.purpose||request.target!==selected.value){
+        error.value='该素材还有其他未确认的提交，请先在带入项目页查询结果。'
+        return
+      }
+      const result=await client.status()
+      if(result.state==='preparing'){error.value='正在保存，请稍后查询。';return}
+      client.clearTerminal()
+      if(result.state!=='committed'){error.value='提交未生效，请刷新作品后重试。';return}
+    }else{
+      const latest=await client.open(p.project_id)
+      if(latest.revision_id!==p.revision_id){error.value='作品已更新，请刷新后重新选择。';return}
+      await client.begin(latest,r.purpose,selected.value,true)
+      await client.submit()
+      client.clearTerminal()
+    }
+    if(client===importer)reload?.()
+  }catch(cause){if(client===importer)error.value=importError(cause)}
+  finally{if(client===importer)assigning.value=false}
+}
 const referenceContinuity = computed(() => reference.value ? (props.reader.content?.ai_short_drama?.continuity || []).filter(c => c.asset_id === reference.value!.asset_id && c.asset_version_id === reference.value!.asset_version_id) : [])
 const candidates = computed(() => props.reader.content?.ai_short_drama?.world_candidates || [])
 const candidate = computed(() => candidates.value.find(c => c.key === q('candidate')))
@@ -63,11 +125,11 @@ const isImeComposing = ref(false)
 function onFindKeydown(e: KeyboardEvent) { if (e.isComposing || e.keyCode === 229) return }
 function onFindInput(e: Event, router: { replace: (to: ReturnType<typeof link>) => unknown }) {
   if (isImeComposing.value) return
-  router.replace(link({ find: (e.target as HTMLInputElement).value || undefined }))
+  router.replace(link({ shown: undefined, find: (e.target as HTMLInputElement).value || undefined }))
 }
 function onFindCompositionEnd(e: CompositionEvent, router: { replace: (to: ReturnType<typeof link>) => unknown }) {
   isImeComposing.value = false
-  router.replace(link({ find: (e.target as HTMLInputElement).value || undefined }))
+  router.replace(link({ shown: undefined, find: (e.target as HTMLInputElement).value || undefined }))
 }
 onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
 </script>
@@ -76,8 +138,21 @@ onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
   <div class="shared-page">
     <p v-if="error" class="empty error" role="alert">{{ error }}</p>
     <template v-if="tab === 'files'">
-      <template v-if="q('file')"><section v-if="file" class="panel"><h2>{{ file.path }}</h2><p class="muted">{{ file.role || '未登记用途' }} · 固定内容版本 {{ file.content_ref.version_id }}</p><p v-if="fileBusy" class="muted" role="status">正在读取文件信息…</p><dl v-if="fileInfo"><dt>格式</dt><dd>{{ fileInfo.mime }}</dd><dt>大小</dt><dd class="tabular-nums">{{ fileInfo.size.toLocaleString('zh-CN') }} 字节</dd><dt>SHA-256</dt><dd class="tabular-nums">{{ fileInfo.sha256 }}</dd></dl><DramaDocument v-if="fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" :title="file.path" initially-expanded /><ProjectMedia v-else :reader="reader" :file-id="file.file_id" :kind="kind(file.path)" :label="file.path" /><ProjectMedia v-if="kind(file.path) !== 'file' || fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" kind="file" label="下载原文件" /></section><p v-else class="empty">文件不在当前项目修订中。</p></template>
-      <template v-else><header><h2>文件</h2><input type="search" :value="q('find')" placeholder="搜索文件路径" aria-label="搜索文件路径" @compositionstart="isImeComposing = true" @compositionend="onFindCompositionEnd($event, $router)" @keydown="onFindKeydown" @input="onFindInput($event, $router)"><select aria-label="按文件扩展类型筛选" :value="q('fileType')" @change="$router.replace(link({ fileType: ($event.target as HTMLSelectElement).value || undefined }))"><option value="">全部类型</option><option value="document">文档</option><option value="image">图片</option><option value="audio">音频</option><option value="video">视频</option><option value="file">其他文件</option></select></header><div class="rows"><RouterLink v-for="f in files" :key="f.file_id" class="asset-card" :to="link({ file: f.file_id })"><strong>{{ f.path }}</strong><small>{{ f.role || '未登记用途' }}</small></RouterLink></div><p v-if="!files.length" class="empty">暂无匹配文件。</p></template>
+      <UnassignedSources v-if="!q('file')" :reader="reader" :to="link({tab:'references'})"/>
+      <template v-if="q('file')"><section v-if="file" class="panel"><h2>{{ fileLabel || file.path }}</h2><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'file/'+file.file_id" /><p class="muted">{{ purpose(file) }}<template v-if="fileLabel"> · {{ file.path.split('/').pop() }}</template></p><p v-if="fileBusy" class="muted" role="status">正在读取文件信息…</p><dl v-if="fileInfo"><dt>格式</dt><dd>{{ fileInfo.mime }}</dd><dt>大小</dt><dd class="tabular-nums">{{ fileInfo.size.toLocaleString('zh-CN') }} 字节</dd></dl><details v-if="fileInfo"><summary>技术信息</summary><dl><template v-if="fileLabel"><dt>原始路径</dt><dd>{{ file.path }}</dd></template><dt>内容版本</dt><dd>{{ file.content_ref.version_id }}</dd><dt>SHA-256</dt><dd>{{ fileInfo.sha256 }}</dd></dl></details><DramaDocument v-if="fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" :title="file.path" initially-expanded external-download /><ProjectMedia v-else :reader="reader" :file-id="file.file_id" :kind="kind(file.path)" :label="kind(file.path) === 'file' ? '原件' : (fileLabel || file.path)" /><ProjectMedia v-if="kind(file.path) !== 'file' || fileType(file.path) === 'document'" :reader="reader" :file-id="file.file_id" kind="file" label="原件" /></section><p v-else class="empty">文件不在当前项目修订中。</p></template>
+      <template v-else><header><h2>文件</h2><input type="search" :value="q('find')" placeholder="搜索文件名、路径或用途" aria-label="搜索文件名、路径或用途" @compositionstart="isImeComposing = true" @compositionend="onFindCompositionEnd($event, $router)" @keydown="onFindKeydown" @input="onFindInput($event, $router)"><select aria-label="按文件扩展类型筛选" :value="q('fileType')" @change="$router.replace(link({ shown: undefined, fileType: ($event.target as HTMLSelectElement).value || undefined }))"><option value="">全部类型</option><option value="document">文档</option><option value="image">图片</option><option value="audio">音频</option><option value="video">视频</option><option value="file">其他文件</option></select>
+        <span class="muted" role="status">已显示 {{ visibleFiles.length }} / {{ files.length }} 份</span>
+      </header>
+      <div class="rows file-list">
+        <RouterLink v-for="f in visibleFiles" :key="f.file_id" class="asset-card" :to="link({ file: f.file_id })">
+          <span>{{ purpose(f) }}</span>
+          <div v-if="labels.has(f.file_id)"><strong>{{ labels.get(f.file_id)?.title }}</strong><small>{{ f.path.split('/').pop() }}</small></div>
+          <div v-else><strong>{{ f.path.split('/').pop() }}</strong><small v-if="f.path.includes('/')">{{ f.path }}</small></div>
+        </RouterLink>
+      </div>
+      <button v-if="visibleFiles.length < files.length" type="button" class="btn more-files"
+        @click="$router.replace(link({ shown: String(visibleFiles.length + 60) }))">显示更多文件</button>
+      <p v-if="!files.length" class="empty">暂无匹配文件。</p></template>
     </template>
     <template v-else-if="tab === 'runs'">
       <ProjectRuns :invalid="!!route.query.run && !run" :project="project" :drama="reader.content?.ai_short_drama" :selected="run" :to="r=>link({run:r.service_id+':'+r.run_id})" />
@@ -85,9 +160,17 @@ onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
     </template>
     <template v-else-if="tab === 'references'">
       <ProjectSourceDetail v-if="source" :reader="reader" :source="source" />
-      <template v-else-if="q('reference') && reference"><section class="panel"><h2>固定资产引用</h2><dl><dt>来源类型</dt><dd>数字世界固定资产版本</dd><dt>用途</dt><dd>{{ reference.purpose }}</dd><dt>资产</dt><dd class="tabular-nums">{{ reference.asset_id }}</dd><dt>版本</dt><dd class="tabular-nums">{{ reference.asset_version_id }}</dd></dl><button class="btn" @click="openWorld">打开来源详情</button><h3>许可与适配</h3><p class="muted">本项目引用未保存源包预览、许可范围与期限。请在来源固定版本详情核对实际读取权限、源文件及使用限制。</p></section><section class="panel"><h2>本项目使用位置</h2><div class="rows"><RouterLink v-for="g in referenceMaterials" :key="g.key" class="asset-card" :to="link({ reference: undefined, tab: g.kind, material: g.key })"><strong>{{ g.name }}</strong><small>{{ g.description || '查看本项目关联资料' }}</small></RouterLink><RouterLink v-for="c in referenceContinuity" :key="c.key" class="asset-card" :to="link({ reference: undefined, tab: 'continuity', continuity: c.key })"><strong>{{ c.name }}</strong><small>{{ c.description || '查看连续性记录' }}</small></RouterLink></div><ul v-if="referenceUsages.length"><li v-for="u in referenceUsages" :key="u.key">{{ u.description || u.key }} · 集 {{ u.target.episode_key }}<template v-if="u.target.scene_key"> / 场 {{ u.target.scene_key }}</template><template v-if="u.target.shot_key"> / 镜 {{ u.target.shot_key }}</template></li></ul><p v-if="!referenceMaterials.length && !referenceContinuity.length" class="muted">当前固定修订未登记业务对象与此资产版本的使用位置映射。</p></section></template><p v-else-if="q('reference')" class="empty">资产引用不在当前修订中。</p>
+      <template v-else-if="q('reference') && reference"><section class="panel"><h2>数字世界 · {{ reference.purpose }}</h2>
+        <form v-if="project.can_write && unassigned.includes(reference) && choices.length" @submit.prevent="assign">
+          <label>用于 <select v-model="selected" :disabled="assigning"><option value="">选择具体物料</option>
+            <option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+          <button type="submit" class="btn" :disabled="!selected||assigning">{{assigning?'正在保存…':'确认归属'}}</button>
+        </form>
+        <p v-if="!referenceMaterials.length && !referenceContinuity.length && !reference.target" class="muted">未登记业务对象与此资产版本的对应关系。</p>
+        <ul v-if="referenceUsages.length"><li v-for="u in referenceUsages" :key="u.key">{{ u.description || '关联镜头' }}</li></ul>
+        <button class="btn" @click="openWorld">打开来源详情</button><h3>许可与适配</h3><p class="muted">本项目引用未保存源包预览、许可范围与期限。请在来源固定版本详情核对实际读取权限、源文件及使用限制。</p></section><section v-if="referenceMaterials.length||referenceContinuity.length" class="panel"><h2>本项目使用位置</h2><div class="rows"><RouterLink v-for="g in referenceMaterials" :key="g.key" class="asset-card" :to="link({ reference: undefined, tab: g.kind, material: g.key })"><strong>{{ g.name }}</strong><small>{{ g.description || '查看本项目关联资料' }}</small></RouterLink><RouterLink v-for="c in referenceContinuity" :key="c.key" class="asset-card" :to="link({ reference: undefined, tab: 'continuity', continuity: c.key })"><strong>{{ c.name }}</strong><small>{{ c.description || '查看连续性记录' }}</small></RouterLink></div></section></template><p v-else-if="q('reference')" class="empty">资产引用不在当前修订中。</p>
       <template v-else-if="q('candidate')"><ProjectCandidateDetail v-if="candidate" :reader="reader" :candidate="candidate" /><p v-else class="empty">当前修订没有此入库候选。</p></template>
-      <template v-else><h2>资产引用</h2><h3>直接项目来源</h3><div class="rows"><RouterLink v-for="s in sources" :key="s.key" class="asset-card" :to="link({ reference: s.key })"><strong>{{ s.name }} · {{ s.purpose }}</strong><small class="tabular-nums">{{ s.category === 'music' ? '音乐' : '角色' }}项目 · {{ s.revision_id }}</small></RouterLink></div><p v-if="!sources.length" class="muted">暂无直接项目来源。</p><h3>数字世界固定资产</h3><div class="rows"><RouterLink v-for="r in refs" :key="`${r.asset_id}:${r.asset_version_id}:${r.purpose}`" class="asset-card" :to="link({ reference: `${r.asset_id}:${r.asset_version_id}:${r.purpose}` })"><strong>{{ r.purpose }}</strong><small class="tabular-nums">{{ r.asset_id }} · {{ r.asset_version_id }}</small></RouterLink></div><p v-if="!refs.length" class="empty">暂无固定资产引用。</p><h2>入库候选</h2><div class="rows"><RouterLink v-for="c in candidates" :key="c.key" class="asset-card" :to="link({ candidate: c.key })"><strong>{{ c.name }}</strong><small>{{ c.description || '查看入库依据与状态' }}</small></RouterLink></div><p v-if="!candidates.length" class="empty">暂无入库候选。</p></template>
+      <template v-else><h3 v-if="sources.length">直接项目来源</h3><div class="rows"><RouterLink v-for="s in sources" :key="s.key" class="asset-card" :to="link({ reference: s.key })"><strong>{{ s.name }} · {{ s.purpose }}</strong><small class="tabular-nums">{{ s.category === 'music' ? '音乐' : '角色' }}项目 · 固定版本</small></RouterLink></div><h2 v-if="unassigned.length">待归属参考</h2><div class="rows"><RouterLink v-for="r in unassigned" :key="`${r.asset_id}:${r.asset_version_id}:${r.purpose}`" class="asset-card" :to="link({ reference: `${r.asset_id}:${r.asset_version_id}:${r.purpose}` })"><strong>{{ r.purpose }}</strong><small class="tabular-nums">数字世界 · 查看固定版本</small></RouterLink></div><h2 v-if="candidates.length">入库候选</h2><div class="rows"><RouterLink v-for="c in candidates" :key="c.key" class="asset-card" :to="link({ candidate: c.key })"><strong>{{ c.name }}</strong><small>{{ c.description || '查看入库依据与状态' }}</small></RouterLink></div><p v-if="!candidates.length&&!unassigned.length&&!sources.length" class="empty">没有待归属的参考资料。</p></template>
     </template>
   </div>
 </template>
@@ -125,4 +208,11 @@ input,select { padding:10px 14px; border:0.5px solid var(--vf-hairline-outer, va
 .empty { padding:24px; border:1px dashed var(--line); border-radius:10px; color:var(--muted); }
 .error { color:var(--danger); }
 dl { display:grid; grid-template-columns:80px minmax(0,1fr); gap:12px; margin:20px 0; }
+.file-list { gap: 6px }
+.rows.file-list a { grid-template-columns: 6em minmax(0,1fr); align-items: center; padding: 12px 16px; gap: 14px }
+.file-list span { font-size: 13px; color: var(--muted) }
+.file-list small { display:block; margin-top:4px; line-height:1.5 }
+.file-list strong { font-size:14px; line-height:1.5 }
+.more-files { justify-self:center }
+.panel summary { cursor:pointer; color:var(--muted); font-size:13px }
 </style>

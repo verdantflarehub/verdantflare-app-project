@@ -4,6 +4,7 @@ package project
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,14 @@ import (
 // Actual independent Project service, MCP handler and PostgreSQL. Artifact and
 // World are explicit fixtures; this does not prove WorkBuddy or real storage.
 func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
+	testProjectWorkflow(t, "test", "")
+}
+
+func TestProductionNavigationMCP(t *testing.T) {
+	testProjectWorkflow(t, "ai_short_drama", "film")
+}
+
+func testProjectWorkflow(t *testing.T, category, format string) {
 	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
 	ctx := t.Context()
 	db := testdb.New(t)
@@ -32,7 +41,8 @@ func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := &coordination.Engine{Store: store, Peers: map[string]coordination.Peer{"world": &integrationPeer{}}}
-	s, err := NewService(ctx, db, content, integrationAssets{}, engine)
+	asset := desktopAsset{ref: AssetRef{AssetID: newID(), VersionID: newID(), Purpose: "reference"}}
+	s, err := NewService(ctx, db, content, asset, engine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +81,14 @@ func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
 		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &envelope) != nil || envelope.Result.IsError != (want >= 400) {
 			t.Fatalf("%s: status %d wanted %d", name, w.Code, want)
 		}
+		if want == 200 {
+			t.Log("MCP success", name)
+		}
 		if out != nil && json.Unmarshal(envelope.Result.Data, out) != nil {
 			t.Fatal("business result missing", name)
 		}
 	}
-	create := CreateRequest{CommitID: newID(), Name: "Desktop project", Category: "test", EntryPath: "entry.md", EntryText: "# First draft"}
+	create := CreateRequest{CommitID: newID(), Name: "Desktop project", Category: category, ProductionFormat: format, EntryPath: "entry.md", EntryText: "# First draft"}
 	var created, replayed Result
 	call(p, "project.create", create, 403, nil)
 	admin = true
@@ -89,6 +102,11 @@ func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
 	commit := CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Metadata: &MetadataChange{Name: &name}}}
 	var saved Result
 	call(p, "project.commit", commit, 200, &saved)
+	var receipt CommitStatus
+	call(p, "project.commit_status", StatusRequest{ProjectID: created.ProjectID, CommitID: commit.CommitID}, 200, &receipt)
+	if receipt.State != "committed" || receipt.Result == nil || receipt.Result.RevisionID != saved.RevisionID {
+		t.Fatal("save receipt did not identify the committed revision")
+	}
 	var opened OpenResult
 	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &opened)
 	if saved.ProjectID != created.ProjectID || opened.RevisionID != saved.RevisionID || opened.Manifest.Name != name || opened.RevisionID == created.RevisionID {
@@ -106,10 +124,14 @@ func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
 	// A committed save still has durable coordination deliveries pending. The
 	// production worker drains them; deletion must remain busy until it does.
 	admin = false
-	call(p, "project.delete", change, 403, nil)
+	if category == "ai_short_drama" {
+		call(p, "project.delete", change, 409, nil)
+	} else {
+		call(p, "project.delete", change, 403, nil)
+	}
 	var memberView ListResult
 	call(p, "project.list", ListRequest{}, 200, &memberView)
-	if len(memberView.Items) != 1 || !memberView.Items[0].IsOwner || memberView.Items[0].CanDelete || !memberView.Items[0].CanWrite {
+	if len(memberView.Items) != 1 || memberView.Items[0].ProductionFormat != format || !memberView.Items[0].IsOwner || memberView.Items[0].CanDelete != (category == "ai_short_drama") || !memberView.Items[0].CanWrite {
 		t.Fatal("ownership granted organization administration")
 	}
 	admin = true
@@ -127,12 +149,18 @@ func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
 	}
 	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 403, nil)
 	admin = false
-	call(p, "project.lifecycle_status", LifecycleStatusRequest{ProjectID: created.ProjectID, ChangeID: change.ChangeID}, 403, nil)
+	if category == "ai_short_drama" {
+		call(p, "project.lifecycle_status", LifecycleStatusRequest{ProjectID: created.ProjectID, ChangeID: change.ChangeID}, 200, &status)
+	} else {
+		call(p, "project.lifecycle_status", LifecycleStatusRequest{ProjectID: created.ProjectID, ChangeID: change.ChangeID}, 403, nil)
+	}
 	admin = true
 	version = deleted.LifecycleVersion
 	change.ChangeID = newID()
 	admin = false
-	call(p, "project.restore", change, 403, nil)
+	if category != "ai_short_drama" {
+		call(p, "project.restore", change, 403, nil)
+	}
 	admin = true
 	call(p, "project.restore", change, 200, &restored)
 	if restored.Deleted || restored.LifecycleVersion != 2 {
@@ -142,4 +170,65 @@ func TestDesktopProjectMCPCreateSaveReopenAndLifecycle(t *testing.T) {
 	if opened.RevisionID != saved.RevisionID || !strings.Contains(opened.Manifest.Name, "Saved") {
 		t.Fatal("restore changed saved content")
 	}
+
+	use := UseAssetRequest{ProjectID: created.ProjectID, ExpectedRevisionID: saved.RevisionID, CommitID: newID(), AssetID: asset.ref.AssetID, VersionID: asset.ref.VersionID, Purpose: asset.ref.Purpose}
+	var linked Result
+	call(p, "project.use_asset", use, 200, &linked)
+	var latest OpenResult
+	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &latest)
+	if latest.RevisionID != linked.RevisionID || latest.RevisionID == saved.RevisionID || len(latest.Manifest.AssetRefs) != 1 || latest.Manifest.AssetRefs[0] != asset.ref {
+		t.Fatal("asset was not bound to the selected version")
+	}
+	if format == "" {
+		return
+	}
+	if string(latest.Manifest.Extensions[productionFormatKey]) != `"film"` {
+		t.Fatal("format lost after save")
+	}
+	use.Target = "file/" + latest.Manifest.EntryDocumentID
+	use.AssignUnscoped = true
+	use.ExpectedRevisionID = latest.RevisionID
+	use.CommitID = newID()
+	call(stranger, "project.use_asset", use, 403, nil)
+	call(p, "project.use_asset", use, 200, &linked)
+	call(p, "project.use_asset", use, 200, &replayed)
+	if replayed.RevisionID != linked.RevisionID {
+		t.Fatal("assignment replayed twice")
+	}
+	call(p, "project.commit_status", StatusRequest{ProjectID: created.ProjectID, CommitID: use.CommitID}, 200, &receipt)
+	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &latest)
+	if receipt.State != "committed" || receipt.Result.RevisionID != linked.RevisionID || latest.RevisionID != linked.RevisionID || len(latest.Manifest.AssetRefs) != 1 || latest.Manifest.AssetRefs[0].Target != use.Target {
+		t.Fatal("assignment not atomic")
+	}
+	use.ExpectedRevisionID, use.CommitID = latest.RevisionID, newID()
+	call(p, "project.use_asset", use, 400, nil)
+	use.AssignUnscoped = false
+	use.Target = "material/missing/night"
+	use.CommitID = newID()
+	call(p, "project.use_asset", use, 400, nil)
+	call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &latest)
+	if latest.RevisionID != linked.RevisionID {
+		t.Fatal("invalid request changed head")
+	}
+}
+
+type desktopAsset struct {
+	integrationAssets
+	ref AssetRef
+}
+
+func (a desktopAsset) References(_ context.Context, _ Principal, ref AssetRef) ([]ContentRef, error) {
+	ref.Target = ""
+	if ref != a.ref {
+		return nil, ErrNotFound
+	}
+	return nil, nil
+}
+
+func (a desktopAsset) Resolve(_ context.Context, _ Principal, ref AssetRef) (AssetResolution, error) {
+	ref.Target = ""
+	if ref != a.ref {
+		return AssetResolution{}, ErrNotFound
+	}
+	return AssetResolution{Grants: []coordination.Grant{{ResourceID: ref.AssetID}}}, nil
 }

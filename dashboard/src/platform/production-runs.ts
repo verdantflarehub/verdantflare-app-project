@@ -20,7 +20,19 @@ function uniqueKeys(items:{key:string}[]) {
 }
 
 const services: Record<string,string> = {image:'图像制作',video:'视频制作',speech:'对白与配音',music:'音乐制作',blender:'片场制作'}
-export const serviceLabel = (key:string) => Object.hasOwn(services,key) ? services[key] : '制作任务'
+// Only for display and opening a verified task. Keep service_id intact in all locators.
+export function runProvider(key:string) {
+  switch(key) {
+    case 'image-mcp': return 'image'
+    case 'video-engine-cluster':
+    case 'h3-fasth3': return 'video'
+    default: return key
+  }
+}
+export function serviceLabel(key:string) {
+  const provider=runProvider(key)
+  return Object.hasOwn(services,provider) ? services[provider] : '制作任务'
+}
 
 export const runKey = (run:RunRef) => JSON.stringify([run.service_id,run.run_id])
 
