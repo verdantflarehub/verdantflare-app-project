@@ -85,7 +85,7 @@ test('catalog name preview is local and only confirmation writes the one selecte
  assert.equal(data.size,1)
 })
 
-test('general directory lists works only and preserves legacy music and drama links',async t=>{
+for (const entry of ['/projects','/projects?category=character']) test('work directory excludes archives on ' + entry,async t=>{
  setup(t)
  const archive={...card,project_id:id(8),category:'character',name:'人物旧档'}
  const calls:unknown[]=[]
@@ -93,7 +93,7 @@ test('general directory lists works only and preserves legacy music and drama li
    calls.push({name,args})
    return {items:[card,archive,{...archive,project_id:id(9),category:'music-mv',name:'旧音乐工程'}]}
  }})
- const ui=await view.mount('pages/ProjectBrowser.vue',{},'/projects',{routerView:true})
+ const ui=await view.mount('pages/ProjectBrowser.vue',{},entry,{routerView:true})
  try {
   assert.deepEqual(calls,[{name:'project.list',args:{limit:100,deleted:false}}])
   assert.match(ui.html(),/全部项目/)
@@ -102,7 +102,7 @@ test('general directory lists works only and preserves legacy music and drama li
   assert.match(ui.html(),/共 2 个项目/)
   assert.match(ui.html(),/旧音乐工程/)
   assert.ok(ui.html().includes('/ai_short_drama/'+id(1)))
-  assert.doesNotMatch(ui.html(),/category=character/)
+  assert.doesNotMatch(ui.html(),/人物旧档|角色设计<\/h1>/)
   assert.doesNotMatch(ui.html(),/catalog-chat|MCP 对话/)
  } finally {ui.unmount()}
 })

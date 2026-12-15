@@ -46,7 +46,7 @@ test('extFilter=album survives detail breadcrumb return; project name, project l
   assert.doesNotMatch(list, /[?&]kind=/, 'extFilter never reuses kind')
 })
 
-test('mounted extensions tab links albums with extFilter and appearances without it; project list cards clear extFilter', async () => {
+test('mounted extensions tab links albums with extFilter and appearances without it; legacy list filters cannot surface archives in the works directory', async () => {
   const render = renderer({ read: cardsRead })
   const page = await render.mount('pages/ProjectBrowser.vue', { testReader: characterReader() as never }, `/projects?category=character&project=${CHARACTER}&tab=extensions&extFilter=album`)
   let links = hrefs(page.html())
@@ -61,7 +61,7 @@ test('mounted extensions tab links albums with extFilter and appearances without
   all.unmount()
   const list = await render.mount('pages/ProjectBrowser.vue', {}, '/projects?category=character&extFilter=album')
   const open = hrefs(list.html()).find(h => h.includes(`project=${CHARACTER}`))
-  assert.ok(open, 'project list card'); assert.doesNotMatch(open, /extFilter/)
+  assert.equal(open, undefined); assert.match(list.html(), /全部项目/); assert.doesNotMatch(list.html(), /晴子 v2 · 角色设计/)
   list.unmount()
 })
 

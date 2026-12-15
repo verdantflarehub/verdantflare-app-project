@@ -57,7 +57,14 @@ const dramaParam = (key: string) => {
   return query(key)
 }
 const projectID = computed(() => dramaLocation.value?.projectId || query('project'))
-const filter = computed(() => dramaLocation.value ? 'ai_short_drama' : isCategory(query('category')) ? query('category') : ''), search = computed(() => dramaLocation.value?.query.q || query('q'))
+const filter = computed(() => {
+  if (dramaLocation.value) return 'ai_short_drama'
+  const category = query('category')
+  // Older Studio hosts open the work directory with a default character filter.
+  if (category === 'character' && !projectID.value) return ''
+  return isCategory(category) ? category : ''
+})
+const search = computed(() => dramaLocation.value?.query.q || query('q'))
 const sort = computed(() => query('sort') === 'name' ? 'name' : 'updated')
 const categories = projectCategories
 const categoryName = (key: string) => categories.find(c => c.key === key)?.label || '项目'
