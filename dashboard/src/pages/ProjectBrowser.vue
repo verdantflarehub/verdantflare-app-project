@@ -7,6 +7,7 @@ import { isProjectID, ProjectReader, readerError, projectContentView, type Detai
 import { formats, creationDestinations } from '../platform/project-create'
 import { videoStages, isVideoFamily, inDirectory } from '../platform/project-management'
 import DramaIcon from '../components/drama/DramaIcon.vue'
+import {emptyStage} from '../platform/work-structure'
 import VideoOverview from '../components/video/VideoOverview.vue'
 import ProjectMedia from '../components/ProjectMedia.vue'
 import CharacterReferences from '../components/CharacterReferences.vue'
@@ -535,7 +536,15 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         </nav>
         <ProjectShared v-if="shared" :reader="reader" :tab="activeTab!.key" />
         <VideoOverview v-else-if="family&&activeTab?.key==='overview'" :reader="reader" :link="menuLink" />
-        <CreativeVideoEditor v-else-if="!reader.content && project.manifest.category === 'creative_video'" :reader="reader" @saved="creativeSaved" />
+        <template v-else-if="!reader.content && project.manifest.category === 'creative_video'">
+          <CreativeVideoEditor v-if="activeTab?.key==='brief' && project.can_write && project.head_revision_id===project.revision_id" :reader="reader" @saved="creativeSaved" />
+          <section v-else class="panel">
+            <h2>{{ activeTab?.label }}</h2>
+            <p class="muted">{{emptyStage(activeTab?.key)}}</p>
+            <RouterLink v-if="activeTab?.key!=='brief' && project.can_write && project.head_revision_id===project.revision_id" :to="menuLink('brief')">填写任务书</RouterLink>
+            <RouterLink v-if="project.manifest.files.length" class="btn" :to="menuLink('files')">工程与文件</RouterLink>
+          </section>
+        </template>
         <div v-else-if="!content" class="state">暂无业务内容。</div>
         <ShortDramaProject v-else-if="drama" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
         <CreativeVideoProject v-else-if="creative" :reader="reader" :tab="activeTab?.key || 'overview'" @saved="creativeSaved" />

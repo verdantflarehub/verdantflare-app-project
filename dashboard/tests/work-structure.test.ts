@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { singleFilm, seasonOf, episodeMatches } from '../src/platform/work-structure.ts'
+import { emptyStage, singleFilm, seasonOf, episodeMatches } from '../src/platform/work-structure.ts'
 import { unassignedSources, sourceTargets } from '../src/platform/material-source.ts'
 import { updateObjectText } from '../src/platform/object-text.ts'
 import { inDirectory, videoStages, projectMenus } from '../src/platform/project-management.ts'
@@ -51,4 +51,11 @@ test('assignment hash removes only the unassigned fixed version',async()=>{
   const scoped={...source,target:'cast/b'}
   assert.equal(await requestHash({...request,assign_unscoped:true},[source,scoped]),await requestHash(request,[scoped]))
   assert.notEqual(await requestHash(request,[source,scoped]),await requestHash(request,[scoped]))
+})
+
+test('empty creative stages describe the current stage only',()=>{
+  const labels=videoStages.slice(1).map(s=>emptyStage(s.key))
+  assert.equal(new Set(labels).size,7)
+  assert.match(labels[0],/任务书/)
+  assert.match(labels[6],/成片/)
 })
