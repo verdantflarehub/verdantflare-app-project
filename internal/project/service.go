@@ -120,22 +120,45 @@ func (s *Service) insertCommit(ctx context.Context, tx pgx.Tx, p Principal, c co
 	return e
 }
 
+func creationGroup(groups []Group, id, subject string, diag *createDiagnostic) *Group {
+	for i := range groups {
+		if groups[i].ID == id {
+			if groups[i].Members[subject] != "creator" {
+				diag.reason = "creator_role_required"
+				return nil
+			}
+			return &groups[i]
+		}
+	}
+	diag.reason = "group_not_found"
+	return nil
+}
+
 func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Result, error) {
+	return s.create(ctx, p, r, &createDiagnostic{})
+}
+
+func (s *Service) create(ctx context.Context, p Principal, r CreateRequest, diag *createDiagnostic) (Result, error) {
+	diag.reason = "invalid_principal"
 	if !p.Valid() {
 		return Result{}, ErrForbidden
 	}
+	diag.reason = "invalid_commit_id"
 	if !ValidID(r.CommitID) {
 		return Result{}, ErrInvalid
 	}
+	diag.reason = "invalid_request"
 	hash, e := digest(r)
 	if e != nil {
 		return Result{}, ErrInvalid
 	}
+	diag.reason = "begin_transaction"
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
 		return Result{}, e
 	}
 	defer tx.Rollback(context.Background())
+	diag.reason = "lookup_commit"
 	if e = advisory(ctx, tx, "create:"+p.OrganizationID+":"+p.SubjectID+":"+r.CommitID); e != nil {
 		return Result{}, e
 	}
@@ -143,14 +166,17 @@ func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Res
 	e = tx.QueryRow(ctx, "SELECT project_id::text,request_sha256 FROM studio.project_create_requests WHERE organization_id=$1 AND subject_id=$2 AND commit_id=$3", p.OrganizationID, p.SubjectID, r.CommitID).Scan(&id, &prior)
 	if e == nil {
 		if prior != hash {
+			diag.reason = "commit_conflict"
 			return Result{}, ErrIdempotency
 		}
 	} else if errors.Is(e, pgx.ErrNoRows) {
 		id = newID()
+		diag.reason = "invalid_initial_content"
 		plan, err := initial(r, id)
 		if err != nil {
 			return Result{}, err
 		}
+		diag.reason = "insert_project"
 		if _, e = tx.Exec(ctx, "INSERT INTO studio.projects(project_id,organization_id,owner_id,name,category) VALUES($1,$2,$3,$4,$5)", id, p.OrganizationID, p.SubjectID, r.Name, r.Category); e != nil {
 			return Result{}, e
 		}
@@ -158,9 +184,11 @@ func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Res
 			return Result{}, e
 		}
 		if r.GroupID != "" {
+			diag.reason = "invalid_group_id"
 			if !ValidID(r.GroupID) {
 				return Result{}, ErrInvalid
 			}
+			diag.reason = "lookup_group"
 			if e = advisory(ctx, tx, "groups:"+p.OrganizationID); e != nil {
 				return Result{}, e
 			}
@@ -168,20 +196,16 @@ func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Res
 			if err != nil {
 				return Result{}, err
 			}
-			var target *Group
-			for i := range groups {
-				if groups[i].ID == r.GroupID {
-					target = &groups[i]
-					break
-				}
-			}
-			if target == nil || target.Members[p.SubjectID] != "creator" {
+			target := creationGroup(groups, r.GroupID, p.SubjectID, diag)
+			if target == nil {
 				return Result{}, ErrForbidden
 			}
+			diag.reason = "grant_group"
 			target.Grants[id] = "editor"
 			if _, e = tx.Exec(ctx, "UPDATE studio.project_groups SET grants=$3,revision=revision+1 WHERE organization_id=$1 AND group_id=$2", p.OrganizationID, target.ID, target.Grants); e != nil {
 				return Result{}, e
 			}
+			diag.reason = "sync_group"
 			for member := range target.Members {
 				if member != p.SubjectID {
 					if e = s.syncGroup(ctx, tx, p, groups, id, member); e != nil {
@@ -190,21 +214,26 @@ func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Res
 				}
 			}
 		}
+		diag.reason = "record_request"
 		if _, e = tx.Exec(ctx, "INSERT INTO studio.project_create_requests(organization_id,subject_id,commit_id,project_id,request_sha256) VALUES($1,$2,$3,$4,$5)", p.OrganizationID, p.SubjectID, r.CommitID, id, hash); e != nil {
 			return Result{}, e
 		}
+		diag.reason = "insert_commit"
 		if e = s.insertCommit(ctx, tx, p, commitRecord{ProjectID: id, CommitID: r.CommitID, Hash: hash, Revision: newID(), Plan: plan}); e != nil {
 			return Result{}, e
 		}
+		diag.reason = "audit"
 		if e = audit(ctx, tx, p, "project.prepare", id); e != nil {
 			return Result{}, e
 		}
 	} else {
 		return Result{}, e
 	}
+	diag.reason = "commit_transaction"
 	if e = tx.Commit(ctx); e != nil {
 		return Result{}, e
 	}
+	diag.reason = "resume"
 	return s.resume(ctx, p, id, r.CommitID)
 }
 func (s *Service) Commit(ctx context.Context, p Principal, r CommitRequest) (Result, error) {

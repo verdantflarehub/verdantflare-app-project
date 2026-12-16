@@ -51,11 +51,23 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		p := Principal{OrganizationID: r.Header.Get("X-Organization-Id"), SubjectID: r.Header.Get("X-User-Id"), RequestID: r.Header.Get("X-Request-Id")}
+		var diag createDiagnostic
+		reject := func(reason string, cause error) {
+			if r.URL.Path == "/internal/v1/project/create" {
+				if !ValidID(p.RequestID) {
+					p.RequestID = newID()
+				}
+				status, _ := httpFailure(cause)
+				diag.reason = reason
+				diag.log(r.Context(), p, status)
+			}
+			httpError(w, p, cause)
+		}
 		authHeader := r.Header.Get("Authorization")
 		actual := sha256.Sum256([]byte(authHeader))
 		for _, header := range []string{"Authorization", "X-Organization-Id", "X-User-Id", "X-Request-Id"} {
 			if len(r.Header.Values(header)) != 1 {
-				httpError(w, p, ErrForbidden)
+				reject("principal_headers", ErrForbidden)
 				return
 			}
 		}
@@ -63,17 +75,17 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		if !primaryOK {
 			matched, routeAllowed := matchScopedCaller(authHeader, r.Method, r.URL.Path, compiledCallers, time.Now().UTC())
 			if !matched || !routeAllowed {
-				httpError(w, p, ErrForbidden)
+				reject("caller_denied", ErrForbidden)
 				return
 			}
 		}
 		if !p.Valid() {
-			httpError(w, p, ErrForbidden)
+			reject("invalid_principal", ErrForbidden)
 			return
 		}
 		origins := r.Header.Values("X-Review-Origin")
 		if len(origins) > 1 || len(origins) == 1 && origins[0] != "agent" && origins[0] != "human_interactive" {
-			httpError(w, p, ErrForbidden)
+			reject("invalid_review_origin", ErrForbidden)
 			return
 		}
 		p.ReviewOrigin = "agent"
@@ -88,17 +100,20 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		}
 		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != "POST" || r.URL.RawQuery != "" || err != nil || mt != "application/json" || r.Header.Get("Content-Encoding") != "" {
-			httpError(w, p, ErrInvalid)
+			reject("invalid_transport", ErrInvalid)
 			return
 		}
 		data, err := io.ReadAll(io.LimitReader(r.Body, MaxManifestBytes+1))
 		if err != nil || len(data) > MaxManifestBytes {
-			httpError(w, p, ErrInvalid)
+			reject("invalid_body", ErrInvalid)
 			return
 		}
 		decode := func(v any) bool {
 			if strictjson.Decode(bytes.NewReader(data), MaxManifestBytes, v) != nil {
-				httpError(w, p, ErrInvalid)
+				if r.URL.Path == "/internal/v1/project/create" {
+					diag.invalidArguments(data)
+				}
+				reject(diag.reason, ErrInvalid)
 				return false
 			}
 			return true
@@ -208,11 +223,13 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			if !decode(&req) {
 				return
 			}
+			diag.groupID = req.GroupID
 			if req.GroupID == "" && !allowPersonalCreation(primaryOK, r.Header) {
+				diag.reason = "personal_not_allowed"
 				err = ErrForbidden
 				break
 			}
-			result, err = s.Create(r.Context(), p, req)
+			result, err = s.create(r.Context(), p, req, &diag)
 		case "/internal/v1/project/list":
 			var req ListRequest
 			if !decode(&req) {
@@ -355,7 +372,7 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			err = ErrNotFound
 		}
 		if err != nil {
-			httpError(w, p, err)
+			reject(diag.reason, err)
 			return
 		}
 		w.Header().Set("X-Request-Id", p.RequestID)
@@ -402,7 +419,7 @@ func decodeCommit(data []byte) (CommitRequest, error) {
 	}
 	return request, nil
 }
-func httpError(w http.ResponseWriter, p Principal, err error) {
+func httpFailure(err error) (int, string) {
 	status, code := 500, "INTERNAL"
 	for _, v := range []struct {
 		error
@@ -413,6 +430,10 @@ func httpError(w http.ResponseWriter, p Principal, err error) {
 			break
 		}
 	}
+	return status, code
+}
+func httpError(w http.ResponseWriter, p Principal, err error) {
+	status, code := httpFailure(err)
 	if !ValidID(p.RequestID) {
 		p.RequestID = newID()
 	}
