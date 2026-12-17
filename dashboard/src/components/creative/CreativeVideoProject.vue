@@ -2,7 +2,7 @@
 import ObjectTextEdit from "../ObjectTextEdit.vue"
 import UnassignedSources from "../UnassignedSources.vue"
 import MaterialSource from "../MaterialSource.vue"
-import { computed } from 'vue'
+import { computed, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import ProjectMedia from '../ProjectMedia.vue'
 import CreativeVideoEditor from './CreativeVideoEditor.vue'
@@ -17,6 +17,9 @@ const route = useRoute()
 const work = computed(() => props.reader.content!.creative_video!)
 const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const link = (change: Record<string, string | undefined>) => ({ path: route.path, query: { ...route.query, ...change } })
+watchEffect(() => {
+  if (props.tab === 'shots') props.reader.prepareShot(query('shot'))
+})
 const selectedVariant = computed(() => work.value.delivery_variants.find(v => v.key === query('variant')) || work.value.delivery_variants[0])
 const selectedEdit = computed(() => work.value.edits.find(e => e.key === query('edit')) || work.value.edits[0])
 const selectedShot = computed(() => work.value.shots.find(s => s.key === query('shot')) || work.value.shots[0])

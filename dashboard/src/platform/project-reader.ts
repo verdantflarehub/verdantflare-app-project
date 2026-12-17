@@ -91,6 +91,15 @@ export class ProjectReader {
     return fetch(path, { credentials: 'same-origin', cache: path.startsWith('/studio/media/') ? 'default' : 'no-store', redirect: 'error', signal: this.controller.signal })
   }
 
+  // Only prepare a descriptor for an unambiguous deep link. Never fetch the movie before play.
+  prepareShot(shot: string) {
+    if (!shot || this.disposed) return
+    const takes = this.content?.creative_video?.takes.filter(take => take.shot_key === shot)
+    if (takes?.length !== 1 || !takes[0].file_id || takes[0].status === 'rejected' || takes[0].status === 'failed') return
+    // download() caches the in-flight descriptor and evicts a failed lookup. The player
+    // still handles the actual download, integrity check, retry and error display.
+    void this.download(takes[0].file_id).catch(() => {})
+  }
   async download(id: string): Promise<Download> {
     this.active()
     if (!this.downloads.has(id)) {
