@@ -302,6 +302,12 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 		if err != nil {
 			return Result{}, err
 		}
+		if !publication {
+			plan.DirectorTrace, err = readDirectorBatch(previous, r)
+			if err != nil {
+				return Result{}, err
+			}
+		}
 		c = commitRecord{ProjectID: r.ProjectID, CommitID: r.CommitID, Hash: hash, Expected: r.ExpectedRevisionID, Revision: newID(), Plan: plan}
 		if e = s.insertCommit(ctx, tx, p, c); e != nil {
 			return Result{}, e

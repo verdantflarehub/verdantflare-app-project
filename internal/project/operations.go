@@ -235,6 +235,7 @@ type WorldReceipt struct {
 	Result  *WorldResult `json:"result,omitempty"`
 }
 type preparePlan struct {
+	DirectorTrace   *directorBatch          `json:"director_trace,omitempty"`
 	Manifest        Manifest                `json:"manifest"`
 	Writes          []TextWrite             `json:"writes"`
 	ManifestWriteID string                  `json:"manifest_write_id"`

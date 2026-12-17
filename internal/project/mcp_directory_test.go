@@ -14,9 +14,9 @@ import (
 // A closed input error proves that the advertised tool reached the business
 // decoder; a 404 or an RPC error instead indicates an unbound name.
 func TestMCPProjectDirectoryRoutes(t *testing.T) {
-	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 17) })
+	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 18) })
 	t.Run("configured", func(t *testing.T) {
-		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 18)
+		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 19)
 	})
 }
 

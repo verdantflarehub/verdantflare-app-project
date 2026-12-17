@@ -133,6 +133,12 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				return
 			}
 			result, err = s.CrewTaskOpinions(r.Context(), p, req)
+		case "/internal/v1/project/director_trace_list":
+			var req TraceQuery
+			if !decode(&req) {
+				return
+			}
+			result, err = s.DirectorTraces(r.Context(), p, req)
 		case "/internal/v1/project/crew_task_list":
 			var req CrewTaskListRequest
 			if !decode(&req) {

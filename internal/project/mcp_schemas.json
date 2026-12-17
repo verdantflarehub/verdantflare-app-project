@@ -1572,5 +1572,37 @@
       "required": ["project_id", "expected_revision_id", "commit_id", "source_project_id", "source_revision_id", "source_character_key", "source_file_ids"],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "project.director_trace_list",
+    "description": "List versioned director client reports, not proof of generation or independent approval. Project members only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "DirectorTraceListRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "shot": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "before": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      }
+    }
   }
 ]
