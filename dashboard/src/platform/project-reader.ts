@@ -92,12 +92,15 @@ export class ProjectReader {
   }
 
   // Only prepare a descriptor for an unambiguous deep link. Never fetch the movie before play.
+  private selectedMovie?: string
   prepareShot(shot: string) {
+    this.selectedMovie = undefined
     if (!shot || this.disposed) return
     const takes = this.content?.creative_video?.takes.filter(take => take.shot_key === shot)
     if (takes?.length !== 1 || !takes[0].file_id || takes[0].status === 'rejected' || takes[0].status === 'failed') return
     // download() caches the in-flight descriptor and evicts a failed lookup. The player
     // still handles the actual download, integrity check, retry and error display.
+    this.selectedMovie = takes[0].file_id
     void this.download(takes[0].file_id).catch(() => {})
   }
   async download(id: string): Promise<Download> {
@@ -164,6 +167,27 @@ export class ProjectReader {
     }
     return this.thumbnails.get(cacheKey)!
   }
+  private async streamingSource(read: Download): Promise<string | null> {
+    // Studio verifies the original against the granted SHA-256 at cache fill and
+    // rechecks access and integrity on each range. Legacy session URLs still use blobs.
+    const path = controlledContentPath(read.content_path)
+    if (!path.startsWith('/studio/media/') || !path.endsWith('/original-v1')) return null
+    const head = await fetch(path, {
+      method: 'HEAD', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: this.controller.signal
+    })
+    this.active()
+    if (head.status === 401 || head.status === 403) throw new MCPRequestError('视频读取权限已失效。', head.status)
+    if (head.status !== 200 || head.headers.get('Accept-Ranges') !== 'bytes') return null
+    const tag = head.headers.get('ETag')
+    const length = head.headers.get('Content-Length')
+    if (!tag || !length) return null
+    if (tag !== '"' + read.version.sha256 + '"' || length !== String(read.version.size)
+        || head.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'video/mp4') {
+      throw new Error('视频版本、长度或类型不匹配。')
+    }
+    return new URL(path, location.origin).href
+  }
+
   async media(id: string, kind: 'image' | 'audio' | 'video'): Promise<string> {
     const read = await this.download(id)
     const mime = read.version.mime.split(';')[0].trim().toLowerCase()
@@ -172,6 +196,10 @@ export class ProjectReader {
     if (read.version.size > 128 * 1024 * 1024) throw new Error('文件超过浏览器预览大小，请下载查看。')
     if (!this.blobs.has(id)) {
       const promise = this.reads.run(async () => {
+        if (this.selectedMovie === id && mime === 'video/mp4') {
+          const url = await this.streamingSource(read)
+          if (url) return url
+        }
         const response = await this.fetchOriginal(id, read)
         if (!response.ok) throw new MCPRequestError('媒体读取失败，请重试。', response.status)
         if (!response.body) throw new Error('媒体没有可读取的内容。')

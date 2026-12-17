@@ -23,3 +23,41 @@ test('only prepare the one requested creative shot descriptor, never fetch origi
   assert.deepEqual(ids, ['f1'])
   assert.equal(fetch.mock.callCount(), 0)
 })
+
+test('only stream MP4 with authenticated fixed path and matching strong ETag, otherwise verify the blob', async t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  const origin = 'https://studio.test'
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin } })
+  t.after(() => { if (old) Object.defineProperty(globalThis, 'location', old); else Reflect.deleteProperty(globalThis, 'location') })
+  const path = '/studio/media/' + 'a'.repeat(64) + '/' + 'b'.repeat(64) + '/original-v1'
+  const bytes = new Uint8Array([1,2,3])
+  const sha = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex')
+  const version = { mime:'video/mp4', size:3, sha256:sha }
+  let status = 200, tag = '"' + sha + '"'
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (input: string, options: RequestInit) => {
+    calls.push(options.method || 'GET')
+    assert.equal(options.credentials,'same-origin')
+    assert.equal(options.redirect,'error')
+    assert.equal(input,path)
+    if (options.method !== 'HEAD') return new Response(bytes)
+    return new Response(null,{status,headers:{'Content-Type':'video/mp4','Content-Length':'3','ETag':tag,'Accept-Ranges':'bytes'}})
+  })
+  const make = () => {
+    const reader = new ProjectReader('p')
+    reader.content = { creative_video: { takes: [{shot_key:'S01',file_id:'file',status:'candidate'}] } } as typeof reader.content
+    t.mock.method(reader,'download',async () => ({version, content_path:path}))
+    reader.prepareShot('S01')
+    t.after(()=>reader.dispose())
+    return reader
+  }
+  assert.equal(await make().media('file','video'),origin+path)
+  status = 403
+  await assert.rejects(make().media('file','video'), /权限/)
+  status = 200; tag = '"different"'
+  await assert.rejects(make().media('file','video'), /不匹配/)
+  assert.deepEqual(calls,['HEAD','HEAD','HEAD'])
+  status = 405
+  assert.match(await make().media('file','video'),/^blob:/)
+  assert.deepEqual(calls.slice(-2),['HEAD','GET'])
+})

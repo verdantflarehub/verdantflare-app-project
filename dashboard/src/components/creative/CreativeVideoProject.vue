@@ -18,7 +18,7 @@ const work = computed(() => props.reader.content!.creative_video!)
 const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const link = (change: Record<string, string | undefined>) => ({ path: route.path, query: { ...route.query, ...change } })
 watchEffect(() => {
-  if (props.tab === 'shots') props.reader.prepareShot(query('shot'))
+  props.reader.prepareShot(props.tab === 'shots' ? query('shot') : '')
 })
 const selectedVariant = computed(() => work.value.delivery_variants.find(v => v.key === query('variant')) || work.value.delivery_variants[0])
 const selectedEdit = computed(() => work.value.edits.find(e => e.key === query('edit')) || work.value.edits[0])
