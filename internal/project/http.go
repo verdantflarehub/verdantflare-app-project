@@ -120,6 +120,44 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		}
 		var result any
 		switch r.URL.Path {
+		case "/internal/v1/project/skill_guide":
+			var q filmQuery
+			if !decode(&q) {
+				return
+			}
+			result, err = s.filmGuide(r.Context(), p, q, serviceToken)
+		case "/internal/v1/project/production_read":
+			var q filmRead
+			if !decode(&q) {
+				return
+			}
+			result, err = s.currentFilm(r.Context(), p, q.Project)
+		case "/internal/v1/project/production_apply":
+			var q filmApply
+			if !decode(&q) {
+				return
+			}
+			result, err = filmOperation(s, r.Context(), p, q, serviceToken)
+		case "/internal/v1/project/production_resolve":
+			if !primaryOK {
+				reject("identity", ErrForbidden)
+				return
+			}
+			var q filmResolve
+			if !decode(&q) {
+				return
+			}
+			result, err = s.resolveFilm(r.Context(), p, q)
+		case "/internal/v1/project/production_event":
+			if !primaryOK {
+				reject("identity", ErrForbidden)
+				return
+			}
+			var q filmEvent
+			if !decode(&q) {
+				return
+			}
+			result, err = s.filmReport(r.Context(), p, q)
 		case "/internal/v1/project/collaboration":
 			var req GroupRequest
 			if !decode(&req) {
