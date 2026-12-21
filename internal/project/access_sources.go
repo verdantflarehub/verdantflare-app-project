@@ -164,17 +164,17 @@ func callerSources(role, direct string, groups []groupAccess) []AccessSource {
 // snapshot of the active project, current role and this caller's sources.
 func (s *Service) currentOpenAccess(ctx context.Context, p Principal, project string, result *OpenResult) error {
 	var member, direct, category string
-	var owner bool
+	var owner, space bool
 	var groups []groupAccess
 	err := s.db.QueryRow(ctx, `
- SELECT p.category,p.owner_id=$3::uuid,m.role,p.head_revision_id::text,p.lifecycle_version,COALESCE(d.role,''),
+ SELECT p.creation_space,p.category,p.owner_id=$3::uuid,m.role,p.head_revision_id::text,p.lifecycle_version,COALESCE(d.role,''),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name',g.name,'member',g.members->>m.subject_id::text,'ceiling',g.grants->>p.project_id::text) ORDER BY g.name,g.group_id)
  FROM studio.project_groups g WHERE g.organization_id=p.organization_id
  AND g.members ? m.subject_id::text AND g.grants ? p.project_id::text),'[]'::jsonb)
  FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id)
  LEFT JOIN studio.project_direct_roles d ON d.organization_id=m.organization_id AND d.project_id=m.project_id AND d.subject_id=m.subject_id
  WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted AND p.head_revision_id IS NOT NULL`,
-		p.OrganizationID, project, p.SubjectID).Scan(&category, &owner, &member, &result.HeadRevisionID, &result.LifecycleVersion, &direct, &groups)
+		p.OrganizationID, project, p.SubjectID).Scan(&space, &category, &owner, &member, &result.HeadRevisionID, &result.LifecycleVersion, &direct, &groups)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -184,7 +184,7 @@ func (s *Service) currentOpenAccess(ctx context.Context, p Principal, project st
 	if member != "reader" && member != "owner" && member != "editor" {
 		return ErrForbidden
 	}
-	result.CanDelete = canChangeLifecycle(category, member, owner, lifecycleAdmin(ctx, p))
+	result.CanDelete = !space && canChangeLifecycle(category, member, owner, lifecycleAdmin(ctx, p))
 	result.CanWrite = member == "owner" || member == "editor"
 	result.AccessSources = callerSources(member, direct, groups)
 	return nil

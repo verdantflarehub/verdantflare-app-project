@@ -14,9 +14,9 @@ import (
 // A closed input error proves that the advertised tool reached the business
 // decoder; a 404 or an RPC error instead indicates an unbound name.
 func TestMCPProjectDirectoryRoutes(t *testing.T) {
-	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 18) })
+	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 19) })
 	t.Run("configured", func(t *testing.T) {
-		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 19)
+		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 20)
 	})
 }
 
@@ -87,8 +87,14 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 			t.Fatal("interactive-only operation in MCP directory", name)
 		}
 	}
-	if !seen["project.character_import"] || seen["project.drama_rewrite"] != (svc.rewriter != nil) {
+	if !seen["project.creation_space"] || !seen["project.character_import"] || seen["project.drama_rewrite"] != (svc.rewriter != nil) {
 		t.Fatal("incorrect production tools for configuration")
+	}
+	for _, args := range []map[string]any{
+		{}, {"action": "create"}, {"action": "ensure", "project_id": id(1)},
+		{"action": "lookup", "subject_id": id(2)}, {"action": "ensure", "group_id": id(3)},
+	} {
+		rpc(t, "tools/call", map[string]any{"name": "project.creation_space", "arguments": args}, 400)
 	}
 	if svc.rewriter == nil {
 		rpc(t, "tools/call", map[string]any{"name": "project.drama_rewrite", "arguments": map[string]any{}}, 404)

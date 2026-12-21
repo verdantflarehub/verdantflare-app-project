@@ -62,6 +62,9 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "migrate-collaboration" {
 		return migrations.UpgradeCollaboration(ctx, db)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "migrate-creation-space" {
+		return migrations.UpgradeCreationSpace(ctx, db)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-crew-task" {
 		return migrations.UpgradeCrewTask(ctx, db)
 	}
@@ -116,6 +119,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	svc.EnableCreationSpace(os.Getenv("PROJECT_CREATION_SPACE_ENABLED") == "true")
 	if err = svc.ConfigureRewriter(os.Getenv, serviceToken, ownCoord, peerCoord, os.Getenv("WORLD_SERVICE_TOKEN"), os.Getenv("ARTIFACT_SERVICE_TOKEN")); err != nil {
 		return err
 	}

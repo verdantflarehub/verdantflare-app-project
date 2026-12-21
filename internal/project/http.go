@@ -224,6 +224,16 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				return
 			}
 			result, err = s.LifecycleStatus(r.Context(), p, req)
+		case "/internal/v1/project/creation_space":
+			if !primaryOK || len(r.Header.Values("X-Project-Id")) != 0 {
+				reject("invalid_space_context", ErrForbidden)
+				return
+			}
+			var req creationSpaceRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.creationSpace(r.Context(), p, req)
 		case "/internal/v1/project/create":
 			var req CreateRequest
 			if !decode(&req) {

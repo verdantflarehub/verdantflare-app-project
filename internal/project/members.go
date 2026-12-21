@@ -42,6 +42,9 @@ func (s *Service) ChangeMember(ctx context.Context, p Principal, r MemberChangeR
 	if actor != "owner" {
 		return result, ErrForbidden
 	}
+	if err = requireOrdinaryProject(ctx, tx, p, r.ProjectID); err != nil {
+		return result, err
+	}
 	var owner string
 	if err = tx.QueryRow(ctx, "SELECT owner_id::text FROM studio.projects WHERE organization_id=$1 AND project_id=$2", p.OrganizationID, r.ProjectID).Scan(&owner); err != nil {
 		return result, err

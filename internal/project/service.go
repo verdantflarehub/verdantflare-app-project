@@ -18,15 +18,16 @@ import (
 )
 
 type Service struct {
-	rewriter  *textRewriter
-	cacheOnce sync.Once
-	cache     *contentcache.Cache
-	derived   *contentcache.Cache
-	db        *pgxpool.Pool
-	content   Artifact
-	assets    AssetResolver
-	workers   chan struct{}
-	coord     *coordination.Engine
+	creationEnabled bool
+	rewriter        *textRewriter
+	cacheOnce       sync.Once
+	cache           *contentcache.Cache
+	derived         *contentcache.Cache
+	db              *pgxpool.Pool
+	content         Artifact
+	assets          AssetResolver
+	workers         chan struct{}
+	coord           *coordination.Engine
 }
 
 func NewService(ctx context.Context, db *pgxpool.Pool, content Artifact, assets AssetResolver, coord *coordination.Engine) (*Service, error) {
@@ -40,6 +41,9 @@ func NewService(ctx context.Context, db *pgxpool.Pool, content Artifact, assets 
 		return nil, err
 	}
 	if err := migrations.CheckSetReview(ctx, db); err != nil {
+		return nil, err
+	}
+	if err := migrations.CheckCreationSpace(ctx, db); err != nil {
 		return nil, err
 	}
 	s := &Service{db: db, content: content, assets: assets, coord: coord, workers: make(chan struct{}, 8)}
@@ -139,6 +143,10 @@ func (s *Service) Create(ctx context.Context, p Principal, r CreateRequest) (Res
 }
 
 func (s *Service) create(ctx context.Context, p Principal, r CreateRequest, diag *createDiagnostic) (Result, error) {
+	return s.createProject(ctx, p, r, diag, false)
+}
+
+func (s *Service) createProject(ctx context.Context, p Principal, r CreateRequest, diag *createDiagnostic, space bool) (Result, error) {
 	diag.reason = "invalid_principal"
 	if !p.Valid() {
 		return Result{}, ErrForbidden
@@ -159,13 +167,31 @@ func (s *Service) create(ctx context.Context, p Principal, r CreateRequest, diag
 	}
 	defer tx.Rollback(context.Background())
 	diag.reason = "lookup_commit"
+	if space {
+		if e = advisory(ctx, tx, "creation-space:"+p.OrganizationID+":"+p.SubjectID); e != nil {
+			return Result{}, e
+		}
+		existing, err := findCreationSpace(ctx, tx, p)
+		if err != nil {
+			return Result{}, err
+		}
+		if existing.project != "" {
+			if err = tx.Commit(ctx); err != nil {
+				return Result{}, err
+			}
+			if existing.ready {
+				return Result{ProjectID: existing.project}, nil
+			}
+			return s.resume(ctx, p, existing.project, existing.commit)
+		}
+	}
 	if e = advisory(ctx, tx, "create:"+p.OrganizationID+":"+p.SubjectID+":"+r.CommitID); e != nil {
 		return Result{}, e
 	}
 	var id, prior string
 	e = tx.QueryRow(ctx, "SELECT project_id::text,request_sha256 FROM studio.project_create_requests WHERE organization_id=$1 AND subject_id=$2 AND commit_id=$3", p.OrganizationID, p.SubjectID, r.CommitID).Scan(&id, &prior)
 	if e == nil {
-		if prior != hash {
+		if space || prior != hash {
 			diag.reason = "commit_conflict"
 			return Result{}, ErrIdempotency
 		}
@@ -177,7 +203,7 @@ func (s *Service) create(ctx context.Context, p Principal, r CreateRequest, diag
 			return Result{}, err
 		}
 		diag.reason = "insert_project"
-		if _, e = tx.Exec(ctx, "INSERT INTO studio.projects(project_id,organization_id,owner_id,name,category) VALUES($1,$2,$3,$4,$5)", id, p.OrganizationID, p.SubjectID, r.Name, r.Category); e != nil {
+		if _, e = tx.Exec(ctx, "INSERT INTO studio.projects(project_id,organization_id,owner_id,name,category,creation_space) VALUES($1,$2,$3,$4,$5,$6)", id, p.OrganizationID, p.SubjectID, r.Name, r.Category, space); e != nil {
 			return Result{}, e
 		}
 		if _, e = tx.Exec(ctx, "INSERT INTO studio.project_members(organization_id,project_id,subject_id,role) VALUES($1,$2,$3,'owner')", p.OrganizationID, id, p.SubjectID); e != nil {
@@ -273,6 +299,9 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 		return Result{}, e
 	}
 	if e = lockActive(ctx, tx, p, r.ProjectID); e != nil {
+		return Result{}, e
+	}
+	if e = requireOrdinaryProject(ctx, tx, p, r.ProjectID); e != nil {
 		return Result{}, e
 	}
 	if e = writable(ctx, tx, p, r.ProjectID); e != nil {
@@ -779,7 +808,7 @@ func (s *Service) List(ctx context.Context, p Principal, r ListRequest) (ListRes
 	if r.Limit < 1 || r.Limit > 100 || (r.Cursor != "" && !ValidID(r.Cursor)) || (r.Category != "" && !tokenPattern.MatchString(r.Category)) {
 		return out, ErrInvalid
 	}
-	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role,p.owner_id=$2::uuid,p.lifecycle_version,COALESCE(r.manifest_json->'extensions'->>'studio.production_format','') FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND p.deleted=$7 AND (NOT $7 OR CASE WHEN p.category='ai_short_drama' THEN m.role='owner' AND p.owner_id=$2::uuid ELSE $8 AND m.role IN ('owner','editor') END) AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted, lifecycleAdmin(ctx, p))
+	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role,p.owner_id=$2::uuid,p.lifecycle_version,COALESCE(r.manifest_json->'extensions'->>'studio.production_format','') FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND NOT p.creation_space AND p.deleted=$7 AND (NOT $7 OR CASE WHEN p.category='ai_short_drama' THEN m.role='owner' AND p.owner_id=$2::uuid ELSE $8 AND m.role IN ('owner','editor') END) AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted, lifecycleAdmin(ctx, p))
 	if e != nil {
 		return out, e
 	}

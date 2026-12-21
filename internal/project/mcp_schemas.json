@@ -827,6 +827,28 @@
     }
   },
   {
+    "name": "project.creation_space",
+    "description": "Look up your private media creation space. Use ensure only for a requested upload or generation. Never supply a project or owner.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "ProjectCreationSpaceRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "lookup",
+            "ensure"
+          ]
+        }
+      }
+    }
+  },
+  {
     "name": "project.thumbnail",
     "description": "Read a cached image thumbnail or video poster from an authorized fixed project revision; never changes project files.",
     "inputSchema": {

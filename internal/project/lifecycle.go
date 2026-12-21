@@ -53,7 +53,7 @@ func authorizeLifecycle(ctx context.Context, q queryer, p Principal, id string, 
 	}
 	query := `SELECT p.category, m.role, p.owner_id=$3::uuid
  FROM studio.projects p JOIN studio.project_members m USING (organization_id,project_id)
- WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3`
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.creation_space`
 	if writing {
 		query += " FOR UPDATE OF p FOR SHARE OF m"
 	}

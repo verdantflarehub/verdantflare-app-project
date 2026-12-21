@@ -206,6 +206,9 @@ func (s *Service) Collaboration(ctx context.Context, p Principal, admin bool, r 
 			if current, e := role(ctx, tx, p, target); e != nil || current != "owner" {
 				return nil, ErrForbidden
 			}
+			if err = requireOrdinaryProject(ctx, tx, p, target); err != nil {
+				return nil, err
+			}
 		}
 		if !ValidID(target) {
 			return nil, ErrInvalid
