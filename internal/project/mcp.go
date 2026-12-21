@@ -29,7 +29,11 @@ func MCPTools() []MCPTool {
 	if json.Unmarshal(generatedTools, &tools) != nil {
 		panic("invalid embedded MCP tool schema")
 	}
-	return tools
+	var film []MCPTool
+	if json.Unmarshal(filmSchemas, &film) != nil {
+		panic("invalid film tools")
+	}
+	return append(tools, film...)
 }
 
 // EnabledMCPTools is the startup catalog shared by registration, discovery
