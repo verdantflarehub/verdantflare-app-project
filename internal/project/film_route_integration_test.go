@@ -3,6 +3,7 @@
 package project
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/verdantflarehub/verdantflare-app-project/internal/coordination"
@@ -72,6 +73,44 @@ func TestFilmPaperMCP(t *testing.T) {
 	call("production_apply", op, &result)
 	if result.Phase != "rehearsal" || result.Planned != 360 || len(result.Used) != 1 || result.Used[0].Beat != "B1" || result.Used[0].Method != guide.Method.ID || result.Shot.Decisions != nil {
 		t.Fatal("bad rehearsal receipt")
+	}
+	// Consult the pinned source through MCP. Only the caller's selected
+	// decisions are used. Neither reading nor rehearsal may change the draft.
+	var decisions []filmDecision
+	for _, read := range [][4]string{
+		{"director-film", "story", "怎么按场次目标审稿", "按场次目标"},
+		{"director-film", "shoot", "双人同框的正式拍摄怎么审", "未过审不得投送视频"},
+		{"crew-shot", "shoot", "转头或抬眼要正式关键帧吗", "未过审不得投送视频"},
+		{"crew-lighting", "frame", "商品试光与真实颜色", "实物色样"},
+		{"craft-acting", "consult", "人物目标与行动手段有冲突，如何取舍", "阻力与代价"},
+	} {
+		var found struct {
+			Role, Ref, Version string
+			Method             filmMethod
+		}
+		q := filmQuery{Project: c.ProjectID, Revision: c.RevisionID, Role: read[0], Stage: read[1], Problem: read[2]}
+		call("skill_guide", q, &found)
+		if found.Version != filmIndex.Version || found.Ref == "" || found.Role != q.Role || found.Method.ID != "" || !strings.Contains(found.Method.Text, read[3]) {
+			t.Fatalf("missing judgment for %s: %s", q.Role, found.Method.Title)
+		}
+		if q.Role == "crew-shot" {
+			decisions = append(decisions, filmDecision{Role: q.Role, Ref: found.Ref, Field: "beats", Beat: "B1", Reason: "核对本镜是否触发关键帧前置条件"})
+		}
+	}
+	var enriched struct {
+		Ref    string
+		Method filmMethod
+		Detail map[string]string
+	}
+	call("skill_guide", filmQuery{Project: c.ProjectID, Revision: c.RevisionID, Stage: "shoot", Method: guide.Method.ID, Problem: "请查工作流"}, &enriched)
+	if enriched.Ref != guide.Ref || enriched.Method != guide.Method || enriched.Detail["source"] != guide.Method.Source || enriched.Detail["section"] != "2. 工作流" {
+		t.Fatal("lost original citation")
+	}
+	op.Operation = newID()
+	shot.Decisions = append(shot.Decisions, decisions...)
+	call("production_apply", op, &result)
+	if len(result.Used) != 2 || result.Used[1].Method != "" || result.Used[1].Source != "skills/verdantflare-crew-shot/SKILL.md" || result.Used[1].Reason != decisions[0].Reason {
+		t.Fatal("adoption did not match selection")
 	}
 	var state filmResult
 	call("production_read", filmRead{Project: c.ProjectID}, &state)

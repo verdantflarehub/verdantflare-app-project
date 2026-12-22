@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -40,6 +41,8 @@ type filmEntry struct {
 }
 
 var filmIndex struct {
+	Guidance []filmGuidance          `json:"guidance"`
+	Details  map[string]filmSections `json:"details"`
 	Entries  map[string][]filmEntry  `json:"entries"`
 	Handoffs map[string]string       `json:"handoffs"`
 	Version  string                  `json:"version"`
@@ -49,6 +52,11 @@ var filmIndex struct {
 func init() {
 	if json.Unmarshal(filmSource, &filmIndex) != nil || len(filmIndex.Version) != 40 {
 		panic("invalid built-in film knowledge")
+	}
+	for _, g := range filmIndex.Guidance {
+		if !g.valid() {
+			panic("invalid film guidance")
+		}
 	}
 	for role, rows := range filmIndex.Roles {
 		for _, m := range rows {
@@ -160,10 +168,26 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 		}
 	}
 	out["ref"] = filmMAC(key, p, q.Project, q.Revision, role, m.SHA)
+	if m.ID == "" {
+		for _, g := range filmIndex.Guidance {
+			if g.SHA == m.SHA && g.Source == m.Source && g.Title == m.Title && g.allows(role, q.Stage) {
+				out["ref"] = g.reference(key, p, q.Project, q.Revision, role)
+				break
+			}
+		}
+	} else if detail := requestedDetail(q, m); detail != nil {
+		out["detail"] = detail
+	}
 	if handoff := filmIndex.Handoffs[role]; handoff != "" {
 		out["handoff"] = handoff
 		if hints != nil {
 			return out, nil
+		}
+		for _, entry := range filmIndex.Entries[role] {
+			if m.Source == entry.Source {
+				out["entry"] = entry
+				return out, nil
+			}
 		}
 		for _, entry := range filmIndex.Entries[role] {
 			if role == "crew-storyboard" && (q.Stage == "frame") != strings.Contains(entry.Source, "keyframe") {
@@ -193,6 +217,23 @@ type filmUsage struct {
 	Hash     string `json:"sha256"`
 	Position string `json:"field"`
 	Reason   string `json:"reason"`
+}
+
+func referencedMethod(key string, p Principal, r filmApply, d filmDecision) (filmMethod, bool) {
+	for _, m := range filmIndex.Roles[d.Role] {
+		if m.Retrieval != nil && m.Retrieval.Stage == nil {
+			continue
+		}
+		if hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.SHA))) {
+			return m, true
+		}
+	}
+	for _, g := range filmIndex.Guidance {
+		if slices.Contains(g.Roles, d.Role) && hmac.Equal([]byte(d.Ref), []byte(g.reference(key, p, r.Project, r.Expected, d.Role))) {
+			return g.filmMethod, true
+		}
+	}
+	return filmMethod{}, false
 }
 
 func usageFor(key string, p Principal, r filmApply) ([]filmUsage, error) {
@@ -227,36 +268,26 @@ func usageFor(key string, p Principal, r filmApply) ([]filmUsage, error) {
 		default:
 			return nil, ErrInvalid
 		}
-		matched := false
-		for _, m := range filmIndex.Roles[d.Role] {
-			if m.Retrieval != nil && m.Retrieval.Stage == nil {
-				continue
-			}
-			if !hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.SHA))) {
-				continue
-			}
-			property := [3]string{d.Ref, d.Field, d.Beat}
-			if seen[property] {
-				return nil, ErrInvalid
-			}
-			seen[property] = true
-			if d.Role == "crew-shot" && (d.Field == "beats" || d.Field == "movement") {
-				switch m.ID {
-				case "crew.shot.first", "crew.shot.reach", "crew.shot.interval", "crew.shot.visible", "crew.shot.stop", "crew.shot.order", "crew.shot.priority":
-					execution = true
-				default:
-					if m.Title == "一个镜头只写当下能发生的变化" {
-						execution = true
-					}
-				}
-			}
-			out = append(out, filmUsage{Method: m.ID, Beat: d.Beat, Role: d.Role, Source: m.Source, Title: m.Title, Hash: m.SHA, Position: d.Field, Reason: d.Reason})
-			matched = true
-			break
-		}
-		if !matched {
+		m, ok := referencedMethod(key, p, r, d)
+		if !ok {
 			return nil, ErrForbidden
 		}
+		property := [3]string{d.Ref, d.Field, d.Beat}
+		if seen[property] {
+			return nil, ErrInvalid
+		}
+		seen[property] = true
+		if d.Role == "crew-shot" && (d.Field == "beats" || d.Field == "movement") {
+			switch m.ID {
+			case "crew.shot.first", "crew.shot.reach", "crew.shot.interval", "crew.shot.visible", "crew.shot.stop", "crew.shot.order", "crew.shot.priority":
+				execution = true
+			default:
+				if strings.HasSuffix(m.Source, "/scene-examples.md") && m.Title == "一个镜头只写当下能发生的变化" {
+					execution = true
+				}
+			}
+		}
+		out = append(out, filmUsage{Method: m.ID, Beat: d.Beat, Role: d.Role, Source: m.Source, Title: m.Title, Hash: m.SHA, Position: d.Field, Reason: d.Reason})
 	}
 	if !execution {
 		return nil, ErrNotReady

@@ -208,15 +208,18 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 // actual excerpt, never the ambiguous display title “岗位方法”.
 func filmLookup(q filmQuery) (filmMethod, string, bool) {
 	q.Problem = guideIntent(q.Problem)
-	if q.Problem == "" || guideReadOnly(q.Problem) || guideOnlyConstraint(q) {
+	if q.Problem == "" || guideReadOnly(q.Problem) || guideOnlyConstraint(q) || guideNotRequest.MatchString(q.Problem) || reuseCue.MatchString(q.Problem) {
 		return filmMethod{}, q.Role, false
 	}
 	if q.Method != "" {
-		if q.Stage == "consult" {
+		if q.Stage == "consult" || guideAskTests.MatchString(q.Problem) || positiveReading(q.Problem) == "" {
 			return filmMethod{}, "", false
 		}
 		role := roleOf(q.Method)
 		if role == "crew-movement" && q.Method != "crew.movement.locked" && blockedMethod(q) {
+			return filmMethod{}, role, false
+		}
+		if q.Locked != "" && hasAny(q.Locked, q.Method, role) || guideDone.MatchString(q.Problem) && !filmPilot(role) {
 			return filmMethod{}, role, false
 		}
 		if q.Role != "" && role != q.Role {
@@ -229,13 +232,27 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		return m, role, filmPermitted(q, m)
 	}
 	if q.Role != "" {
-		if q.Stage == "consult" && (!strings.HasPrefix(q.Role, "craft-") || !matchesChange(consultCue, q.Problem)) {
+		if positiveReading(q.Problem) == "" || dedicatedSetReading(q) {
+			return filmMethod{}, q.Role, false
+		}
+		if q.Stage == "consult" && (!strings.HasPrefix(q.Role, "craft-") || !expertQuestion(q.Problem)) {
+			return filmMethod{}, q.Role, false
+		}
+		if strings.HasPrefix(q.Role, "craft-") && q.Stage != "" && q.Stage != "consult" || q.Locked != "" && strings.Contains(q.Locked, q.Role) {
 			return filmMethod{}, q.Role, false
 		}
 		if filmPilot(q.Role) {
 			if exact, ok := exactFilmLabel(q, q.Role); ok {
 				return exact, q.Role, filmPermitted(q, exact)
 			}
+		}
+		if q.Role != "crew-movement" || !blocksMotion(q) {
+			if m, ok := filmReading(q); ok {
+				return m, q.Role, true
+			}
+		}
+		if guideAskTests.MatchString(q.Problem) {
+			return filmMethod{}, q.Role, false
 		}
 		if q.Stage != "consult" && strings.HasPrefix(q.Role, "crew-") {
 			for _, pick := range filmPlanFor(q) {
@@ -255,10 +272,17 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		return m, q.Role, ok
 	}
 	if q.Stage == "consult" {
-		if !matchesChange(consultCue, q.Problem) {
+		if !expertQuestion(q.Problem) || guideAskTests.MatchString(q.Problem) {
 			return filmMethod{}, "", false
 		}
 		role, title := issueExpert(q.Problem)
+		q.Role = role
+		if blockedReading(q) {
+			return filmMethod{}, role, false
+		}
+		if m, ok := filmReading(q); ok {
+			return m, role, true
+		}
 		if title == "" {
 			title = q.Problem
 		}

@@ -59,8 +59,8 @@ func filmCard(id string) (filmMethod, bool) {
 var (
 	guideQuote           = regexp.MustCompile(`“[^”]*”|「[^」]*」|"[^"]*"`)
 	guideDone            = regexp.MustCompile(`已解决|已修好|已经解决|不用再改|不再需要|无需再改|已处理`)
-	guideClause          = regexp.MustCompile(`[，,。；;！？!?\n]+|但是|而是|改为`)
-	guideReject          = regexp.MustCompile(`(不需要|不要|不再|不用|不许|无需|不必|不做|不改|禁止|拒用|排除|取消|别|不)(让|再|做|调整|改|动|用|去|加|给|出现|改变|安排|处理|保留|表现|检查|核对|考虑|调|查|拍|演|任何|这个|这项|方法|的|\s)*$`)
+	guideClause          = regexp.MustCompile(`[，,。；;！？!?\n]+|但是|但要|而是|改为`)
+	guideReject          = regexp.MustCompile(`((不是要|不是让)(他|她|它|角色|演员|人物|主角)?|不需要|不要|不再|不用|不许|无需|不必|不做|不改|禁止|拒用|排除|取消|别|不)(让|再|做|调整|改|动|用|去|加|给|出现|改变|安排|处理|保留|表现|检查|核对|考虑|调|查|拍|演|任何|这个|这项|方法|的|\s)*$`)
 	guideKeep            = regexp.MustCompile(`^(保持不变|别动|不动|不改|不变|不用改|已定|锁定|已锁|照旧|维持原样|已经锁|保持原样)`)
 	guideCopy            = regexp.MustCompile(`照录|照抄|原样抄|原话抄|逐字抄|[只仅](要|需)?(翻译|转写|转录|抄写|抄下|抄录)`)
 	guideSpeech          = regexp.MustCompile(`(说|问|回答|喊|写|台词|原话)(了|道|的是|是)?[：:]?\s*\x00\s*$`)
