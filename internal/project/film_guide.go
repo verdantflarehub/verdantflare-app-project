@@ -18,15 +18,23 @@ var filmSource []byte
 var filmSchemas []byte
 
 type filmMethod struct {
+	ID     string `json:"id,omitempty"`
 	Title  string `json:"title"`
 	Source string `json:"source"`
 	Text   string `json:"text"`
 	SHA    string `json:"sha256"`
 }
 
+type filmEntry struct {
+	Source string `json:"source"`
+	Text   string `json:"text"`
+}
+
 var filmIndex struct {
-	Version string                  `json:"version"`
-	Roles   map[string][]filmMethod `json:"roles"`
+	Entries  map[string][]filmEntry  `json:"entries"`
+	Handoffs map[string]string       `json:"handoffs"`
+	Version  string                  `json:"version"`
+	Roles    map[string][]filmMethod `json:"roles"`
 }
 
 func init() {
@@ -44,9 +52,12 @@ func init() {
 }
 
 type filmQuery struct {
+	Stage    string `json:"stage,omitempty"`
+	Locked   string `json:"locked,omitempty"`
+	Method   string `json:"method_id,omitempty"`
 	Project  string `json:"project_id"`
 	Revision string `json:"revision"`
-	Role     string `json:"role"`
+	Role     string `json:"role,omitempty"`
 	Problem  string `json:"problem"`
 }
 
@@ -93,7 +104,7 @@ func findMethod(role, problem string) (filmMethod, bool) {
 	return best, top >= 2
 }
 func (s *Service) filmGuide(ctx context.Context, p Principal, q filmQuery, key string) (any, error) {
-	if !ValidID(q.Project) || !ValidID(q.Revision) || !validText(q.Problem) || len(filmIndex.Roles[q.Role]) == 0 {
+	if !ValidID(q.Project) || !ValidID(q.Revision) || !validText(q.Problem) || utf8.RuneCountInString(q.Problem) > 240 || utf8.RuneCountInString(strings.TrimSpace(q.Problem)) < 2 || utf8.RuneCountInString(q.Locked) > 240 || (q.Role != "" && len(filmIndex.Roles[q.Role]) == 0) {
 		return nil, ErrInvalid
 	}
 	open, e := s.Open(ctx, p, q.Project, "")
@@ -103,20 +114,48 @@ func (s *Service) filmGuide(ctx context.Context, p Principal, q filmQuery, key s
 	if q.Revision != open.HeadRevisionID {
 		return nil, ErrConflict
 	}
-	m, ok := findMethod(q.Role, q.Problem)
+	return filmAnswer(p, q, key)
+}
+func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
+	switch q.Stage {
+	case "plan":
+		if q.Role != "" || q.Method != "" {
+			return nil, ErrInvalid
+		}
+		return map[string]any{"director": filmDirector(q.Problem), "tasks": filmPlanFor(q), "version": filmIndex.Version}, nil
+	case "", "story", "board", "frame", "shoot", "review", "consult":
+	default:
+		return nil, ErrInvalid
+	}
+	m, role, ok := filmLookup(q)
 	if !ok {
 		return map[string]any{"matched": false, "role": q.Role}, nil
 	}
-	return map[string]any{"matched": true, "role": q.Role, "method": m, "version": filmIndex.Version, "ref": filmMAC(key, p, q.Project, q.Revision, q.Role, m.SHA)}, nil
+	out := map[string]any{"matched": true, "role": role, "method": m, "version": filmIndex.Version, "ref": filmMAC(key, p, q.Project, q.Revision, role, m.SHA)}
+	if handoff := filmIndex.Handoffs[role]; handoff != "" {
+		out["handoff"] = handoff
+		for _, entry := range filmIndex.Entries[role] {
+			if role == "crew-storyboard" && (q.Stage == "frame") != strings.Contains(entry.Source, "keyframe") {
+				continue
+			}
+			if _, ok := out["entry"]; !ok || strings.Contains(q.Problem, strings.Split(entry.Text, "，")[0]) {
+				out["entry"] = entry
+			}
+		}
+	}
+	return out, nil
 }
 
 type filmDecision struct {
+	Beat   string `json:"beat_id,omitempty"`
 	Role   string `json:"role"`
 	Ref    string `json:"ref"`
 	Field  string `json:"field"`
 	Reason string `json:"reason"`
 }
 type filmUsage struct {
+	Method   string `json:"method_id,omitempty"`
+	Beat     string `json:"beat_id,omitempty"`
 	Role     string `json:"role"`
 	Source   string `json:"source"`
 	Title    string `json:"title"`
@@ -126,34 +165,66 @@ type filmUsage struct {
 }
 
 func usageFor(key string, p Principal, r filmApply) ([]filmUsage, error) {
-	needs := map[string]bool{"director-film": true, "crew-camera": true, "crew-shot": true}
-	if n := len(r.Shot.Decisions); n < 3 || n > 10 {
+	if n := len(r.Shot.Decisions); n < 1 || n > 10 {
 		return nil, ErrInvalid
 	}
 	var out []filmUsage
-	seen := map[string]bool{}
+	execution := false
+	seen := map[[3]string]bool{}
 	for _, d := range r.Shot.Decisions {
-		if seen[d.Role] || !validText(d.Reason) || utf8.RuneCountInString(d.Reason) < 3 {
+		if !validText(d.Reason) || utf8.RuneCountInString(d.Reason) < 3 {
 			return nil, ErrInvalid
 		}
 		switch d.Field {
-		case "composition", "movement", "beats", "intent":
+		case "composition", "movement", "intent":
+			if d.Beat != "" {
+				return nil, ErrInvalid
+			}
+		case "beats":
+			if d.Beat != "" {
+				found := false
+				for _, b := range r.Shot.Beats {
+					if d.Beat == b.ID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return nil, ErrInvalid
+				}
+			}
 		default:
 			return nil, ErrInvalid
 		}
+		matched := false
 		for _, m := range filmIndex.Roles[d.Role] {
-			if hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.SHA))) {
-				out = append(out, filmUsage{d.Role, m.Source, m.Title, m.SHA, d.Field, d.Reason})
-				delete(needs, d.Role)
-				seen[d.Role] = true
-				break
+			if !hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.SHA))) {
+				continue
 			}
+			property := [3]string{d.Ref, d.Field, d.Beat}
+			if seen[property] {
+				return nil, ErrInvalid
+			}
+			seen[property] = true
+			if d.Role == "crew-shot" && (d.Field == "beats" || d.Field == "movement") {
+				switch m.ID {
+				case "crew.shot.first", "crew.shot.reach", "crew.shot.interval", "crew.shot.visible", "crew.shot.stop", "crew.shot.order", "crew.shot.priority":
+					execution = true
+				default:
+					if m.Title == "一个镜头只写当下能发生的变化" {
+						execution = true
+					}
+				}
+			}
+			out = append(out, filmUsage{Method: m.ID, Beat: d.Beat, Role: d.Role, Source: m.Source, Title: m.Title, Hash: m.SHA, Position: d.Field, Reason: d.Reason})
+			matched = true
+			break
 		}
-		if !seen[d.Role] {
+		if !matched {
 			return nil, ErrForbidden
 		}
 	}
-	if len(needs) > 0 {
+	if !execution {
 		return nil, ErrNotReady
 	}
 	return out, nil

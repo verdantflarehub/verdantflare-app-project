@@ -11,14 +11,14 @@ func filmExample(t *testing.T) (Principal, filmApply, Manifest) {
 	p := Principal{OrganizationID: id(1), SubjectID: id(2), RequestID: id(3)}
 	f := filmFrame{"imgtask-123", ContentRef{id(4), id(5), id(6)}, strings.Repeat("a", 64), "imp_abc", "art_abc"}
 	q := filmApply{Project: id(7), Expected: id(8), Operation: id(9), Action: "draft", Reason: "首镜", Shot: &filmShot{
-		Schema: "vf.shot.nature/1", ShotID: "S01", Intent: "水落下后静下来", Frame: f, Composition: "One leaf.", Movement: "Locked camera.", Beats: []filmBeat{{"B1", 0, 72, "A droplet falls."}, {"B2", 72, 144, "Ripples spread."}},
+		Check: &filmStartCheck{State: "Drop above water", Compatible: true}, Schema: "vf.shot.nature/1", ShotID: "S01", Intent: "水落下后静下来", Frame: f, Composition: "One leaf.", Movement: "Locked camera.", Beats: []filmBeat{{"B1", 0, 72, "A droplet falls."}, {"B2", 72, 144, "Ripples spread."}},
 	}}
 	for _, pair := range [][3]string{{"director-film", "第一次改变观众判断的动作", "intent"}, {"crew-shot", "一个镜头只写当下能发生的变化", "beats"}, {"crew-movement", "让速度有参照，让停下有落点", "movement"}, {"crew-camera", "两层人物", "composition"}, {"craft-camera", "转焦有没有丢戏", "movement"}} {
 		m, ok := findMethod(pair[0], pair[1])
 		if !ok {
 			t.Fatal(pair)
 		}
-		q.Shot.Decisions = append(q.Shot.Decisions, filmDecision{pair[0], filmMAC("test", p, q.Project, q.Expected, pair[0], m.SHA), pair[2], "方法核验示例"})
+		q.Shot.Decisions = append(q.Shot.Decisions, filmDecision{Role: pair[0], Ref: filmMAC("test", p, q.Project, q.Expected, pair[0], m.SHA), Field: pair[2], Reason: "方法核验示例"})
 	}
 	m := Manifest{SchemaVersion: 1, Kind: "project", ProjectID: q.Project, Name: "Rain", Category: "creative_video", Status: "draft", EntryDocumentID: id(10), Files: []File{{id(10), "Brief.md", "review", f.Ref}}, Selections: []Selection{}, AssetRefs: []AssetRef{}, RunRefs: []RunRef{}, DomainDocuments: []DomainDocument{}}
 	return p, q, m
@@ -40,7 +40,7 @@ func TestFilmGuards(t *testing.T) {
 		func(p *Principal, r *filmApply) { r.Expected = id(99) },
 		func(p *Principal, r *filmApply) { r.Shot.Beats[1].Start = 73 },
 		func(p *Principal, r *filmApply) { r.Shot.Frame.Hash = "bad" },
-		func(p *Principal, r *filmApply) { r.Shot.Decisions = r.Shot.Decisions[1:] },
+		func(p *Principal, r *filmApply) { r.Shot.Decisions = r.Shot.Decisions[2:] },
 	} {
 		p, r, _ := filmExample(t)
 		fn(&p, &r)

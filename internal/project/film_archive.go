@@ -104,7 +104,7 @@ func newFilmDocument(st filmState, m Manifest) contentObject {
 		"direction": "brand_film", "brief": contentObject{"key": "main", "file_id": m.EntryDocumentID, "goal": st.Shot.Intent},
 		"rights": []any{}, "concepts": []any{}, "selected_concept_key": nil,
 		"sequences": []any{contentObject{"key": "main", "shot_keys": []any{st.Shot.ShotID}}},
-		"shots":     []any{contentObject{"key": st.Shot.ShotID, "planned_frames": 144, "script_file_id": m.EntryDocumentID, "take_keys": []any{}}},
+		"shots":     []any{contentObject{"key": st.Shot.ShotID, "planned_frames": st.Shot.seconds() * 24, "script_file_id": m.EntryDocumentID, "take_keys": []any{}}},
 		"takes":     []any{}, "edits": []any{}, "delivery_variants": []any{}, "reviews": []any{}, "packages": []any{},
 	}}
 }
@@ -151,6 +151,9 @@ func filmPlan(old Manifest, req CommitRequest, st filmState, document contentObj
 		return preparePlan{}, ErrConflict
 	}
 	shot := objectOf(shots[0])
+	if st.Phase == "preview" {
+		shot["planned_frames"] = st.Shot.seconds() * 24
+	}
 	for _, f := range plan.Manifest.Files {
 		if f.Path == root+"take.mp4" {
 			st.File = f.ID

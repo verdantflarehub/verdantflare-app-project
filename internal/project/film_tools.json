@@ -1,7 +1,7 @@
 [
   {
     "name": "project.skill_guide",
-    "description": "VF 内置导演、专员和工艺专家。按项目修订、岗位与问题取一条方法，不生成。role 用 director-film、crew-camera、crew-movement、craft-camera 或 crew-shot。",
+    "description": "先用 stage=plan 和创意 problem 取派单建议。再按具体问题和阶段取一条方法及 ref，可带 locked 或指定 role、method_id。consult 仅用于具体争议。只读。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -20,16 +20,36 @@
           "minLength": 1,
           "maxLength": 800
         },
-        "problem": {
+        "method_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 800
+        },
+        "stage": {
+          "enum": [
+            "plan",
+            "story",
+            "board",
+            "frame",
+            "shoot",
+            "review",
+            "consult"
+          ]
+        },
+        "locked": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
         }
       },
       "required": [
         "project_id",
         "revision",
-        "role",
         "problem"
       ],
       "additionalProperties": false
@@ -55,7 +75,7 @@
   },
   {
     "name": "project.production_apply",
-    "description": "Stage a six-second 24fps nature Shot.yaml or confirm its exact preview. Free local H3 only. No direct generation.",
+    "description": "自然单镜 24fps，建议显式 duration_seconds=15。rehearse 仅返回文字排演，不传 frame。draft 须有真实 frame 和首图核对 start_check，再按预览摘要 approve。均不生成。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -76,6 +96,7 @@
         },
         "action": {
           "enum": [
+            "rehearse",
             "draft",
             "approve"
           ]
@@ -95,6 +116,29 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 800
+            },
+            "duration_seconds": {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 15
+            },
+            "start_check": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                },
+                "compatible": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "state",
+                "compatible"
+              ],
+              "additionalProperties": false
             },
             "intent": {
               "type": "string",
@@ -227,6 +271,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 800
+                  },
+                  "beat_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 800
                   }
                 },
                 "required": [
@@ -245,7 +294,6 @@
             "schema_version",
             "shot_id",
             "intent",
-            "frame",
             "composition",
             "movement",
             "beats",

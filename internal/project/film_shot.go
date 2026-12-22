@@ -24,15 +24,21 @@ type filmBeat struct {
 	End    int    `json:"end"`
 	Action string `json:"action"`
 }
+type filmStartCheck struct {
+	State      string `json:"state"`
+	Compatible bool   `json:"compatible"`
+}
 type filmShot struct {
-	Schema      string         `json:"schema_version"`
-	ShotID      string         `json:"shot_id"`
-	Intent      string         `json:"intent"`
-	Frame       filmFrame      `json:"frame"`
-	Composition string         `json:"composition"`
-	Movement    string         `json:"movement"`
-	Beats       []filmBeat     `json:"beats"`
-	Decisions   []filmDecision `json:"decisions,omitempty"`
+	Duration    int             `json:"duration_seconds,omitempty"`
+	Check       *filmStartCheck `json:"start_check,omitempty"`
+	Schema      string          `json:"schema_version"`
+	ShotID      string          `json:"shot_id"`
+	Intent      string          `json:"intent"`
+	Frame       filmFrame       `json:"frame,omitzero"`
+	Composition string          `json:"composition"`
+	Movement    string          `json:"movement"`
+	Beats       []filmBeat      `json:"beats"`
+	Decisions   []filmDecision  `json:"decisions,omitempty"`
 }
 type filmApply struct {
 	Project   string    `json:"project_id"`
@@ -70,35 +76,54 @@ type filmResult struct {
 }
 
 var filmKey = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var cameraTravel = regexp.MustCompile(`推近|后拉|拉远|环绕拍摄|镜头向.{0,3}移动|镜头后退`)
 var filmSHA = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func compileNature(project, draft string, s filmShot) (map[string]any, error) {
-	f := s.Frame
-	if s.Schema != "vf.shot.nature/1" || !filmKey.MatchString(s.ShotID) || !validText(s.Intent) || !validText(s.Composition) || !validText(s.Movement) || len(s.Beats) == 0 || len(s.Beats) > 6 ||
-		!f.Ref.Valid() || !filmSHA.MatchString(f.Hash) || !filmKey.MatchString(f.Image) || !filmKey.MatchString(f.Import) || !filmKey.MatchString(f.Artifact) ||
-		!strings.HasPrefix(f.Import, "imp_") || !strings.HasPrefix(f.Artifact, "art_") {
-		return nil, ErrInvalid
+func (s filmShot) seconds() int {
+	if s.Duration == 0 {
+		return 6
+	} // historical previews have no duration property
+	return s.Duration
+}
+func naturePrompt(s filmShot) (string, error) {
+	if s.Schema != "vf.shot.nature/1" || !filmKey.MatchString(s.ShotID) || !validText(s.Intent) || !validText(s.Composition) || !validText(s.Movement) || len(s.Beats) == 0 || len(s.Beats) > 6 || s.seconds() < 4 || s.seconds() > 15 {
+		return "", ErrInvalid
 	}
+	frames := 24 * s.seconds()
 	cursor := 0
 	parts := []string{s.Composition, s.Movement}
 	for i, b := range s.Beats {
-		if b.ID != fmt.Sprintf("B%d", i+1) || b.Start != cursor || b.End <= cursor || b.End > 144 || !validText(b.Action) {
-			return nil, ErrInvalid
+		if b.ID != fmt.Sprintf("B%d", i+1) || b.Start != cursor || b.End <= cursor || b.End > frames || !validText(b.Action) {
+			return "", ErrInvalid
 		}
 		parts = append(parts, b.Action)
 		cursor = b.End
 	}
 	prompt := strings.Join(parts, " ")
-	if cursor != 144 || len(prompt) > 2500 || strings.ContainsAny(prompt, "<>`\r\n") || strings.Contains(prompt, "://") {
-		return nil, ErrInvalid
+	if cursor != frames || len(prompt) > 2500 || strings.ContainsAny(prompt, "<>`\r\n") || strings.Contains(prompt, "://") {
+		return "", ErrInvalid
 	}
 	// A locked shot and a follow move cannot be delivered simultaneously.
 	lower := strings.ToLower(prompt)
-	locked := strings.Contains(lower, "locked camera") || strings.Contains(lower, "fixed camera") || strings.Contains(prompt, "固定机位")
-	if locked && (strings.Contains(lower, "tilt down") || strings.Contains(lower, "camera follows") || strings.Contains(prompt, "向下跟拍")) {
+	locked := strings.Contains(lower, "locked camera") || strings.Contains(lower, "fixed camera") || noMove.MatchString(prompt)
+	if locked && (strings.Contains(lower, "tilt down") || strings.Contains(lower, "camera follows") || strings.Contains(prompt, "向下跟拍") || matchesChange(cameraTravel, filmPositive(s.Movement))) {
+		return "", ErrInvalid
+	}
+	return prompt, nil
+}
+func compileNature(project, draft string, s filmShot) (map[string]any, error) {
+	f := s.Frame
+	if !f.Ref.Valid() || !filmSHA.MatchString(f.Hash) || !filmKey.MatchString(f.Image) || !filmKey.MatchString(f.Import) || !filmKey.MatchString(f.Artifact) || !strings.HasPrefix(f.Import, "imp_") || !strings.HasPrefix(f.Artifact, "art_") {
 		return nil, ErrInvalid
 	}
-	return map[string]any{"project_id": project, "idempotency_key": "film-" + draft, "route": "h3-singularity", "quality_profile": "du-0", "mode": "reference_to_video", "model": "minimax-h3-ref2va", "aspect_ratio": "16:9", "image_guidance": "first_frame", "duration_seconds": 6, "prompt": "<Picture 1> " + prompt, "references": map[string]any{"images": []any{map[string]string{"artifact_id": f.Artifact, "purpose": "first frame"}}}}, nil
+	if s.Check == nil || !s.Check.Compatible || !validText(s.Check.State) || hasAny(s.Check.State, "首帧冲突", "首图冲突", "不相容", "起势不符", "无法起步", "未过审") {
+		return nil, ErrNotReady
+	}
+	prompt, err := naturePrompt(s)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"project_id": project, "idempotency_key": "film-" + draft, "route": "h3-singularity", "quality_profile": "du-0", "mode": "reference_to_video", "model": "minimax-h3-ref2va", "aspect_ratio": "16:9", "image_guidance": "first_frame", "duration_seconds": s.seconds(), "prompt": "<Picture 1> " + prompt, "references": map[string]any{"images": []any{map[string]string{"artifact_id": f.Artifact, "purpose": "first frame"}}}}, nil
 }
 func makeFilm(p Principal, key string, r filmApply, prior *filmState) (filmState, error) {
 	if !validText(r.Reason) || !ValidID(r.Operation) || !ValidID(r.Expected) || !ValidID(r.Project) {
@@ -172,12 +197,44 @@ func (s *Service) currentFilm(ctx context.Context, p Principal, id string) (film
 	}
 	return result, nil
 }
+
+// A paper rehearsal never has a bound image, approval, digest or a submission path.
+func rehearseFilm(p Principal, key string, op filmApply) (any, error) {
+	if op.Shot == nil || op.Hash != "" || op.Parent != "" || op.Shot.Frame != (filmFrame{}) || op.Shot.Check != nil || !validText(op.Reason) {
+		return nil, ErrInvalid
+	}
+	shot := *op.Shot
+	prompt, e := naturePrompt(shot)
+	if e != nil {
+		return nil, e
+	}
+	used, e := usageFor(key, p, op)
+	if e != nil {
+		return nil, e
+	}
+	shot.Decisions = nil
+	return map[string]any{"phase": "rehearsal", "shot": shot, "used": used, "skill_version": filmIndex.Version, "prompt_preview": prompt, "planned_frames": shot.seconds() * 24}, nil
+}
+
 func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, key string) (any, error) {
 	if !ValidID(op.Operation) || !ValidID(op.Expected) || !ValidID(op.Project) {
 		return nil, ErrInvalid
 	}
 	if e := writable(ctx, s.db, p, op.Project); e != nil {
 		return nil, e
+	}
+	if op.Action == "rehearse" {
+		current, err := s.Open(ctx, p, op.Project, "")
+		if err != nil {
+			return nil, err
+		}
+		if current.HeadRevisionID != op.Expected {
+			return nil, ErrConflict
+		}
+		if current.Manifest.Category != "creative_video" {
+			return nil, ErrUnsupported
+		}
+		return rehearseFilm(p, key, op)
 	}
 	if replay, e := s.filmReplay(ctx, p, op.Project, op.Operation, op); replay != nil || e != nil {
 		return replay, e
