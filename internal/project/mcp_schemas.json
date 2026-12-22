@@ -828,7 +828,7 @@
   },
   {
     "name": "project.creation_space",
-    "description": "Look up your private media creation space. Use ensure only for a requested upload or generation. Never supply a project or owner.",
+    "description": "Look up your private media creation space. Use ensure only for a requested upload or generation. Never supply a project or owner. Register only an owned, imported WAV as a voice or emotion reference.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "title": "ProjectCreationSpaceRequest",
@@ -842,8 +842,115 @@
           "type": "string",
           "enum": [
             "lookup",
-            "ensure"
+            "ensure",
+            "register_audio"
           ]
+        },
+        "audio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "commit_id",
+            "expected_revision_id",
+            "content_ref",
+            "sha256"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "voice",
+                "emotion"
+              ]
+            },
+            "commit_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expected_revision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "content_ref": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "store_id",
+                "artifact_id",
+                "version_id"
+              ],
+              "properties": {
+                "store_id": {
+                  "type": "string"
+                },
+                "artifact_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "version_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "engine": {
+              "enum": [
+                "indextts2",
+                "cosyvoice3"
+              ]
+            },
+            "model_manifest_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "voice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "label",
+              "engine",
+              "model_manifest_sha256"
+            ]
+          },
+          "else": {
+            "properties": {
+              "label": false,
+              "engine": false,
+              "model_manifest_sha256": false
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "register_audio"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "audio"
+        ]
+      },
+      "else": {
+        "properties": {
+          "audio": false
         }
       }
     }

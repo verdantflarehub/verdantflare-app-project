@@ -301,7 +301,16 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 	if e = lockActive(ctx, tx, p, r.ProjectID); e != nil {
 		return Result{}, e
 	}
-	if e = requireOrdinaryProject(ctx, tx, p, r.ProjectID); e != nil {
+	// Only the server-built audio operation can write to a creation space.
+	if _, personal := original.(personalAudio); personal {
+		space, err := findCreationSpace(ctx, tx, p)
+		if err != nil {
+			return Result{}, err
+		}
+		if !s.creationEnabled || !space.ready || space.project != r.ProjectID {
+			return Result{}, ErrForbidden
+		}
+	} else if e = requireOrdinaryProject(ctx, tx, p, r.ProjectID); e != nil {
 		return Result{}, e
 	}
 	if e = writable(ctx, tx, p, r.ProjectID); e != nil {
