@@ -112,6 +112,24 @@ func TestFilmPaperMCP(t *testing.T) {
 	if len(result.Used) != 2 || result.Used[1].Method != "" || result.Used[1].Source != "skills/verdantflare-crew-shot/SKILL.md" || result.Used[1].Reason != decisions[0].Reason {
 		t.Fatal("adoption did not match selection")
 	}
+	// The same paragraph occurs in several Set entrypoints. The reply
+	// and the rehearsal receipt must both identify the selected one.
+	var excerpt struct {
+		Ref    string
+		Method filmMethod
+		Entry  filmEntry
+	}
+	call("skill_guide", filmQuery{Project: c.ProjectID, Revision: c.RevisionID, Role: "crew-set", Stage: "frame", Problem: "查入口 02：沿同一空间基准，交一处位置关系与复测办法"}, &excerpt)
+	if excerpt.Ref == "" || excerpt.Method.ID != "" || excerpt.Entry.Source != excerpt.Method.Source || !strings.HasSuffix(excerpt.Method.Source, "/02.blindspot-and-look.entrypoint.md") {
+		t.Fatal("wrong source for repeated excerpt")
+	}
+	shot.Decisions[1] = filmDecision{Role: "crew-set", Ref: excerpt.Ref, Field: "composition", Reason: "复核遮挡位置关系"}
+	op.Operation = newID()
+	result.Used = nil
+	call("production_apply", op, &result)
+	if len(result.Used) != 2 || result.Used[1].Source != excerpt.Method.Source || result.Used[1].Method != "" {
+		t.Fatal("lost excerpt source during rehearsal")
+	}
 	var state filmResult
 	call("production_read", filmRead{Project: c.ProjectID}, &state)
 	if state.State != nil || c.RevisionID != state.Revision || writes != content.writeCount() {

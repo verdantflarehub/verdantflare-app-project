@@ -50,7 +50,7 @@ type filmSuggestion struct {
 }
 
 var (
-	noMove      = regexp.MustCompile(`固定(机位|镜头|画面)|机位(不动|已锁|锁定)|镜头(不动|别动)|不要(运镜|移动镜头)|锁死机位`)
+	noMove      = regexp.MustCompile(`固定(机位|镜头|画面)|机位(不动|已锁|锁定)|镜头(不动|别动)|(不要|禁止)(运镜|移动镜头)|锁死机位`)
 	negativeCue = regexp.MustCompile(`(不需要|不要|不用|禁止|不|别再|无需|不能|不得|不许|别)(再|去|把镜头|镜头|继续|做|用|往前|缓慢|慢慢|任何)*$`)
 	reuseCue    = regexp.MustCompile(`原样(续|重|再|拍)|原封不动|不改(镜头稿|原稿|构图和动作)|照原稿|仅重试|只重试`)
 	consultCue  = regexp.MustCompile(`两难|难以兼顾|顾此失彼|二选一|反复.{0,8}(失败|仍|还是)|再试.{0,8}还是|不可补拍|不能补拍|无法补救|会.{0,14}(却|又会|但是|但|还是会)|一.{1,6}就.{0,6}(丢|看不|过曝|消失|认不出)|取舍|冲突`)
@@ -244,6 +244,14 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		if filmPilot(q.Role) {
 			if exact, ok := exactFilmLabel(q, q.Role); ok {
 				return exact, q.Role, filmPermitted(q, exact)
+			}
+		}
+		if m, handled := entryReading(q); handled {
+			return m, q.Role, m.Text != ""
+		}
+		if q.Role == "crew-movement" && (q.Stage == "" || q.Stage == "board") {
+			if m, ok := filmCard("crew.movement.locked"); ok && q.Problem == m.Title && !hasAny(q.Locked, m.ID, m.Title) {
+				return m, q.Role, true
 			}
 		}
 		if q.Role != "crew-movement" || !blocksMotion(q) {

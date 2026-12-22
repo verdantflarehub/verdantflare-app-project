@@ -19,12 +19,13 @@ var filmSource []byte
 var filmSchemas []byte
 
 type filmMethod struct {
-	ID        string         `json:"id,omitempty"`
-	Title     string         `json:"title"`
-	Source    string         `json:"source"`
-	Text      string         `json:"text"`
-	SHA       string         `json:"sha256"`
-	Retrieval *filmRetrieval `json:"retrieval,omitempty"`
+	ID             string         `json:"id,omitempty"`
+	Title          string         `json:"title"`
+	Source         string         `json:"source"`
+	Text           string         `json:"text"`
+	SHA            string         `json:"sha256"`
+	Retrieval      *filmRetrieval `json:"retrieval,omitempty"`
+	distinctSource bool           // Internal only. Another entry in this role has the same text.
 }
 
 // Internal index hints are never part of the selected method or its signed excerpt.
@@ -59,7 +60,13 @@ func init() {
 		}
 	}
 	for role, rows := range filmIndex.Roles {
-		for _, m := range rows {
+		first := make(map[string]string)
+		for i, m := range rows {
+			if prior := first[m.SHA]; prior == "" {
+				first[m.SHA] = m.Source
+			} else if prior != m.Source {
+				rows[i].distinctSource = true
+			}
 			sum := sha256.Sum256([]byte(m.Text))
 			if !strings.HasPrefix(m.Source, "skills/verdantflare-"+role+"/") || hex.EncodeToString(sum[:]) != m.SHA {
 				panic("inconsistent film source")
@@ -86,6 +93,16 @@ func filmMAC(key string, p Principal, project, revision, role, hash string) stri
 	}
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
+// The original reference names the first occurrence of a text within
+// its role. Keep it valid, and bind other occurrences to their own source.
+func (m filmMethod) referenceBasis() string {
+	if m.distinctSource {
+		return "entry\n" + m.Source + "\n" + m.SHA
+	}
+	return m.SHA
+}
+
 func findMethod(role, problem string) (filmMethod, bool) {
 	rows := filmIndex.Roles[role]
 	query := []rune(strings.TrimSpace(problem))
@@ -167,7 +184,7 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 			return out, nil
 		}
 	}
-	out["ref"] = filmMAC(key, p, q.Project, q.Revision, role, m.SHA)
+	out["ref"] = filmMAC(key, p, q.Project, q.Revision, role, m.referenceBasis())
 	if m.ID == "" {
 		for _, g := range filmIndex.Guidance {
 			if g.SHA == m.SHA && g.Source == m.Source && g.Title == m.Title && g.allows(role, q.Stage) {
@@ -188,6 +205,11 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 				out["entry"] = entry
 				return out, nil
 			}
+		}
+		// Some entrypoints have no shot handoff. Never borrow the next
+		// file's instructions to fill a missing entry for a quoted passage.
+		if m.ID == "" && m.Title == "岗位方法" && strings.HasSuffix(m.Source, ".entrypoint.md") {
+			return out, nil
 		}
 		for _, entry := range filmIndex.Entries[role] {
 			if role == "crew-storyboard" && (q.Stage == "frame") != strings.Contains(entry.Source, "keyframe") {
@@ -224,7 +246,7 @@ func referencedMethod(key string, p Principal, r filmApply, d filmDecision) (fil
 		if m.Retrieval != nil && m.Retrieval.Stage == nil {
 			continue
 		}
-		if hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.SHA))) {
+		if hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.referenceBasis()))) {
 			return m, true
 		}
 	}
