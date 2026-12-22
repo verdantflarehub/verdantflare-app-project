@@ -1,5 +1,5 @@
 {
-  "version": "9b4f9cfecc9a023fc78f8e9741fd8e957af413b1",
+  "version": "67c406d4a7a6f9a688e5c00e087b0c85e390efd7",
   "roles": {
     "craft-acting": [
       {
@@ -1433,343 +1433,1032 @@
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/01.joy.md",
         "title": "喜悦｜人物此刻乐在何处",
         "text": "状态：待验证\n触发：要表现愉快、开心、高兴、欣喜或满足。可以是得偿所愿，也可以是正在享受一件平常的事。\n判断：人物究竟喜欢这一刻的什么？这份快乐让他怎样待人、做事或安静地待着？\n做法：选本场已有的对象和行为，让人看到他乐在其中。可以投入、放松、玩起来、愿意与人分享，也可以什么都不添。\n代价与例外：笑可能出于礼貌，松弛可能只是释然。越安静的表现越依赖前情和观众能接收到的细节。\n交给：演员口令让人知道此刻在享受什么。复核提示指出看或听哪一处，以及它还可能被理解成什么。\n复核：若只是在完成同样的工作、配合别人或终于卸下负担，哪些地方会不同？",
-        "sha256": "d24b9099a5ce5412b7d45560e3cf36aa7b7dc8816814d8a732dcd31245ce4462"
+        "sha256": "d24b9099a5ce5412b7d45560e3cf36aa7b7dc8816814d8a732dcd31245ce4462",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "开心",
+            "高兴",
+            "得偿所愿",
+            "暗自开心",
+            "喜不自胜"
+          ],
+          "exclude": [
+            "只练嘴角",
+            "礼貌微笑",
+            "光影明快"
+          ]
+        }
       },
       {
         "id": "crew.acting.sadness",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/02.sadness.md",
         "title": "悲伤｜悲伤怎样伴着人做事",
         "text": "状态：待验证\n触发：人物已明确感到悲伤、难过、哀伤或悲痛。只有泪水、沉默或坏消息时，不代定人物感受。\n判断：哪件事让他难过，今天还要怎样过下去？\n做法：看熟悉的事如今带着怎样的分量。可以做得更细，也可以提不起兴致，或只是静静待着。\n代价与例外：沉默也可能是专心。悲伤不必有刚发生的变故，也不一定妨碍做事。\n交给：给演员原本在做的事，提醒导演有没有读成心不在焉。\n复核：哪处让人感到难过？会不会也像分心、疲惫或平时就安静？",
-        "sha256": "d6d9baffc90407df062734aa68d886466fde2188c308178a58e96225191280ac"
+        "sha256": "d6d9baffc90407df062734aa68d886466fde2188c308178a58e96225191280ac",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "难过",
+            "哀伤",
+            "丧失后的痛",
+            "悲痛",
+            "心里难受"
+          ],
+          "exclude": [
+            "只练落泪",
+            "愿望落空"
+          ]
+        }
       },
       {
         "id": "crew.acting.anger",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/03.anger.md",
         "title": "愤怒｜怒意指向哪里",
         "text": "状态：待验证\n触发：要表现愤怒、生气或压着火，包括对自己、他人和处境的恼怒。\n判断：他对什么感到愤怒，想捍卫、改变或压下什么？\n做法：让怒意影响做事的分寸。可以直斥、继续配合、把气撒向自己，或刻意维持客气。\n代价与例外：强硬也可能出于职责，节制也能有怒意。不能凭音量定性。\n交给：交代矛头和表达分寸，指出怎样区别坚定处事。\n复核：从哪里看出怒意指向什么？如果只是在坚持原则，演法会有什么不同？",
-        "sha256": "dd491cec29a0f7ecba22fd9af680f34c12d9c523818a3b7b14730a1d5518b7c0"
+        "sha256": "dd491cec29a0f7ecba22fd9af680f34c12d9c523818a3b7b14730a1d5518b7c0",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "生气",
+            "压着火",
+            "恼火",
+            "气得发抖"
+          ],
+          "exclude": [
+            "怒色调",
+            "配乐激烈"
+          ]
+        }
       },
       {
         "id": "crew.acting.fear",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/04.fear.md",
         "title": "恐惧｜害怕什么会发生",
         "text": "状态：待验证\n触发：要排害怕、畏惧或惊恐，按人物感到的风险理解。环境阴暗或单有脚步声不直接作证。\n判断：哪一种可能让人物感到不安全？它怎样影响眼下的选择？\n做法：可以靠近以保护别人、试着避开、保持不动或照常掩饰。按人物相信的危险选，允许威胁只存在于想象。\n代价与例外：谨慎和职业习惯也会带来相似动作。不能用走向危险排除恐惧。\n交给：指出当事人顾虑的后果与选择，保留谨慎的读法。\n复核：人物在防什么？同样的举动若只出于谨慎，哪里会不同？",
-        "sha256": "765ba6fad2f8e2256afbd107ea171c24b5aa41885f4a91e31c67dc750d2b63a0"
+        "sha256": "765ba6fad2f8e2256afbd107ea171c24b5aa41885f4a91e31c67dc750d2b63a0",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "害怕",
+            "惊恐",
+            "不敢靠近",
+            "感到威胁"
+          ],
+          "exclude": [
+            "恐怖氛围",
+            "只是吃惊"
+          ]
+        }
       },
       {
         "id": "crew.acting.surprise",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/05.surprise.md",
         "title": "惊讶｜熟悉的预期遇到意外",
         "text": "状态：待验证\n触发：要表现出乎意料、诧异、吃惊或难以置信。可能是一瞬间，也可能是逐渐意识到。\n判断：对这个人来说，什么原本再自然不过？眼下哪里对不上？也可能只是原本应当发生的事迟迟没有发生。\n做法：让意外影响人物当下的注意、习惯或判断。可以沿着惯性做下去，可以迟疑，也可以立刻改用另一种办法。\n代价与例外：一惊可能只是受到刺激。太强调求证，容易看成没听清或不信任对方。事先已有预感的人也可能意外于程度或方式。\n交给：演员口令指出眼前值得在意的差异。复核提示说明观众能否辨别意外和普通的注意转移。\n复核：若一切如常，原演法中哪一点会失去理由？",
-        "sha256": "0e39135d160ecd989e0c64c6d3031422659982c50d94f0bec7f5e715b6fa8a87"
+        "sha256": "0e39135d160ecd989e0c64c6d3031422659982c50d94f0bec7f5e715b6fa8a87",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "吃惊",
+            "诧异",
+            "意想不到",
+            "愣了一下",
+            "没料到"
+          ],
+          "exclude": [
+            "突然切镜",
+            "已经预料"
+          ]
+        }
       },
       {
         "id": "crew.acting.disgust",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/06.disgust.md",
         "title": "厌恶｜人物在排斥什么",
         "text": "状态：待验证\n触发：人物对某种行为、东西或接触产生厌恶、反感或嫌弃。只有身体反胃时，先核对是否有明确的排斥对象。\n判断：他难以接受的是感觉、观念、行为还是与它的关联？\n做法：从愿意接近到什么程度、肯不肯认同、如何忍受必要接触中找表现。也可以从一开始就反感。\n代价与例外：守规矩、怕弄脏和身体不适也会让人保持距离。先看排斥指向什么。\n交给：说清要避开的部分与仍愿做的部分，核对排斥的对象。\n复核：排斥落在什么对象上？如果只是身体不舒服或无意参与，表现有何不同？",
-        "sha256": "bb23cecf843268bc759ac05fa4e4f85855f7ac8822b10a195d4f0ab74fdf02af"
+        "sha256": "bb23cecf843268bc759ac05fa4e4f85855f7ac8822b10a195d4f0ab74fdf02af",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "嫌弃",
+            "反感",
+            "想躲开",
+            "排斥接触"
+          ],
+          "exclude": [
+            "胃里翻腾",
+            "美术太丑"
+          ]
+        }
       },
       {
         "id": "crew.acting.nervousness",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/07.nervousness.md",
         "title": "紧张｜压力怎样影响日常表现",
         "text": "状态：待验证\n触发：明确是人物在压力下紧张、忐忑或焦虑。工期、配乐和肌肉紧张另判。\n判断：此刻在意什么、怕出什么差错？与平常相比，注意或用力有什么不同？\n做法：从原有习惯找分寸。可能不自觉赶快，也可能动作过分谨慎、刻意装得轻松，甚至外表不变。\n代价与例外：熟练、赶时间和按规程操作都可能相似。不必让人物犯错。\n交给：以平时的做法为参照，标出当下哪个细节显得费心。\n复核：同一件事在没有压力时会怎么做？哪处能看出多出来的顾虑？",
-        "sha256": "4dca15524765136a21cec79c1401d90b4e95c360d82f554602a3565567d3ab39"
+        "sha256": "4dca15524765136a21cec79c1401d90b4e95c360d82f554602a3565567d3ab39",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "忐忑",
+            "坐立不安",
+            "压力下绷紧",
+            "心里发慌"
+          ],
+          "exclude": [
+            "气氛紧张",
+            "工期紧张",
+            "照录原话"
+          ]
+        }
       },
       {
         "id": "crew.acting.grievance",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/08.grievance.md",
         "title": "委屈｜哪份不公平压在心里",
         "text": "状态：待验证\n触发：人物觉得遭到不公、误解或忽视。不能据此判定他一定受冤或想要申诉。\n判断：人物觉得自己的付出、意图或遭遇被怎样对待？期待怎样的理解？\n做法：从他是否还愿意解释、还肯给出多少信任来选，也可以照旧尽责。独处时允许委屈刚刚浮出来。\n代价与例外：退让可能出于礼貌，争辩也可能只为澄清。人物觉得不公，不代表事实已经裁定。\n交给：说明人物在意哪份对待，核对原戏的理解与回应。\n复核：哪处能读出人物觉得自己受到不公对待？仅仅没能如愿也能解释吗？",
-        "sha256": "2d7f46bed0e8278ecd361693c4c04d436a1e205110b3c1e8d02278a8c0558b19"
+        "sha256": "2d7f46bed0e8278ecd361693c4c04d436a1e205110b3c1e8d02278a8c0558b19",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "被冤枉",
+            "不被理解",
+            "受了气",
+            "有苦说不出"
+          ],
+          "exclude": [
+            "愧对别人",
+            "承认做错"
+          ]
+        }
       },
       {
         "id": "crew.acting.disappointment",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/09.disappointment.md",
         "title": "失望｜所盼与所得的落差",
         "text": "状态：待验证\n触发：要让人看出失望、失落或灰心。人物可能仍在坚持，也可能早已不再指望。\n判断：他真正在意的是什么？现实在哪一点辜负了这份期待？得到想要的结果，也可能没得到想要的回应。\n做法：找他平常会投入的那份心思，看这一次怎样用力、保留或勉强维持。可以少做，可以比平时更卖力，也可以把事情照常做完。\n代价与例外：撤手可能是收工，加倍努力可能是在争胜。能否读出失望，取决于观众知不知道他在乎什么。\n交给：演员口令落在本来就在做的事上。复核提示指出哪里能读到落差，哪里还像别的原因。\n复核：如果他本来就不在乎，同样的表现还会有这个意思吗？",
-        "sha256": "aa7717cb7695767171915d08b670977da7c4050261b6985f5b104cc1878b35a7"
+        "sha256": "aa7717cb7695767171915d08b670977da7c4050261b6985f5b104cc1878b35a7",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "失落",
+            "落空",
+            "灰心",
+            "泄气",
+            "白高兴"
+          ],
+          "exclude": [
+            "仍在盼望",
+            "只是没哭"
+          ]
+        }
       },
       {
         "id": "crew.acting.shame",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/10.shame.md",
         "title": "羞愧｜如何面对不愿承认的自己",
         "text": "状态：待验证\n触发：人物因自我评价或在意的目光感到羞愧、羞耻或惭愧。单是害羞、脸红、初次见面不作此判断。\n判断：人物觉得自己哪一点难以面对？他在意的评价来自别人还是自己？\n做法：看他如何对待被触及的自我形象。可以遮掩、硬撑、坦然承认，也可以独自面对。\n代价与例外：回避也可能是怕受罚。被羞辱不代表当事人认同羞辱者的判断。\n交给：找人物对自己态度的变化，提示是否只能看出怕被发现。\n复核：没有旁人或暴露的风险时，他怎样看待自己？现有表现只能看出怕被发现吗？",
-        "sha256": "888bbf73958faeed5aa2a875badabf5e13d94a57a3591b03af20d9bccad04bd1"
+        "sha256": "888bbf73958faeed5aa2a875badabf5e13d94a57a3591b03af20d9bccad04bd1",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "羞耻",
+            "无地自容",
+            "没脸见人",
+            "抬不起头"
+          ],
+          "exclude": [
+            "只是低头",
+            "承担责任"
+          ]
+        }
       },
       {
         "id": "crew.acting.guilt",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/11.guilt.md",
         "title": "内疚｜自责怎样影响眼下的选择",
         "text": "状态：待验证\n触发：要排内疚、愧疚或自责。人物认为自己有责任，未必有机会弥补。\n判断：他把哪件后果算在自己头上？这份责任感怎样影响他现在的行为？\n做法：可以想弥补、难以接受善意、逃避提及，或明知无法挽回仍在意。尊重剧本给出的责任范围。\n代价与例外：同样的照顾可能出于爱或职责。自责可以和实际责任不一致。\n交给：让演员带着自认的责任行事，核对哪处有别于普通关心。\n复核：哪处能看出他把责任算在自己头上？如果只是关心别人，表现会有何不同？",
-        "sha256": "2cf8805dedc330ed6d28d4a8d8a0bb06bb9b1439c71ca73d43c9b852283ecf5d"
+        "sha256": "2cf8805dedc330ed6d28d4a8d8a0bb06bb9b1439c71ca73d43c9b852283ecf5d",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "自责",
+            "自己的错",
+            "对不起别人",
+            "觉得亏欠"
+          ],
+          "exclude": [
+            "只改道歉词",
+            "害怕丢脸"
+          ]
+        }
       },
       {
         "id": "crew.acting.anticipation",
         "source": "skills/verdantflare-crew-acting/references/methods/01.emotion/12.anticipation.md",
         "title": "期待｜当下怎样盼着将来",
         "text": "状态：待验证\n触发：人物有所盼望、渴望某种体验或期待事情发生。关注未来的吸引力，避免由等待直接推断期待。\n判断：还没到来的什么事吸引着人物？他怎样在当下惦记它？\n做法：可以提前享受想象，也可以让日常节奏带着一点指向。将来即使已确定，仍能有所期盼。\n代价与例外：单纯等候、好奇或急着结束也会让人留意时间。先看他想迎来什么。\n交给：让将来影响现在的举动，指出哪里仍像无目的等待。\n复核：什么让人看出他盼着那件事？若只是在等时间过去，哪里会不同？",
-        "sha256": "009bda5c90ff970e9c4d1bf92539ea5e50675837af236c31789073c84a576225"
+        "sha256": "009bda5c90ff970e9c4d1bf92539ea5e50675837af236c31789073c84a576225",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "盼着",
+            "迫不及待",
+            "等好消息",
+            "满怀希望"
+          ],
+          "exclude": [
+            "喜讯已确认",
+            "等待镜头"
+          ]
+        }
       },
       {
         "id": "crew.acting.pain",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/01.pain.md",
         "title": "疼痛｜痛感怎样影响当下",
         "text": "状态：待验证\n触发：剧本明确有身体疼痛，或委托只练疼痛。心疼、悲痛和忍痛割爱另判。\n判断：痛感在哪里、怎样持续？人物正想做什么，哪些事不愿让痛打断？\n做法：从原有的姿势、动作、注意或语气选择。可以本能保护，也可以维持正常表现。沿用已知部位和侧别。\n代价与例外：同一动作受阻也可能是道具或环境造成。完成动作不等于痛已经过去。\n交给：写清痛感如何伴随原事，已有部位和侧别沿用。\n复核：哪处能看出痛感？如果同样姿势仅由负重、劳累或惯常动作造成，能区分吗？",
-        "sha256": "3bbfbd85047c8cf041e892d620807acfa14059d6769d5942500ab5024560c160"
+        "sha256": "3bbfbd85047c8cf041e892d620807acfa14059d6769d5942500ab5024560c160",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "身体疼",
+            "受伤反应",
+            "痛得缩手",
+            "忍着疼"
+          ],
+          "exclude": [
+            "心疼",
+            "悲痛"
+          ]
+        }
       },
       {
         "id": "crew.acting.fatigue",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/02.fatigue.md",
         "title": "疲惫｜消耗后还剩多少余力",
         "text": "状态：待验证\n触发：要表现体力或精力消耗后的疲惫。先区分犯困、局部疼痛和对事情失去兴趣。\n判断：同样的事情现在做起来多费劲？消耗主要落在身体、精神还是两者？\n做法：从维持姿态、继续专注或分配精力入手。可以越做越省，也能撑着完成，未必有停下来的机会。\n代价与例外：图省事也可能是熟练。若人物只想睡或始终护着某一处，不凭慢就判定疲惫。\n交给：说清哪些仍要维持、哪些可以省力，核对平常的做法。\n复核：同样的事在精力充足时会怎么做？眼下能分清余力不足与兴趣减退吗？",
-        "sha256": "fca18c0bf70b859e0113359b72459b9d254dee0fda4ca69d204e465e5fbd5db0"
+        "sha256": "fca18c0bf70b859e0113359b72459b9d254dee0fda4ca69d204e465e5fbd5db0",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "筋疲力尽",
+            "累坏了",
+            "越做越慢",
+            "体力透支"
+          ],
+          "exclude": [
+            "困得睁不开眼",
+            "只调语速"
+          ]
+        }
       },
       {
         "id": "crew.acting.cold",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/03.cold.md",
         "title": "寒冷｜身体怎样应对冷意",
         "text": "状态：待验证\n触发：人物已觉冷、受冻或明确练寒冷。冬景、冷色和关系冷淡不单独触发。\n判断：冷意怎样改变人物对周围的接触、姿势和行动意愿？\n做法：可减少暴露、让身体保持活动、把动作做得拘谨，或习惯性地继续原事。以现有环境与服装为准。\n代价与例外：蜷缩可能为了避让，活动也可能只是热身。寒冷不依赖明显发抖。\n交给：交代现有环境里的身体选择，核对其他相似习惯。\n复核：什么让人读到冷意？同样的动作也可能是习惯或紧张吗？",
-        "sha256": "a45798180fd2b904457db684062dfc60a5d8566cb42bf0c9a2eeed1ad3353f0c"
+        "sha256": "a45798180fd2b904457db684062dfc60a5d8566cb42bf0c9a2eeed1ad3353f0c",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "发冷",
+            "冻得发抖",
+            "缩着取暖"
+          ],
+          "exclude": [
+            "画面偏冷",
+            "冷淡语气"
+          ]
+        }
       },
       {
         "id": "crew.acting.heat",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/04.heat.md",
         "title": "炎热｜热意怎样影响活动",
         "text": "状态：待验证\n触发：人物明确感到热或闷热，需演出身体对热的反应。单说夏日、灯色、热情或发烧不据此选题。\n判断：人物此刻想怎样减轻闷热，或怎样在热意中维持原来的事情？\n做法：可以减少不必要的动作，避开身体贴合，或抓住现有的凉意。原地不动也可以表现闷热。\n代价与例外：动作少也像疲惫，拉开距离也可能是疏远。不能拿光色或出汗单独作证。\n交给：从本场找一处受热影响的表现，说明取景能否辨认。\n复核：哪处与当下的热感有关？如果只是姿势不舒服，表现会怎样？",
-        "sha256": "9ff7832f57acea1515026789eeb812bfe422b58f90cbb582fc4141e7d5f6c9c2"
+        "sha256": "9ff7832f57acea1515026789eeb812bfe422b58f90cbb582fc4141e7d5f6c9c2",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "热得难受",
+            "闷得慌",
+            "怕热",
+            "扇风散热"
+          ],
+          "exclude": [
+            "画面暖色",
+            "情绪热烈"
+          ]
+        }
       },
       {
         "id": "crew.acting.hunger",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/05.hunger.md",
         "title": "饥饿｜饥饿如何牵动注意",
         "text": "状态：待验证\n触发：要演身体感到饥饿。食物出现、做饭或吃得快都不足以单独判定。\n判断：人物有多饿，吃东西这件事对他眼前的打算有什么影响？\n做法：可被与吃有关的线索吸引，也可努力把注意拉回工作。是否有食物、能否进食都按原场。\n代价与例外：贪吃、好奇、照顾别人也会关心食物。不能凭吃得快认定饥饿。\n交给：指出饥饿怎样参与原有任务，核对是否仅对食物好奇。\n复核：是什么让人看出身体的需要？单纯好奇或喜欢某种味道也能解释吗？",
-        "sha256": "2bd01aaf20820041620ab09a2ada39d94fe2ae20b6d2908eb274ce947e26e3f2"
+        "sha256": "2bd01aaf20820041620ab09a2ada39d94fe2ae20b6d2908eb274ce947e26e3f2",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "肚子饿",
+            "饿得发慌",
+            "饥肠辘辘"
+          ],
+          "exclude": [
+            "吃得快",
+            "想尝味道"
+          ]
+        }
       },
       {
         "id": "crew.acting.thirst",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/06.thirst.md",
         "title": "口渴｜口渴怎样影响当下",
         "text": "状态：待验证\n触发：要演口渴或想要补水的状态。渴望、杯子入画或清嗓均不足以判定。\n判断：人物对补水的需要如何影响说话、注意或做事的节奏？\n做法：可在原声许可处表现口干，也可把注意力短暂给到饮水的可能。喝得到和喝不到都成立。\n代价与例外：清嗓、停口也可能为了发音。若听不出或看不到影响，给出读法的限度。\n交给：交付原场允许的表现，标出能与日常换气对照之处。\n复核：哪处让补水的需要变得可辨？如果只是润唇、换气或停顿，能分清吗？",
-        "sha256": "42834717ce3a26b3159a81c3923f1aee0bd7851f08e8b62ed9662909ff722cee"
+        "sha256": "42834717ce3a26b3159a81c3923f1aee0bd7851f08e8b62ed9662909ff722cee",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "渴得厉害",
+            "嗓子干",
+            "想喝水"
+          ],
+          "exclude": [
+            "渴望",
+            "喝水道具"
+          ]
+        }
       },
       {
         "id": "crew.acting.intoxication",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/07.intoxication.md",
         "title": "醉酒｜酒意改变了哪种分寸",
         "text": "状态：待验证\n触发：剧本已交代酒意或明确要求排演醉酒。敬酒、陶醉和有意装醉各按原意处理。\n判断：酒意与这个人平日的协调、注意或社交分寸有何不同？\n做法：按人物和已有程度选轻重。可能过于热络、反应迟缓、格外小心，也可能动作很准。用清醒状态排演。\n代价与例外：放松、疲倦或环境嘈杂也会改变说话和动作。需要人物饮酒的已有依据。\n交给：交代人物平素与此刻的区别，注明还可能是哪种状态。\n复核：哪处偏离了人物平时的分寸？现有依据能区别酒意、疲倦或单纯放松吗？",
-        "sha256": "7e44dfd90ad8f443dec9f58aa4a6103c6480a1126ef88a212277fe647470ab3f"
+        "sha256": "7e44dfd90ad8f443dec9f58aa4a6103c6480a1126ef88a212277fe647470ab3f",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "微醺",
+            "喝醉了",
+            "酒劲上来",
+            "酒意"
+          ],
+          "exclude": [
+            "陶醉",
+            "敬酒动作"
+          ]
+        }
       },
       {
         "id": "crew.acting.drowsiness",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/08.drowsiness.md",
         "title": "困倦｜清醒怎样变得费力",
         "text": "状态：待验证\n触发：人物明确犯困、打瞌睡或指定练困倦。任务困难、处境受困和单次眨眼不算。\n判断：人物保持清醒需要付出什么？睡意在加重、徘徊还是暂时退去？\n做法：可让眼睑、头部支撑或注意的持久性体现这种拉扯。允许仍跟得上，也可以从已经困倦的状态开始。\n代价与例外：闭眼可能是在听，走神也可能另有所思。困倦与单纯体力不足要分开。\n交给：给出维持或失去清醒感的表现和复核条件。\n复核：哪处显出清醒越来越费力？若只是无聊或身体累，表现有何不同？",
-        "sha256": "cd182da441f30e897a5c1e9cbbfddb9dcd91731e15bed69e7ea60c9494af4e67"
+        "sha256": "cd182da441f30e897a5c1e9cbbfddb9dcd91731e15bed69e7ea60c9494af4e67",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "打瞌睡",
+            "眼皮打架",
+            "犯困",
+            "快睡着"
+          ],
+          "exclude": [
+            "没有睡意",
+            "身体无力"
+          ]
+        }
       },
       {
         "id": "crew.acting.breathlessness",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/09.breathlessness.md",
         "title": "呼吸急促｜急促的气息怎样显现",
         "text": "状态：待验证\n触发：明确要求表现呼吸急促或气喘吁吁。普通换气、叹气或心理紧张不自动选本项。\n判断：这场戏能从哪里感到呼吸的节奏？角色正在活动、静止还是说话？\n做法：用自然呼吸配合表演，借原有动作的起伏、语句分组或姿态传达紧迫。无声画面只用能看见的部分。\n代价与例外：急着说话或肩膀颠动都可能造成错觉，分清人物的气息与动作本身。\n交给：交代观众能从哪里感到气息，分清原声和拟排。\n复核：从哪里能看出或听到气息短促？动作节奏或背景声会不会造成误判？",
-        "sha256": "82cef9cf9182209be734ebf58e1d7a69ec7ba7efceb5acc9dda6c0d520e7c6bb"
+        "sha256": "82cef9cf9182209be734ebf58e1d7a69ec7ba7efceb5acc9dda6c0d520e7c6bb",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "气喘吁吁",
+            "喘不过气",
+            "呼吸变快",
+            "上气不接下气"
+          ],
+          "exclude": [
+            "喘息音效",
+            "平静换气"
+          ]
+        }
       },
       {
         "id": "crew.acting.dizziness",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/10.dizziness.md",
         "title": "眩晕｜方向与稳定感怎样改变",
         "text": "状态：待验证\n触发：剧本明确人物眩晕、发晕或头晕目眩。摄影机晃动、观众晕镜和眩目的灯光不选。\n判断：人物感觉自己的位置或周围的方向发生了怎样的偏差？\n做法：在安全支撑下模拟目光、转向和原有动作之间的迟疑或错开。可以完全不走动，也可以不出现恢复过程。\n代价与例外：镜头晃动、犹豫和看不清目标都可能类似。要能区分人物体验与画面运动。\n交给：注明原有姿态、支撑和模拟方式，核对体验归谁。\n复核：哪处让人感到是人物失去稳定感？画面本身晃动能否解释这份不稳？",
-        "sha256": "4dec5307376eda4d17dc843521dc4969207f2cb24b649c3af5eba8cc6d757fca"
+        "sha256": "4dec5307376eda4d17dc843521dc4969207f2cb24b649c3af5eba8cc6d757fca",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "头晕",
+            "眼前发黑",
+            "眼前打转",
+            "发晕"
+          ],
+          "exclude": [
+            "镜头晃晕",
+            "醉酒步态"
+          ]
+        }
       },
       {
         "id": "crew.acting.weakness",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/11.weakness.md",
         "title": "虚弱｜力气够不够维持原意",
         "text": "状态：待验证\n触发：剧本已给出身体虚弱、四肢乏力，或明确要求排演力气不足。只说台词无力、人物软弱、动作慢，先查原意。\n判断：他想做的事和平常能出的力之间差多少？\n做法：可以起动费力、动作幅度变小、维持不久，或借已存在的支撑完成。完成与否由原戏决定。\n代价与例外：慢可能是犹豫，幅度小也可能不愿意。不要从某个动作反推身体状况。\n交给：比较动作意图和能做到的程度，指出是否仅为犹豫。\n复核：哪处显出想做到与力气所及的差距？能区分犹豫、疼痛或主动放轻吗？",
-        "sha256": "b08e8c61e0083d89e95b6333a130b9aa6668f4ca959dadc6c30de83684b42166"
+        "sha256": "b08e8c61e0083d89e95b6333a130b9aa6668f4ca959dadc6c30de83684b42166",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "乏力",
+            "手上没劲",
+            "使不上力",
+            "提不起劲",
+            "拿不动"
+          ],
+          "exclude": [
+            "东西太重",
+            "困得想睡"
+          ]
+        }
       },
       {
         "id": "crew.acting.nausea",
         "source": "skills/verdantflare-crew-acting/references/methods/02.physiology/12.nausea.md",
         "title": "生理性恶心｜反胃感怎样伴随动作",
         "text": "状态：待验证\n触发：原戏明确人物反胃、胃里翻腾或一阵恶心想吐。若只说“恶心”，先问是身体反胃还是对某件事反感。\n判断：身体的不适如何影响当前意愿和动作？是持续、间歇还是正在减轻？\n做法：可以保持原任务，改变开口的准备、动作幅度或对接近物的反应。无需指定诱因，也可以没有明确中断。\n代价与例外：身体反胃、情绪排斥和不想开口都有相似的表面线索。以已知状态为准。\n交给：沿用人物对当前任务的意愿，指出不适还可能读成什么。\n复核：哪处能读出身体反胃？若只是厌恶或不想继续，哪里会不同？",
-        "sha256": "e73b53725065a99bb79da91f138d8dfb1a7034f92cedd093f94596b9686001a3"
+        "sha256": "e73b53725065a99bb79da91f138d8dfb1a7034f92cedd093f94596b9686001a3",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "反胃",
+            "想吐",
+            "胃里翻腾",
+            "干呕"
+          ],
+          "exclude": [
+            "讨厌这个人",
+            "道德反感"
+          ]
+        }
       },
       {
         "id": "crew.acting.smile",
         "source": "skills/verdantflare-crew-acting/references/methods/03.expression/01.smile.md",
         "title": "笑｜笑意如何显露",
         "text": "状态：待验证\n触发：明确要求排笑、微笑、大笑、苦笑或礼貌笑。人物高兴但没指定笑时先查喜悦。\n判断：这一笑在当前关系或个人体验里起什么作用？笑在镜头开始时已到哪一步？\n做法：按原戏取笑的形态、节奏或声音。可以一闪而过，也可以始终保持，独处时不用给笑安排观众。\n代价与例外：笑并不必然表示高兴，礼貌、紧张、苦涩也能带来笑。\n交给：按起幅给笑的分寸和可见证据，说明是否有声。\n复核：哪些细节能辨认出笑的形态和用意？会不会只看到说话时的口形？",
-        "sha256": "9f6bb0ab719edb4cc1ef0468a8e0189b39ba5c59de7fb54b22d67ecd56f5e95b"
+        "sha256": "9f6bb0ab719edb4cc1ef0468a8e0189b39ba5c59de7fb54b22d67ecd56f5e95b",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "微笑",
+            "苦笑",
+            "笑出声",
+            "礼貌地笑"
+          ],
+          "exclude": [
+            "只练忍笑",
+            "只说心里高兴"
+          ]
+        }
       },
       {
         "id": "crew.acting.cry",
         "source": "skills/verdantflare-crew-acting/references/methods/03.expression/02.cry.md",
         "title": "哭｜哭的表现是什么质地",
         "text": "状态：待验证\n触发：明确要演哭、落泪、啜泣或延续哭态。只写了悲伤时不指定一定哭。\n判断：人物此刻怎样哭，哪些部分能被看见或听见？\n做法：泪、声、面部和动作可以有不同的强弱与延续。按已有妆效和声音选择，允许无泪、无声或没有新的变化。\n代价与例外：哭也可能伴随激动或喜悦。泪光可能来自灯光，断句也可能是犹豫。\n交给：说明此刻保留哪些眼泪、发声或动作，核对已知状态。\n复核：现有画面或声音支持哪一种哭态？若只有泪光或气息变化，还可能是什么？",
-        "sha256": "eba61a241810b161bb43176b07fe21c46404a136be99632308020c9b8cc9bb93"
+        "sha256": "eba61a241810b161bb43176b07fe21c46404a136be99632308020c9b8cc9bb93",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "落泪",
+            "啜泣",
+            "哭出声",
+            "眼泪流下来"
+          ],
+          "exclude": [
+            "不能哭",
+            "只练忍泪"
+          ]
+        }
       },
       {
         "id": "crew.acting.brows",
         "source": "skills/verdantflare-crew-acting/references/methods/03.expression/03.brows.md",
         "title": "眉眼变化｜眉眼如何配合",
         "text": "状态：待验证\n触发：指定皱眉、挑眉、眉间收紧或眉眼变化的表演。修眉形、妆容或表情图另交角色设计。\n判断：眉弓、眼睑和目光在当下形成什么关系？哪些差异能读得出来？\n做法：用角色自身的日常表情作参照。可以是眉形的保持、舒展或不对称的细微变化，允许眼睛自然随动。\n代价与例外：眯眼可能为避光，眉形也受角度影响。一种眉形可以有多种含义。\n交给：写原来与当前的形态，提示哪些变化可能来自光线。\n复核：哪处眉眼形态可辨？换了视角、光线或头位，还能判断变化来自表演吗？",
-        "sha256": "1dac21af4fae639fb3c76f378c290f08c0bf4bc3c3def9f5a67347269b5838c2"
+        "sha256": "1dac21af4fae639fb3c76f378c290f08c0bf4bc3c3def9f5a67347269b5838c2",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "皱眉",
+            "挑眉",
+            "眉头松开",
+            "眉间收紧"
+          ],
+          "exclude": [
+            "修眉形",
+            "更换五官"
+          ]
+        }
       },
       {
         "id": "crew.acting.lips",
         "source": "skills/verdantflare-crew-acting/references/methods/03.expression/04.lips.md",
         "title": "嘴部变化｜唇部形态与动作",
         "text": "状态：待验证\n触发：委托关注抿唇、唇形开合、嘴角微动等可见动作。已有发音的对口型问题先查原音和原词。\n判断：唇部正在做什么？已有发音、静态表情或接触给它留下哪些余地？\n做法：从唇线、开合、唇角或轻重选择。可以只是保持某个形态，不限定在说话前后发生。\n代价与例外：抿嘴可能是准备发音、习惯或遮掩。不能凭口部动作替人物指定心情。\n交给：写清形态、可动范围和字口限制，核对有无多余发音。\n复核：看到的是唇部主动变化、发音带动还是头位改变？哪一处能作证？",
-        "sha256": "6ddc27f95653436310f7e5e8740fa8af7a52b66d932ce768d7eb16b1c1f0698c"
+        "sha256": "6ddc27f95653436310f7e5e8740fa8af7a52b66d932ce768d7eb16b1c1f0698c",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "嘴角微动",
+            "抿嘴",
+            "嘴唇绷紧",
+            "唇线放松"
+          ],
+          "exclude": [
+            "对嘴型",
+            "台词发音"
+          ]
+        }
       },
       {
         "id": "crew.acting.jaw",
         "source": "skills/verdantflare-crew-acting/references/methods/03.expression/05.jaw.md",
         "title": "面部紧张｜面部用力的分布",
         "text": "状态：待验证\n触发：要排面部紧张、局部绷紧或放松，包括但不限于下颌。心理紧张不指定哪块肌肉。\n判断：哪里显得绷紧，哪里仍有活动余地？这是原有状态还是当场变化？\n做法：用轻微的外观模拟，在眉间、颊部、口周或下颌中找原戏看得到的部位。允许全程保持。\n代价与例外：光影、发音和原有脸型都可能看似紧张。面部用力不等于人物心理紧张。\n交给：给出局部的松紧与可见参照，不为面部变化指定情绪。\n复核：用力分布在哪里？能与咬字、转头或光影造成的轮廓变化区分吗？",
-        "sha256": "c66859b7f07c795270131dc7207d021421be0208576497049e9ab438690beedc"
+        "sha256": "c66859b7f07c795270131dc7207d021421be0208576497049e9ab438690beedc",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "下颌发紧",
+            "咬紧牙关",
+            "脸颊绷住",
+            "放松下巴"
+          ],
+          "exclude": [
+            "脸型变了",
+            "只改嘴角"
+          ]
+        }
       },
       {
         "id": "crew.acting.restraint",
         "source": "skills/verdantflare-crew-acting/references/methods/03.expression/06.restraint.md",
         "title": "表情克制｜外露的分寸",
         "text": "状态：待验证\n触发：明确练忍笑、忍泪、少露表情或收住反应。允许从一开始就控制得很好。\n判断：人物想让哪些反应显出来，哪些不愿显出来？谁有条件察觉？\n做法：可以在表情形成前控制，也可以把已经外露的反应减弱或维持得体。保留人物本来就有的活动。\n代价与例外：看不见变化可能符合要求，也可能缺少判断依据。需要区分成功隐藏和角色没有感受。\n交给：说明原本的反应倾向和允许看出的程度，保留未知。\n复核：哪些反应允许被看见？若完全不外露，前情能帮助分清克制与无动于衷吗？",
-        "sha256": "9e6bb8f081e0fc0ecfae056208228336864cc745412c3e3167b6efd58bbf0a35"
+        "sha256": "9e6bb8f081e0fc0ecfae056208228336864cc745412c3e3167b6efd58bbf0a35",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "忍笑",
+            "忍住眼泪",
+            "强忍表情",
+            "收住表情",
+            "藏住喜色",
+            "不让人看出来"
+          ],
+          "exclude": [
+            "情绪本身变弱",
+            "背对镜头遮脸"
+          ]
+        }
       },
       {
         "id": "crew.acting.fixation",
         "source": "skills/verdantflare-crew-acting/references/methods/04.gaze/01.fixation.md",
         "title": "凝视｜持续注视的对象",
         "text": "状态：待验证\n触发：要求持续注视一个目标。目标可以静止或移动。搜索和双方对视按实际委托区分。\n判断：人物的注意停在哪里？画面怎样保留这份持续的关注？\n做法：随对象保持视线关系。人和对象都可以动，也可以很安静。眨眼、说话和做事并不必然中断凝视。\n代价与例外：看似定住也可能在放空。目标被挡住时，区分继续朝向和仍然看得见。\n交给：写明关注对象与可见依据，说明什么情况下看不出来。\n复核：什么证据说明注意仍在同一目标上？只看到朝向，能排除走神吗？",
-        "sha256": "3c786bbceafec6c26b9a007cfea2cb7e9da1a1e820b6a5ec6661acc067cc0dae"
+        "sha256": "3c786bbceafec6c26b9a007cfea2cb7e9da1a1e820b6a5ec6661acc067cc0dae",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "盯住",
+            "目不转睛",
+            "视线跟住",
+            "一直看着"
+          ],
+          "exclude": [
+            "对焦",
+            "寻找目标"
+          ]
+        }
       },
       {
         "id": "crew.acting.gaze_shift",
         "source": "skills/verdantflare-crew-acting/references/methods/04.gaze/02.gaze_shift.md",
         "title": "视线转移｜注意落点怎样转移",
         "text": "状态：待验证\n触发：只练视线转移、抬眼、垂眼、回望或侧目。镜头转焦、视轴越线和人物航向按原岗位处理。\n判断：人物原先看着哪里，现在要把注意送到哪里？\n做法：按可见空间、记忆或当前意图选择视线的路径和落点。眼睛与头部可以同动或先后动，允许主动转移。\n代价与例外：转头可能只为调整姿势，画面转焦也不能证明人物的视线变了。\n交给：标明视线起落和人物的理由，核对目标实际是否入眼。\n复核：视线从哪里移到哪里？能区分眼神换了目标与头部、画面移动吗？",
-        "sha256": "2b8b0afbb6ac162fd30110e9cfdd13217bf1fc4d1d266889ec2536ff7dd22e57"
+        "sha256": "2b8b0afbb6ac162fd30110e9cfdd13217bf1fc4d1d266889ec2536ff7dd22e57",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "抬眼",
+            "瞥向",
+            "视线移开",
+            "回望",
+            "目光落到"
+          ],
+          "exclude": [
+            "摄影机移焦",
+            "只改机位"
+          ]
+        }
       },
       {
         "id": "crew.acting.aversion",
         "source": "skills/verdantflare-crew-acting/references/methods/04.gaze/03.aversion.md",
         "title": "视线回避｜目光在避开什么",
         "text": "状态：待验证\n触发：明确练视线回避、躲闪、不敢直视或主动移开。单纯转头办事不直接当成躲避。\n判断：人物有意避开的是某个人、某样东西，还是一种可能的接触？\n做法：可以从一开始就不去看，也可以视线接近后绕开，或把注意留给别处。按当事人能接触到的对象判断。\n代价与例外：没看到、忙别的和刻意避开可能很像。只有方向没有意图时保留其他解释。\n交给：说明回避对象、眼神去向和本来可以看见的依据。\n复核：本来有机会看见什么？哪处能分清有意回避和恰好看向别处？",
-        "sha256": "a59e69865b7f06728f79d8cc6311c68b559f48eb96df0a7a9bf34c987659043a"
+        "sha256": "a59e69865b7f06728f79d8cc6311c68b559f48eb96df0a7a9bf34c987659043a",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "躲开目光",
+            "不敢直视",
+            "眼神躲闪"
+          ],
+          "exclude": [
+            "目标移出画面",
+            "单纯转头"
+          ]
+        }
       },
       {
         "id": "crew.acting.search",
         "source": "skills/verdantflare-crew-acting/references/methods/04.gaze/04.search.md",
         "title": "目光搜索｜用目光寻找线索",
         "text": "状态：待验证\n触发：点名练目光搜索、扫视或仔细寻找。可以在已知区域寻找不确定的细节。\n判断：人物还不确定什么，在可见范围内凭什么查找？\n做法：按目标特点、熟悉程度和可见范围组织目光。可以广看、细查、反复回来，也可以没有结果。\n代价与例外：左右移动可能只是在欣赏环境。找不到时，不能假定最后一眼已经认出。\n交给：指出查找依据和仍不确定之处，不替人物确认结果。\n复核：目光在核对什么？怎样区分仍在找、已经辨认和随意浏览？",
-        "sha256": "61ae0975a55aab9cae13d928aab89a38be27b7e4790839a6f1fd5822b01cc0e1"
+        "sha256": "61ae0975a55aab9cae13d928aab89a38be27b7e4790839a6f1fd5822b01cc0e1",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "寻找目标",
+            "四下张望",
+            "扫视",
+            "眼神找人"
+          ],
+          "exclude": [
+            "镜头搜索",
+            "画面失焦"
+          ]
+        }
       },
       {
         "id": "crew.acting.blank_gaze",
         "source": "skills/verdantflare-crew-acting/references/methods/04.gaze/05.blank_gaze.md",
         "title": "失神｜目光与当下脱节",
         "text": "状态：待验证\n触发：指定失神、发呆、目光放空或走神后回神。光学失焦、困得合眼和晕眩需分别判断。\n判断：目光还朝着哪里，注意却没有真正落在当前事物上？\n做法：用目光对眼前变化的参与程度表现。允许原本就在出神，也可以保持自然扫视，未必有明确回神。\n代价与例外：沉思、等待和困倦都可能显得迟钝。若无参照，不能由一张静脸断定失神。\n交给：交代注意是否落在眼前，说明画面能排除哪些解释。\n复核：目光与当下发生的事在哪儿脱节？仅凭安静不动，能排除专注吗？",
-        "sha256": "35003a619d49eebccc17b5b5da2336013e3f7b92245cbdabaa63c8adb8625b69"
+        "sha256": "35003a619d49eebccc17b5b5da2336013e3f7b92245cbdabaa63c8adb8625b69",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "发呆",
+            "放空",
+            "走神",
+            "回过神来"
+          ],
+          "exclude": [
+            "镜头虚焦",
+            "望向远处"
+          ]
+        }
       },
       {
         "id": "crew.acting.eye_contact",
         "source": "skills/verdantflare-crew-acting/references/methods/04.gaze/06.eye_contact.md",
         "title": "对视｜彼此是否真的看见",
         "text": "状态：待验证\n触发：指定练对视、四目相接、接住对方目光或主动断开对视。只有一个人看过去时不假定对方也看着他。\n判断：双方在什么空间关系里有机会接住彼此的目光？\n做法：依据真实眼位、可见路径和双方注意是否重叠来排。可以从相望开始，短暂相遇或一直相接。\n代价与例外：看向同一方向、单方注视或互看脸的不同部位不一定是对视。反打需要接点证据。\n交给：给出各自真实的眼位和互看的证据，注明缺失视角。\n复核：两人各看向哪里，目光是否真的相遇？单方在看时还缺哪边的证据？",
-        "sha256": "e83eccacea9bfba5cdcdb4fd814f860cf9522ca8f9f9c24a81f24f65cc487142"
+        "sha256": "e83eccacea9bfba5cdcdb4fd814f860cf9522ca8f9f9c24a81f24f65cc487142",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "目光相接",
+            "对上眼",
+            "四目相对",
+            "接住视线"
+          ],
+          "exclude": [
+            "轴线错误",
+            "单人凝视"
+          ]
+        }
       },
       {
         "id": "crew.acting.standing",
         "source": "skills/verdantflare-crew-acting/references/methods/05.movement/01.standing.md",
         "title": "站姿｜站立时怎样安放身体",
         "text": "状态：待验证\n触发：点名排站姿、站立姿态、挺立或拘谨地站着。人物站在哪个位置、谁挡住谁属于空间调度。\n判断：站姿由哪里承重，身体怎样与地面、身边的人和可用支点相处？\n做法：从现有脚位、躯干方向和松紧程度取用。可以均匀站稳、倚靠、轮换支撑，不要求预备迈步。\n代价与例外：站得笔直也可能在维持平衡。看不到脚时，不替人物确定脚底受力的细节。\n交给：写清支撑和身体朝向，核对原站位是否仍成立。\n复核：身体靠什么站稳？观察到的倾斜来自姿态、地面还是取景？",
-        "sha256": "75108ff3e626940bc36452f5eb4b1eb1a218582e469f80a90996bb9728307f9b"
+        "sha256": "75108ff3e626940bc36452f5eb4b1eb1a218582e469f80a90996bb9728307f9b",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "站着的姿态",
+            "怎么站",
+            "站得拘谨"
+          ],
+          "exclude": [
+            "走位路线",
+            "起身过程"
+          ]
+        }
       },
       {
         "id": "crew.acting.sitting",
         "source": "skills/verdantflare-crew-acting/references/methods/05.movement/02.sitting.md",
         "title": "坐姿｜坐着时怎样获得支撑",
         "text": "状态：待验证\n触发：要排人物坐着时的姿势，已有坐面和支撑按原场。起坐中的支撑转移另按重心变化处理。\n判断：人坐在哪里，坐面、躯干和其他接触处形成怎样的支撑？\n做法：按坐面的高度、身体朝向和原有任务找安稳或不安稳的样子。可以坐地、侧坐或没有靠背。\n代价与例外：身体前倾未必急于起身，可能只是更方便操作。不要靠座椅类型推断态度。\n交给：说明支撑处与上身关系，核对能否保持该坐姿。\n复核：重量落在哪些支点上？上身和下肢的姿势在这些支撑下能保持吗？",
-        "sha256": "7d4b6f03384a48fc2b1661e5a91ceddce016b1157445c0e774e63ea5d3de4001"
+        "sha256": "7d4b6f03384a48fc2b1661e5a91ceddce016b1157445c0e774e63ea5d3de4001",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "坐着的姿势",
+            "坐得不安",
+            "坐稳后的身体"
+          ],
+          "exclude": [
+            "从椅子起身",
+            "椅子高度"
+          ]
+        }
       },
       {
         "id": "crew.acting.walk",
         "source": "skills/verdantflare-crew-acting/references/methods/05.movement/03.walk.md",
         "title": "行走｜脚步怎样带动身体",
         "text": "状态：待验证\n触发：练人物行走、步幅、步频、缓行或走路时的迟疑。路径设计、跟拍速度和剪辑变速不能替代演员的脚步。\n判断：这段路怎样走符合人物、地面和当下的事？\n做法：用步长、步频、落脚轻重、方向和身体的随动来选。可以走得均匀，也可以在原有条件下改变。\n代价与例外：机位跟随会改变速度观感。判断步态要看人物与地面或背景的相对关系。\n交给：交代原路上的步态和能辨认的步行依据。\n复核：哪些细节显示人物怎样迈步和承重？能排除摄影机速度造成的错觉吗？",
-        "sha256": "4aef4d750b8c2baaf9852f3d621f3ef39d1a0441b34cb42a8357f596a82e924b"
+        "sha256": "4aef4d750b8c2baaf9852f3d621f3ef39d1a0441b34cb42a8357f596a82e924b",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "脚步快慢",
+            "步子大小",
+            "走路犹豫",
+            "步态"
+          ],
+          "exclude": [
+            "走哪条路",
+            "跟拍速度"
+          ]
+        }
       },
       {
         "id": "crew.acting.balance",
         "source": "skills/verdantflare-crew-acting/references/methods/05.movement/04.balance.md",
         "title": "重心变化｜身体的重量往哪里去",
         "text": "状态：待验证\n触发：练重心变化、起身前移、转身换脚或停步回稳。静态站姿和摄影视觉重心另查。\n判断：原有支撑怎样分担身体的重量？哪种变化让人物保持或重新获得平衡？\n做法：人在不换脚、不离座时也能移动重心。按姿态找到承重变化与身体响应，保留已有辅助支撑。\n代价与例外：探头或伸手可能只是局部动作。只见肩膀移动时，不能直接认定脚下已经换重。\n交给：交代支撑范围和承重变化，核对是否仅有局部活动。\n复核：哪处支撑实际接到了重量？若只是伸手或侧头，身体的支撑会变吗？",
-        "sha256": "1d1e81525bef2fe6957a14b7a9240c8a43a09caf6e046b5c951f190708f4cd4f"
+        "sha256": "1d1e81525bef2fe6957a14b7a9240c8a43a09caf6e046b5c951f190708f4cd4f",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "重量换脚",
+            "起身借力",
+            "停步回稳",
+            "重心前移"
+          ],
+          "exclude": [
+            "编舞队形",
+            "固定站姿"
+          ]
+        }
       },
       {
         "id": "crew.acting.hands",
         "source": "skills/verdantflare-crew-acting/references/methods/05.movement/05.hands.md",
         "title": "手部动作｜手在做什么",
         "text": "状态：待验证\n触发：练手部动作、握紧、松开、伸手、撤手或指尖的迟疑。物件重量和手的位置跳变另核。\n判断：人物想用手完成或表达什么，手在空间里怎样组织这个意图？\n做法：可从手势、活动范围、方向、接触或停留选。空手、维持原姿势和双手协作都可成立。\n代价与例外：习惯动作未必有明确对象。只拍到手腕时不要断言指尖已准确接触。\n交给：说明哪只手怎样表达、触及或保持，复核实际可见范围。\n复核：哪只手在表达或完成什么？从可见部分能判断动作意图和接触情况吗？",
-        "sha256": "06ae853381fcf4ea5b4382faa383ada71d503e1a1601e6d5d68412b4d8c6aee7"
+        "sha256": "06ae853381fcf4ea5b4382faa383ada71d503e1a1601e6d5d68412b4d8c6aee7",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "指尖犹豫",
+            "伸手",
+            "收手",
+            "攥紧",
+            "松手"
+          ],
+          "exclude": [
+            "道具换手穿帮",
+            "手指数量错误"
+          ]
+        }
       },
       {
         "id": "crew.acting.load",
         "source": "skills/verdantflare-crew-acting/references/methods/05.movement/06.load.md",
         "title": "物体受力｜作用力和物件的响应",
         "text": "状态：待验证\n触发：明确练物体受力、托举、重量交接、推拉阻力或虚拟物的手感。只问手指姿态时另查手部动作。\n判断：人物在哪儿对物件施力，物件怎样承受或回应这股力？\n做法：按原有重量、阻力、弹性、接触面积与运动方向选表演。物件可以被托住、移动、形变，也可以始终不动。\n代价与例外：用力的表情不说明物件很重。受阻、卡住和有意保持不动要结合接触处判断。\n交给：指出施力、受力和接触处，核对物件移动或不动的原因。\n复核：力从哪里传到哪里？物件的形变、运动或保持不动，和施力条件相符吗？",
-        "sha256": "e29e3d810db27638d755b1f0a3a8be9f70c6ad6ee49992d2576d4bfe3e79085a"
+        "sha256": "e29e3d810db27638d755b1f0a3a8be9f70c6ad6ee49992d2576d4bfe3e79085a",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "提重物不吃力",
+            "搬重物",
+            "拎起来太轻",
+            "托住重量",
+            "推不动"
+          ],
+          "exclude": [
+            "身体本身乏力",
+            "道具尺寸"
+          ]
+        }
       },
       {
         "id": "crew.acting.speech_rate",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/01.speech_rate.md",
         "title": "语速｜话说得多快",
         "text": "状态：待验证\n触发：指定角色的语速、快说、慢说或局部加减速。音频播放倍率、剪辑节奏与整片时长另处理。\n判断：按原有词句和表达目的，音节和词组间的疏密怎样才合适？\n做法：可以全句稳定，也可以有快慢差。用听者能否辨清句意和说话人是否连贯来调整，尊重已有的气口与时长。\n代价与例外：大段空白会拉长总时长，却未必改变开口时的语速。区分表达速度与剪辑节奏。\n交给：交原词的口令和可听的节奏依据，注明声轨约束。\n复核：去掉句间空白的影响，实际说出的词组有多密？能与单纯减少停顿区分吗？",
-        "sha256": "f16ada41a8990e3742341609f2f7d797c924df66a727709fb01065cb21f8e2b0"
+        "sha256": "f16ada41a8990e3742341609f2f7d797c924df66a727709fb01065cb21f8e2b0",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "说快一点",
+            "说慢一点",
+            "语速变化",
+            "吐字快慢"
+          ],
+          "exclude": [
+            "视频倍速",
+            "剪辑节奏"
+          ]
+        }
       },
       {
         "id": "crew.acting.pause",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/02.pause.md",
         "title": "停顿｜沉默在话里起什么作用",
         "text": "状态：待验证\n触发：要排说话时的停顿、留白或欲言又止。剪辑定格和配乐停顿另查。\n判断：原话的哪处空白有意义？这段无声里人物仍在做什么？\n做法：按语义、关系和原声的余地选择开口前、字句之间或话尾。可以思量、留白或就此打住。\n代价与例外：等待回应、句子结束和漏词听来可能相近。已有录音限制时说明能确认到哪儿。\n交给：用原词定位空白，核对听感与原有时长。\n复核：空白从哪儿开始，保留多久？听来像原意中的停顿、换气还是录音缺口？",
-        "sha256": "c63512c629cac17979f750c0c17fec055568ba14dccbe1456bdc70242518f50d"
+        "sha256": "c63512c629cac17979f750c0c17fec055568ba14dccbe1456bdc70242518f50d",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "说到一半停住",
+            "欲言又止",
+            "句间留白"
+          ],
+          "exclude": [
+            "剪出停格",
+            "配乐休止"
+          ]
+        }
       },
       {
         "id": "crew.acting.stress",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/03.stress.md",
         "title": "重音｜哪层意思值得听见",
         "text": "状态：待验证\n触发：要求练台词重音、逻辑重音、重读某个词或同词换意。改台词、方言发音和配音纠错另外处理。\n判断：原话里最想让人听到或记住的是什么？哪部分声音能承载它？\n做法：用原有词组的相对轻重、清晰度、长短或音高走向表达重点。可以强调承诺、突出新信息、表达对比或留下余味。\n代价与例外：更响不一定更突出。语义、声调与整句的节奏都会影响理解。\n交给：标明发声者、原词和要突出的意思，保留相邻词的读法。\n复核：哪个词的意思最突出？换一个重读位置，听者理解的重点会怎样变？",
-        "sha256": "189b98e6a7805cf56c49fcf45dda76f861a416c6e2328f86c4ff5e8945e76dcf"
+        "sha256": "189b98e6a7805cf56c49fcf45dda76f861a416c6e2328f86c4ff5e8945e76dcf",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "台词重读",
+            "话里强调",
+            "语气重音"
+          ],
+          "exclude": [
+            "读音校对",
+            "改词"
+          ]
+        }
       },
       {
         "id": "crew.acting.volume",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/04.volume.md",
         "title": "音量控制｜声音的强弱如何服务表达",
         "text": "状态：待验证\n触发：练人物的音量控制、轻声、耳语、提高嗓门或隔空喊话。素材增益、降噪、配乐压人声交声音岗位。\n判断：同样一句话，在此刻的关系、空间和意图里需要多大的声音？\n做法：可以持续轻声、放开声量，也可以在原句内改变力度。按本人的发声条件和原有环境选，保持自然清晰。\n代价与例外：靠近收音设备、混音推高或环境变静都可能听起来更大。核对声音来源。\n交给：写清人物的声量与可听依据，区分演员和录音条件。\n复核：哪处能听出演员的发声强弱？话筒距离或录音增益是否也能解释？",
-        "sha256": "4af74669f33a102ec518a5b9095dee8f1dd509238a95644a217fc09bdfe5da98"
+        "sha256": "4af74669f33a102ec518a5b9095dee8f1dd509238a95644a217fc09bdfe5da98",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "压低声音",
+            "耳语",
+            "大声喊",
+            "说话音量"
+          ],
+          "exclude": [
+            "混音增益",
+            "调轨道音量"
+          ]
+        }
       },
       {
         "id": "crew.acting.listening",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/05.listening.md",
         "title": "倾听反应｜听到的内容如何影响人",
         "text": "状态：待验证\n触发：要表现听者怎样接收话语或声音。只问音频清晰度先查原声。\n判断：人物在听什么，原有态度、注意或行动怎样受到影响，或者为什么保持原样？\n做法：可以对语义、语气、节奏、沉默或已有环境声作出反应。听者可以不说、不停手，也可以早已在听。\n代价与例外：恰好同时转头不一定是听见。没有可用原声时标出待核依据，不补一句关键台词。\n交给：说明正在听什么、反应何以成立，标注待核的声音依据。\n复核：听者已经听到什么？反应与实际听到的内容、语气或空白对应得上吗？",
-        "sha256": "987161a2e0e927f7864f0d3ac9ec4c6ebcc465490278bf047aa9455c743ea9bd"
+        "sha256": "987161a2e0e927f7864f0d3ac9ec4c6ebcc465490278bf047aa9455c743ea9bd",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "听明白才反应",
+            "听完再动",
+            "听者反应",
+            "提前点头"
+          ],
+          "exclude": [
+            "只调清晰度",
+            "接话抢拍"
+          ]
+        }
       },
       {
         "id": "crew.acting.turn_taking",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/06.turn_taking.md",
         "title": "话轮控制｜话语权怎样延续或转移",
         "text": "状态：待验证\n触发：指定话轮控制、接话、抢话、插话、打断或让话。只问一个人停顿多长时先核是否换人。\n判断：这一刻谁在讲话、谁想接、谁愿意让出或保留发言机会？\n做法：从原有的语势、留白、视线或接话位置入手。允许顺接、重叠、无人接或已有的中断，按本场关系处理。\n代价与例外：吸气、点头或短暂停顿可能只是继续听。接话意图与真的取得发言机会分开核对。\n交给：标出各人原话与交接依据，分清意图和实际发声。\n复核：谁在继续说，谁有机会开口，谁实际开了口？让出机会和对方接话能分清吗？",
-        "sha256": "e4e7fcb429a9d72ae0479d276afe9bf3c2ef42bdac945ffad1296a07af659c0c"
+        "sha256": "e4e7fcb429a9d72ae0479d276afe9bf3c2ef42bdac945ffad1296a07af659c0c",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "抢话",
+            "插嘴",
+            "接话时机",
+            "让对方说完"
+          ],
+          "exclude": [
+            "一个人停顿",
+            "替换台词"
+          ]
+        }
       },
       {
         "id": "crew.acting.reply",
         "source": "skills/verdantflare-crew-acting/references/methods/06.dialogue/negotiation.md",
         "title": "听答后把下一步交给谁",
         "text": "状态：待验证\n触发：同一人被拒后再争取，或一句答复可能只是有条件接受。若有意隐藏立场，只排可见行为，不强迫提前表态。\n判断：把一轮对话排到下一位演员能接上。先写听者还在做的事，再标一句中仍以为能成的词、最早让办法失效的词、下一步交给谁。否定尚未传到时，不先演失望。若角色此前已有预感，分开预感与坐实。\n做法：先试不出声的听者一条。对手说完如果迟迟不动，角色是会追问、等他做完，还是自己转去办事？再接完整原句。演员拿行动口令，单镜只拿本镜看得见的变化与固定原句，画外触发另交声音。用同一空间对照两次句后的落点。\n代价与例外：持续等会像发愣。对方已有实际回应就让行动接走，不靠统一停顿、点头或音量区分。追问仍成立却已经先收工，先改收势。对手不可见时改用可感声响或接触。\n交给：把听答前的起势、不能剪断的变化、另一人接戏的入口交分镜与剪辑。写明视线对象，手在做什么、下一镜从哪一状态接。别让近景漏掉唯一能读懂条件变化的动作。\n复核：接收者能否指出谁先有动作、对方凭什么改变办法？表演已做而剪后丢失就交剪辑恢复。若连源镜也只看出脸色不同，重排对手的任务再复看。",
-        "sha256": "d117e37564dc5c22b6d388eb5570fe44573bb3eb748581ea76cec791087b0f94"
+        "sha256": "d117e37564dc5c22b6d388eb5570fe44573bb3eb748581ea76cec791087b0f94",
+        "retrieval": {
+          "entry": "01.performance.entrypoint.md",
+          "stage": "board",
+          "aliases": [
+            "被拒后再争取",
+            "改口继续问",
+            "有条件答应"
+          ],
+          "exclude": [
+            "只调整停顿",
+            "第一次开口"
+          ]
+        }
       },
       {
         "title": "把等待演给对手",
@@ -2721,12 +3410,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-character/references/04.multi-angle-lib.entrypoint.md",
-        "text": "**镜头交接。** 按拍号和头部转动范围查同一身份版。交所需角度、引用及可见特征，不替换人物母版。",
-        "sha256": "feea17ae4c06247d0ab02750c86df7a807dba939b0c039d58819b81d8ea22838"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-character/references/04.multi-angle-lib.entrypoint.md",
         "text": "**指定单练。** 只核一项身份或外观依据，注明可变部分与不可判定的角度。只描述现象时，先选下列题名，核对触发与反例。以下只供文字练习，正式交付沿用原流程。",
         "sha256": "1ac4117cc1e195f93787879cbc9af338a2a90532d27ead1e8f5e281839f6ac62"
       },
@@ -3367,12 +4050,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-continuity/references/01.review.entrypoint.md",
-        "text": "**镜头交接。** 取同版预览或实际 Take 与相邻镜，交首次可见断裂的位置、比较画格和影响范围。",
-        "sha256": "180399f848a2c9c5234c970e8ef79f387413ef8a5508108ea7ea48e041915836"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-continuity/references/01.review.entrypoint.md",
         "text": "**指定单练。** 对齐前后源片和实际使用区间，交首个可定位差异、可能成立的例外与下一步查证位置。",
         "sha256": "72e99e36da5c4ad59b358fb97f75cf5aa5f78eaedc23500449d209365f726256"
       },
@@ -3511,12 +4188,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-continuity/references/02.script-supervision.entrypoint.md",
-        "text": "**镜头交接。** 据本次场记单、片源版本和时间基准，交计划拍与实际 Take 的对应关系、可见入态和出态。",
-        "sha256": "2c07472e99e716891ac9c7c0b3d36e7a17e246382325208ac14695d1e6bbce6f"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-continuity/references/02.script-supervision.entrypoint.md",
         "text": "**指定单练。** 从场记原条次记下可复查事实和看不见的范围。是否跨镜成立，交审片另判。",
         "sha256": "74480809cc061c21803c14dff257a8d537d0f0117be046c49246fb3d1ea52221"
       },
@@ -3579,154 +4250,450 @@
         "source": "skills/verdantflare-crew-continuity/references/methods/01.join/01.onset.md",
         "title": "首个差异帧｜怎么定位第一次有证据的变化",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两条镜头接起来手的位置跳了或状态突变。\n判断：怎么定位第一次有证据的变化？\n做法：固定前后选片，先原速找疑点，再逐帧找最后相符与首个差异帧，记下两个源位置。\n代价与例外：首次看见变化可能晚于变化本身，隔着遮挡只能给可查范围。\n交给：交剪辑与导演标出前后镜号、源区间、差异位置和待查原因。\n复核：从首个差异往前查是否还有更早异常，遮挡段另标未知。",
-        "sha256": "90d5d0cce430b69dc6dbca362124f356c607c7da0b5529025440b88f1f90b051"
+        "sha256": "90d5d0cce430b69dc6dbca362124f356c607c7da0b5529025440b88f1f90b051",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "最早哪一格跳了",
+            "首处穿帮",
+            "第一次对不上"
+          ],
+          "exclude": [
+            "只记录可用区间",
+            "故意跳切"
+          ]
+        }
       },
       {
         "id": "crew.continuity.edge",
         "source": "skills/verdantflare-crew-continuity/references/methods/01.join/02.edge.md",
         "title": "实际剪点｜观众看到的相邻两格究竟来自哪里",
         "text": "状态：专业知识单练，实际效果待验证\n触发：原片首尾看似相接但剪出后有跳变。\n判断：观众看到的相邻两格究竟来自哪里？\n做法：沿当前剪辑映射到两条源片，查最后使用与首次使用的实际画格。\n代价与例外：叠化、变速或重复帧会让一个输出位置对应多格源画面。\n交给：交剪辑与导演标出前后镜号、源区间、差异位置和待查原因。\n复核：重建剪点前后短段，与所选片段显示的最后两侧逐格对应。",
-        "sha256": "259bfada6d6b5f442654b313a209f33004befe3d584d572e5db27861d22025d9"
+        "sha256": "259bfada6d6b5f442654b313a209f33004befe3d584d572e5db27861d22025d9",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "成片剪点错了",
+            "切口附近跳变",
+            "原素材对成片不对"
+          ],
+          "exclude": [
+            "原素材就有偏差",
+            "重设时间线原点"
+          ]
+        }
       },
       {
         "id": "crew.continuity.phase",
         "source": "skills/verdantflare-crew-continuity/references/methods/01.join/03.phase.md",
         "title": "动作相接｜切出与切入是否落在同一动作的合理先后位置",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一动作换景别后像重复或跳过一道过程。\n判断：切出与切入是否落在同一动作的合理先后位置？\n做法：对齐发力、接触或松开的共同标志，核前后受力与运动趋势。\n代价与例外：为强调冲击有时会刻意重叠，需有已定剪接依据。\n交给：交剪辑与导演标出前后镜号、源区间、差异位置和待查原因。\n复核：连播时观察是否重复发力、缺少必要接触或无故逆向。",
-        "sha256": "8a9591c76ec7da22b23b4e6c8618e864e84a36cc00c9ec37636d2bd10f7deb5e"
+        "sha256": "8a9591c76ec7da22b23b4e6c8618e864e84a36cc00c9ec37636d2bd10f7deb5e",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "切完又做一遍",
+            "接上少了一步",
+            "动作重复",
+            "动作跳过"
+          ],
+          "exclude": [
+            "编舞重复",
+            "同一帧导出两次"
+          ]
+        }
       },
       {
         "id": "crew.continuity.elision",
         "source": "skills/verdantflare-crew-continuity/references/methods/01.join/04.elision.md",
         "title": "有意省略｜前后差异是故事经过还是需要修正的断裂",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一个人或物件切回时已换了状态。\n判断：前后差异是故事经过还是需要修正的断裂？\n做法：把故事时间与播放顺序分开，在两次可见之间查是否有获准省略及状态改变的依据。\n代价与例外：有时间间隔只能说明可能发生，未必足以证明关键情节。\n交给：交剪辑与导演标出前后镜号、源区间、差异位置和待查原因。\n复核：去掉想象中的补充动作，仍能从既定叙事解释变化才保留。",
-        "sha256": "776712498804a2a2a4f543dad04138df8987670896779c441e10b927ec840604"
+        "sha256": "776712498804a2a2a4f543dad04138df8987670896779c441e10b927ec840604",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "省略过程",
+            "中间没拍",
+            "是否允许跳过"
+          ],
+          "exclude": [
+            "动作重复",
+            "意外丢帧"
+          ]
+        }
       },
       {
         "id": "crew.continuity.scope",
         "source": "skills/verdantflare-crew-continuity/references/methods/01.join/05.scope.md",
         "title": "替换范围｜换入新版后哪些原来成立的接点需要复核",
         "text": "状态：专业知识单练，实际效果待验证\n触发：一条局部返修通过却破坏了相邻镜。\n判断：换入新版后哪些原来成立的接点需要复核？\n做法：将新版按真实使用区间放回前后关系，复核修复点、两端接点和原锁定项。\n代价与例外：改动时长或变速时还需追到后续受影响的声画落点。\n交给：交剪辑与导演标出前后镜号、源区间、差异位置和待查原因。\n复核：用同一裁区比较新旧版本，确认受影响区域外有无连带变化。",
-        "sha256": "a2ab533a1390d710f018ed1683b56c209642585d6d5b7cc2889c9e5d3d4a643e"
+        "sha256": "a2ab533a1390d710f018ed1683b56c209642585d6d5b7cc2889c9e5d3d4a643e",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "返修波及哪几镜",
+            "替换影响范围",
+            "前后也要改吗"
+          ],
+          "exclude": [
+            "全片重剪",
+            "已定替换区间"
+          ]
+        }
       },
       {
         "id": "crew.continuity.turn",
         "source": "skills/verdantflare-crew-continuity/references/methods/02.subject/01.turn.md",
         "title": "转头辨人｜怎么判断转头造成的外观变化和换脸",
         "text": "状态：专业知识单练，实际效果待验证\n触发：人物转头、遮挡后再出现或换景别。\n判断：怎么判断转头造成的外观变化和换脸？\n做法：将同一角色转头前后分别与对应角度的核准参考配对，沿中间帧查稳定关系是否连续。\n代价与例外：缺少可比角度或可见细节不足时不能只凭一张侧影判换人。\n交给：按人物或物件交出成对源位置、已知状态和不能辨认的部分。\n复核：剔除透视、表情、光影和临时遮挡影响后，看仍有哪些特征不相容。",
-        "sha256": "af7ee4b7da0e25f79b615316c3e3c8e88180f54a94ab2688ca949f91d39f3dde"
+        "sha256": "af7ee4b7da0e25f79b615316c3e3c8e88180f54a94ab2688ca949f91d39f3dde",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "转过来换人了",
+            "切回像换人",
+            "遮挡后变脸"
+          ],
+          "exclude": [
+            "第一次定脸",
+            "只是光线变了"
+          ]
+        }
       },
       {
         "id": "crew.continuity.scale",
         "source": "skills/verdantflare-crew-continuity/references/methods/02.subject/02.scale.md",
         "title": "比例接续｜人物与场内固定参照的比例是否成立",
         "text": "状态：专业知识单练，实际效果待验证\n触发：切到近景后人物个头像变了，相对栏杆或门框突然显高或显矮。\n判断：人物与场内固定参照的比例是否成立？\n做法：找同深度的稳定参照，先核支撑面、站姿和透视，再比较身体与参照的关系。\n代价与例外：前后深度不同或裁掉脚部时只能给局部关系，不反推精确身高。\n交给：按人物或物件交出成对源位置、已知状态和不能辨认的部分。\n复核：检查脚底和头顶能否同时对应原地面、机位及姿态。",
-        "sha256": "e6200cc5faaa0ae69f71f0149cf6ccca5fcdf017879749f0cdcee85c0d21a47f"
+        "sha256": "e6200cc5faaa0ae69f71f0149cf6ccca5fcdf017879749f0cdcee85c0d21a47f",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "跨镜身高变化",
+            "近景人变大",
+            "人和栏杆比例"
+          ],
+          "exclude": [
+            "场景初始尺度",
+            "身体姿态"
+          ]
+        }
       },
       {
         "id": "crew.continuity.wardrobe",
         "source": "skills/verdantflare-crew-continuity/references/methods/02.subject/03.wardrobe.md",
         "title": "衣层接续｜原有衣层、穿法和湿损状态能否接续",
         "text": "状态：专业知识单练，实际效果待验证\n触发：人物换角度或经过局部修补后衣着像换了一套。\n判断：原有衣层、穿法和湿损状态能否接续？\n做法：沿领口、袖口和遮挡处追踪内外层与状态，找第一次真正不相容的位置。\n代价与例外：衣褶可随动作重排，隐藏的内层不能据此判丢失。\n交给：按人物或物件交出成对源位置、已知状态和不能辨认的部分。\n复核：回看临近同角度画面，区分反光变亮与布料、湿度改变。",
-        "sha256": "1a341252a7863413fc3db8339c36ad63f3f12ff40ca0d8c982bdb4e852ab1658"
+        "sha256": "1a341252a7863413fc3db8339c36ad63f3f12ff40ca0d8c982bdb4e852ab1658",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "衣服接不上",
+            "袖子换边",
+            "衣层穿帮",
+            "湿痕消失"
+          ],
+          "exclude": [
+            "设计新造型",
+            "只有亮度变了"
+          ]
+        }
       },
       {
         "id": "crew.continuity.hand",
         "source": "skills/verdantflare-crew-continuity/references/methods/02.subject/04.hand.md",
         "title": "持物手｜物件由谁的哪只手支撑",
         "text": "状态：专业知识单练，实际效果待验证\n触发：交接、反打或翻身后手中物像是换边。\n判断：物件由谁的哪只手支撑？\n做法：沿肩肘腕辨认角色本人的左右手，跟踪抓住、共同承托和放开。\n代价与例外：双手短暂同时持有可以成立，遮挡中未看清的换手要保留未知。\n交给：按人物或物件交出成对源位置、已知状态和不能辨认的部分。\n复核：跨切点核物体重量由哪只手接管，松手前是否已有支撑。",
-        "sha256": "df88bc1c15f6fde93214e286841ba35b9c45fcd02e723a40451eb69c76c9a10e"
+        "sha256": "df88bc1c15f6fde93214e286841ba35b9c45fcd02e723a40451eb69c76c9a10e",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "换手了",
+            "左右手拿反",
+            "切回换成左手",
+            "持物换边"
+          ],
+          "exclude": [
+            "排练递物",
+            "道具换样式"
+          ]
+        }
       },
       {
         "id": "crew.continuity.object",
         "source": "skills/verdantflare-crew-continuity/references/methods/02.subject/05.object.md",
         "title": "道具状态｜物件的哪项状态必须从上次保留",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同件东西再次出现时开合、数量或朝向变了。\n判断：物件的哪项状态必须从上次保留？\n做法：挑一个与剧情有关的特征，以物体自身标志为基准追踪两次出现间的改变。\n代价与例外：旋转、翻面或摄影视角变化能改变投影，不一定改变物件本身。\n交给：按人物或物件交出成对源位置、已知状态和不能辨认的部分。\n复核：核最后一次改变有没有可见动作或明确经过支撑。",
-        "sha256": "9590f390409ffda44239afb19db29d07fb91e7c9173e9b119d020718fcb19c22"
+        "sha256": "9590f390409ffda44239afb19db29d07fb91e7c9173e9b119d020718fcb19c22",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "杯中液面变了",
+            "切回数量不对",
+            "道具开合穿帮"
+          ],
+          "exclude": [
+            "持用手变化",
+            "新道具设计"
+          ]
+        }
       },
       {
         "id": "crew.continuity.course",
         "source": "skills/verdantflare-crew-continuity/references/methods/03.space/01.course.md",
         "title": "航向接续｜实际行进方向和预定路线是否相符",
         "text": "状态：专业知识单练，实际效果待验证\n触发：换角度后行进方向像是偏了，船像要靠岸或车像要偏离车道。\n判断：实际行进方向和预定路线是否相符？\n做法：分别辨认朝向、相对固定地标的位移与已知路线，扣除摄影机运动后再判航向。\n代价与例外：单一船头角度、尾迹或水纹不能独立证明顺流，风和横移也会影响它们。\n交给：给摄影与剪辑标明空间参照、观察方向、遮挡和无法确认的范围。\n复核：用两个时点核对主体与两侧边界的相对距离变化，说明有没有独立的水流或路向依据。",
-        "sha256": "a52fa9a067e7dc34d639fae0584cb00589df901be27349e57ea27000c3a6f27a"
+        "sha256": "a52fa9a067e7dc34d639fae0584cb00589df901be27349e57ea27000c3a6f27a",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "航向不对",
+            "船头方向",
+            "行进方向相反",
+            "像要靠岸",
+            "偏离航线"
+          ],
+          "exclude": [
+            "画面左右换位",
+            "设计首次航线"
+          ]
+        }
       },
       {
         "id": "crew.continuity.look",
         "source": "skills/verdantflare-crew-continuity/references/methods/03.space/02.look.md",
         "title": "视线匹配｜每个人看的位置能否对应另一人或同一目标",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两人分别看向画外却不像在对看。\n判断：每个人看的位置能否对应另一人或同一目标？\n做法：从双方机位各自反推目标的方位和眼高，再对齐两人看过去的时刻。\n代价与例外：一人回避目光时本就不相交，先查表演是否要求互看。\n交给：给摄影与剪辑标明空间参照、观察方向、遮挡和无法确认的范围。\n复核：将视线画回同一站位图，看两条视线能否到达应看对象。",
-        "sha256": "4c746c22f491abe922b3a1eb1db6d855667956a6cc64edc8a2870050c24cb5c2"
+        "sha256": "4c746c22f491abe922b3a1eb1db6d855667956a6cc64edc8a2870050c24cb5c2",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "正反打眼神接不上",
+            "两人没在对看",
+            "视线方向不符"
+          ],
+          "exclude": [
+            "排练对视",
+            "镜头转焦"
+          ]
+        }
       },
       {
         "id": "crew.continuity.axis",
         "source": "skills/verdantflare-crew-continuity/references/methods/03.space/03.axis.md",
         "title": "轴线接续｜观众是否已经得到足以重新定位的依据",
         "text": "状态：专业知识单练，实际效果待验证\n触发：切换机位后人物的相对顺序或运动方向突变。\n判断：观众是否已经得到足以重新定位的依据？\n做法：找出当前人物关系轴或运动轴，标各机位所在侧和画面中可辨的重新定位过程。\n代价与例外：人物交换位置或摄影机连续越轴可以改变画面顺序，不能一概判错。\n交给：给摄影与剪辑标明空间参照、观察方向、遮挡和无法确认的范围。\n复核：去掉中间过渡格再比较，判断方向翻转是否仍可读。",
-        "sha256": "9e4725de286d81bc6b54e999b3e0d56cf8d55aab2c81beef3daf2ba260002635"
+        "sha256": "9e4725de286d81bc6b54e999b3e0d56cf8d55aab2c81beef3daf2ba260002635",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "跳轴",
+            "人物左右颠倒",
+            "前后位置换边"
+          ],
+          "exclude": [
+            "真实转弯",
+            "已有过轴交代"
+          ]
+        }
       },
       {
         "id": "crew.continuity.layout",
         "source": "skills/verdantflare-crew-continuity/references/methods/03.space/04.layout.md",
         "title": "结构接续｜换角度后物体结构与固定位置是否仍能对应",
         "text": "状态：专业知识单练，实际效果待验证\n触发：局部特写与全景看起来像不同空间或不同载体。\n判断：换角度后物体结构与固定位置是否仍能对应？\n做法：从批准外观选稳定的连接关系，将远景和局部按同一侧、同一层和相邻部件配对。\n代价与例外：焦距和遮挡可改变投影间距，未露出的构件不直接算消失。\n交给：给摄影与剪辑标明空间参照、观察方向、遮挡和无法确认的范围。\n复核：遮住颜色和材质，只比支柱、开口和边界的连接次序是否还能对应。",
-        "sha256": "d5f08ccd9361cdccaaec8230d25b34fc33ba75a269f6ca2eefb8a69950a47dd5"
+        "sha256": "d5f08ccd9361cdccaaec8230d25b34fc33ba75a269f6ca2eefb8a69950a47dd5",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "切到近景换了船",
+            "场景接不上",
+            "栏杆样式变了"
+          ],
+          "exclude": [
+            "重新设计空间",
+            "只是景别改变"
+          ]
+        }
       },
       {
         "id": "crew.continuity.light",
         "source": "skills/verdantflare-crew-continuity/references/methods/04.finish/01.light.md",
         "title": "光向接续｜新机位的明暗关系能否由原光源解释",
         "text": "状态：专业知识单练，实际效果待验证\n触发：反打或剪接后亮面突然换边。\n判断：新机位的明暗关系能否由原光源解释？\n做法：在同一空间标出光源、人物转向和遮光物，核两镜照亮与遮挡的位置。\n代价与例外：转身或灯具移动都可能改变受光侧，变化有过程时可以保留。\n交给：给光影、合成或声音岗位交复查位置、相邻依据与实际可见范围。\n复核：以鼻影、衣褶或地面投影交叉核对方向，排除反光造成的假亮面。",
-        "sha256": "3a8131e142b226538376cf8e7028c92ddbea23b12f12775661711fb35b50df99"
+        "sha256": "3a8131e142b226538376cf8e7028c92ddbea23b12f12775661711fb35b50df99",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "相邻镜头亮面换边",
+            "光影穿帮",
+            "剪完光向不连"
+          ],
+          "exclude": [
+            "设计新光位",
+            "人物转身"
+          ]
+        }
       },
       {
         "id": "crew.continuity.matte",
         "source": "skills/verdantflare-crew-continuity/references/methods/04.finish/02.matte.md",
         "title": "遮罩边缘｜问题来自原片遮挡还是处理时损失了边界",
         "text": "状态：专业知识单练，实际效果待验证\n触发：返修后发丝、手指或物件边缘有亮圈、缺口或闪动。\n判断：问题来自原片遮挡还是处理时损失了边界？\n做法：取同一帧、同一裁区并排原片、处理层和输出，沿运动轨迹追踪轮廓内外。\n代价与例外：真实运动模糊和透光软边应保留，单张锐化图不足以判缺失。\n交给：给光影、合成或声音岗位交复查位置、相邻依据与实际可见范围。\n复核：同时查看边界两侧及内部颜色，再按原速确认闪动是否可见。",
-        "sha256": "e57bcc7d255f57b6dd51ca120c1e2e6958b37bca666f801df4fff17b1aebb401"
+        "sha256": "e57bcc7d255f57b6dd51ca120c1e2e6958b37bca666f801df4fff17b1aebb401",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "发丝边缘穿帮",
+            "遮罩缺口",
+            "边缘闪烁"
+          ],
+          "exclude": [
+            "制作遮罩",
+            "物体接触阴影"
+          ]
+        }
       },
       {
         "id": "crew.continuity.sync",
         "source": "skills/verdantflare-crew-continuity/references/methods/04.finish/03.sync.md",
         "title": "声画同步｜哪个可见时点应与哪一个声音事件对应",
         "text": "状态：专业知识单练，实际效果待验证\n触发：剪后听见声音与看到的动作不合拍。\n判断：哪个可见时点应与哪一个声音事件对应？\n做法：锁定具体发声事件和对应画格，在同一时间轴比较前后多个可辨落点。\n代价与例外：声音传播、画外声和有意提前进入的声音可能允许错开。\n交给：给光影、合成或声音岗位交复查位置、相邻依据与实际可见范围。\n复核：区分整段固定偏移和逐渐增大的偏差，保留测量位置。",
-        "sha256": "709b4e0db13d98772dac8065879258e50dbf2c8acc6513288c9fc1448d0e5351"
+        "sha256": "709b4e0db13d98772dac8065879258e50dbf2c8acc6513288c9fc1448d0e5351",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "口型晚了",
+            "声画不同步",
+            "落地声音提前"
+          ],
+          "exclude": [
+            "台词发音",
+            "声音桥"
+          ]
+        }
       },
       {
         "id": "crew.continuity.ambience",
         "source": "skills/verdantflare-crew-continuity/references/methods/04.finish/04.ambience.md",
         "title": "环境声接续｜环境变化来自场景经过还是声音素材断开",
         "text": "状态：专业知识单练，实际效果待验证\n触发：相邻镜头之间空间听感突然变化。\n判断：环境变化来自场景经过还是声音素材断开？\n做法：在剪点两侧听同一稳定声源的远近、底噪与混响，再对照机位和空间变化。\n代价与例外：跨空间或主观听感切换可以突变，先核已定声音意图。\n交给：给光影、合成或声音岗位交复查位置、相邻依据与实际可见范围。\n复核：闭眼连听和带画面连听各一次，定位忽起、忽断或尾声被截的位置。",
-        "sha256": "83068ce17a61ba016fc5b93c7efb71b52354962fac965002dfddf597849e7208"
+        "sha256": "83068ce17a61ba016fc5b93c7efb71b52354962fac965002dfddf597849e7208",
+        "retrieval": {
+          "entry": "01.review.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "切镜底噪变了",
+            "环境声断了",
+            "空间听感不连"
+          ],
+          "exclude": [
+            "配乐改编",
+            "动作声错位"
+          ]
+        }
       },
       {
         "id": "crew.continuity.take",
         "source": "skills/verdantflare-crew-continuity/references/methods/05.log/01.take.md",
         "title": "条次标识｜这条观察究竟对应哪一个固定版本",
         "text": "状态：专业知识单练，实际效果待验证\n触发：相同镜号有多次尝试或文件被同名替换。\n判断：这条观察究竟对应哪一个固定版本？\n做法：用镜号、条次和源文件摘要锁定记录对象，再把观察编号关联到该版本。\n代价与例外：重新封装可能改变摘要，需另查来源，不能自动迁移旧观察。\n交给：交剪辑和审片原条次、可回读位置与未能证明的部分。\n复核：用原记录反查素材，确认同名换版不会沿用旧判断。",
-        "sha256": "3fb8ceb954be2daec05d0dc3bd3544d50b479211442cce4c2f4eca2f5a11d6c3"
+        "sha256": "3fb8ceb954be2daec05d0dc3bd3544d50b479211442cce4c2f4eca2f5a11d6c3",
+        "retrieval": {
+          "entry": "02.script-supervision.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "哪条素材",
+            "条次编号",
+            "同名文件分辨",
+            "逐条登记"
+          ],
+          "exclude": [
+            "选择最佳片段",
+            "核对剪点"
+          ]
+        }
       },
       {
         "id": "crew.continuity.range",
         "source": "skills/verdantflare-crew-continuity/references/methods/05.log/02.range.md",
         "title": "源帧区间｜观察对应的第一格与最后一格各在哪里",
         "text": "状态：专业知识单练，实际效果待验证\n触发：时间码和源片帧数混用或帧率不是整数。\n判断：观察对应的第一格与最后一格各在哪里？\n做法：按源片显示顺序从零编号，场记区间含起点不含终点，保留真实帧率和时间戳。\n代价与例外：非恒定帧率要按显示时间戳核时间，不能用平均帧率硬换。\n交给：交剪辑和审片原条次、可回读位置与未能证明的部分。\n复核：取出区间首格、末格与紧随其后的一格，核最后一格没有多算。",
-        "sha256": "f1c4b59d648bdc04140ea721052dc1fc45e6e5e8897f54675055b93896e2d5ec"
+        "sha256": "f1c4b59d648bdc04140ea721052dc1fc45e6e5e8897f54675055b93896e2d5ec",
+        "retrieval": {
+          "entry": "02.script-supervision.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "可用帧段",
+            "起止帧",
+            "首尾源帧",
+            "有效区间"
+          ],
+          "exclude": [
+            "剪点建议",
+            "序列落位"
+          ]
+        }
       },
       {
         "id": "crew.continuity.state",
         "source": "skills/verdantflare-crew-continuity/references/methods/05.log/03.state.md",
         "title": "出入状态｜哪些状态能从该条入口和出口直接证实",
         "text": "状态：专业知识单练，实际效果待验证\n触发：一次观察要交给下一条试接。\n判断：哪些状态能从该条入口和出口直接证实？\n做法：只登记能见或能听的维度，分别写清入点与出点，遮挡项留未知并说明原因。\n代价与例外：同一区间可支持多个观察，但每条观察只证明它对应的一个节拍。\n交给：交剪辑和审片原条次、可回读位置与未能证明的部分。\n复核：把前条出口和后条入口逐项对齐，区分一致、不同和不可比。",
-        "sha256": "5c82027f88a92a87fb9676253cee4848af6009bf0807ad424b4dda20190ff026"
+        "sha256": "5c82027f88a92a87fb9676253cee4848af6009bf0807ad424b4dda20190ff026",
+        "retrieval": {
+          "entry": "02.script-supervision.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "每条开头的姿势",
+            "每条起止姿态",
+            "收尾姿态",
+            "初态末态",
+            "按条次记动作"
+          ],
+          "exclude": [
+            "跨镜对比",
+            "预设动作"
+          ]
+        }
       },
       {
         "id": "crew.continuity.gap",
         "source": "skills/verdantflare-crew-continuity/references/methods/05.log/04.gap.md",
         "title": "缺口交接｜现有素材能否证明指定节拍已经发生",
         "text": "状态：专业知识单练，实际效果待验证\n触发：准备转场或已有候选无法覆盖一项要求。\n判断：现有素材能否证明指定节拍已经发生？\n做法：对照应见内容列出可用、偏离与不可辨的观察，给未覆盖处标出最近可靠状态。\n代价与例外：没有拍清楚不等同于没有发生，也不自动构成重拍决定。\n交给：交剪辑和审片原条次、可回读位置与未能证明的部分。\n复核：换入备用条次后只复查缺的节拍和接点，保留旧观察结果。",
-        "sha256": "5f87d1889d419e30f444b3d2f553745c04884b4a5bef8654ae360130b7d28b02"
+        "sha256": "5f87d1889d419e30f444b3d2f553745c04884b4a5bef8654ae360130b7d28b02",
+        "retrieval": {
+          "entry": "02.script-supervision.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "缺拍内容",
+            "素材覆盖不足",
+            "缺口清单",
+            "补拍依据"
+          ],
+          "exclude": [
+            "确定重拍方案",
+            "已拍完整"
+          ]
+        }
       },
       {
         "title": "状态随剧情改变",
@@ -5266,12 +6233,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-happywanmotion/references/01.motiontransfer.entrypoint.md",
-        "text": "**镜头交接。** 取已选舞段、动作源版本、可用区间及目标首尾姿态，交实验引用、派生设置和动作接点。",
-        "sha256": "728513fab0e1070ac59511d8ef7b157eba37e88250012d7dd76f085af59e9e4a"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-happywanmotion/references/01.motiontransfer.entrypoint.md",
         "text": "**指定单练。** 仅点名本实验后，核一个分段交接条件。按需选题并核对反例。以下只供文字练习，正式交付沿用原流程。",
         "sha256": "0f0f5e11bb8089ee69589047cde8fd93632a13f0fac7c9cd0a95cc6033b4eb5f"
       },
@@ -5537,420 +6498,1213 @@
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/01.motive.md",
         "title": "光源依据｜哪处已有开口或灯能照到目标",
         "text": "状态：专业知识单练，实际效果待验证\n触发：亮区找不到来处。\n判断：哪处已有开口或灯能照到目标？\n做法：沿受光面反查来路，选能到达目标的场内来源，标清遮断处。\n代价与例外：画外光也能成立，不能凭一块亮斑新增灯具。\n交给：给场景和分镜标出光源、受光面与不动的参照。\n复核：查门窗状态与受光方向是否相容。",
-        "sha256": "013fdcc45ccadbb352c275bf82d4e90418cfc7a768d77d765a22a21c35cf1a2a"
+        "sha256": "013fdcc45ccadbb352c275bf82d4e90418cfc7a768d77d765a22a21c35cf1a2a",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "找不到光源",
+            "凭空变亮",
+            "亮光从哪来"
+          ],
+          "exclude": [
+            "只调曝光",
+            "缺参考机位"
+          ]
+        }
       },
       {
         "id": "crew.lighting.key",
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/02.key.md",
         "title": "主光方向｜哪一侧提供主要塑形",
         "text": "状态：专业知识单练，实际效果待验证\n触发：光从哪边来不明确，难判断鼻子下方的阴影或物体投影该落向哪一边。\n判断：哪一侧提供主要塑形？\n做法：选定场景参照，写明光从哪一面照向主体的哪一侧。\n代价与例外：镜面反亮不能单独当作主光。\n交给：给场景和分镜标出光源、受光面与不动的参照。\n复核：同姿态看亮面和投影能否同时成立。",
-        "sha256": "e9d7372b4a4a7e07c85209f2b77723160680d657c24801692ac8d1f78e40f1fa"
+        "sha256": "e9d7372b4a4a7e07c85209f2b77723160680d657c24801692ac8d1f78e40f1fa",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "主光从哪边",
+            "鼻影朝哪",
+            "一侧来光"
+          ],
+          "exclude": [
+            "只调灯高",
+            "反打换边"
+          ]
+        }
       },
       {
         "id": "crew.lighting.height",
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/03.height.md",
         "title": "入射高度｜入射角是否让上缘挡住目标",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一侧来光却压住表情。\n判断：入射角是否让上缘挡住目标？\n做法：保留方位，沿竖直方向改变入射角，让光刚能越过遮挡。\n代价与例外：光位过低会翻转熟悉的明暗关系。\n交给：给场景和分镜标出光源、受光面与不动的参照。\n复核：比对眉下或凹槽内的可读范围和影长。",
-        "sha256": "01c24fdeaf6384cb62ffe1c844f9da1d6d7658064e565e5a28db0eed8c3f1482"
+        "sha256": "01c24fdeaf6384cb62ffe1c844f9da1d6d7658064e565e5a28db0eed8c3f1482",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "灯位太高",
+            "眼窝太黑",
+            "顶光压眼",
+            "光从上面来"
+          ],
+          "exclude": [
+            "只改水平方向",
+            "眼里缺亮点"
+          ]
+        }
       },
       {
         "id": "crew.lighting.practical",
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/04.practical.md",
         "title": "实景灯显亮｜灯本身亮度和人物受光哪项要改",
         "text": "状态：专业知识单练，实际效果待验证\n触发：画内灯很抢眼却照不到人。\n判断：灯本身亮度和人物受光哪项要改？\n做法：把入镜灯面与它在周围造成的亮区分开调，保留两者的方向关系。\n代价与例外：压灯面可能连带降低对近物的照度。\n交给：给场景和分镜标出光源、受光面与不动的参照。\n复核：检查灯罩是否有层次，近物是否收到合理的回应。",
-        "sha256": "923e3e9e988c353962fad12cb876611e3995092504796bd8ca1da3371e937fad"
+        "sha256": "923e3e9e988c353962fad12cb876611e3995092504796bd8ca1da3371e937fad",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "画内灯太亮",
+            "灯泡抢眼",
+            "灯泡本身发白"
+          ],
+          "exclude": [
+            "灯照不到的暗面",
+            "镜头鬼影"
+          ]
+        }
       },
       {
         "id": "crew.lighting.bounce",
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/05.bounce.md",
         "title": "反射补光｜哪一个面能把现有光送回目标",
         "text": "状态：专业知识单练，实际效果待验证\n触发：主光被挡且阴面需要一点环境亮度。\n判断：哪一个面能把现有光送回目标？\n做法：找同时接到来光又朝向阴面的反射面，限制回光范围。\n代价与例外：有色墙会染色，回光也可能泄露暗处。\n交给：给场景和分镜标出光源、受光面与不动的参照。\n复核：比较邻近暗部与反射面颜色的影响。",
-        "sha256": "e4541d3ec154905021b52531768a72a575fdfabbc6e76a84b221823f6a1038c6"
+        "sha256": "e4541d3ec154905021b52531768a72a575fdfabbc6e76a84b221823f6a1038c6",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "借墙反光",
+            "环境反弹",
+            "白板回光"
+          ],
+          "exclude": [
+            "镜中倒影",
+            "表面反射线"
+          ]
+        }
       },
       {
         "id": "crew.lighting.falloff",
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/06.falloff.md",
         "title": "远近衰减｜沿光源到远处的亮度应怎样递减",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一盏灯下，近处很亮，离灯远就看不清，前后排亮度差太大。\n判断：沿光源到远处的亮度应怎样递减？\n做法：用朝向相同的同材质近中远三点比较，调整来光距离后配回近点亮度。\n代价与例外：拉远可能扩大漏光。日光、反射面与大面积光源不能照套近距离小光源的降幅。\n交给：场景岗收到光源相对距离和需维持的远近亮度关系。\n复核：近处亮度不变时查中段过渡和远端细节。",
-        "sha256": "e73afbe5f44b22eb07c596a9fa79d62636b5cd707e3edaa241bf85d2acedd30a"
+        "sha256": "e73afbe5f44b22eb07c596a9fa79d62636b5cd707e3edaa241bf85d2acedd30a",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "离灯越远越暗",
+            "前后排亮度差",
+            "近亮远黑"
+          ],
+          "exclude": [
+            "雾挡远景",
+            "只调总曝光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.shadows",
         "source": "skills/verdantflare-crew-lighting/references/methods/01.source/07.shadows.md",
         "title": "多源投影｜哪一道投影负责交代方向，另一路该留下多明显的影子",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两盏灯照出两道影子，鼻子或下巴出现双影。\n判断：哪一道投影负责交代方向，另一路该留下多明显的影子？\n做法：逐路对应出光点和影子，保留主影，单独压弱抢读的次影。\n代价与例外：有意表现多个光源时可保留双影。削弱次光可能丢掉另一侧轮廓。\n交给：分镜岗收到主次影的来路、允许保留的重影及受影响的边缘。\n复核：分别遮去一路再合看，核次影减弱而主影方向未变。",
-        "sha256": "d15dcd7d82f48a99851d390a932f11f5d7c540846e0cf7169a1dd5b7a2324c96"
+        "sha256": "d15dcd7d82f48a99851d390a932f11f5d7c540846e0cf7169a1dd5b7a2324c96",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "双重影子",
+            "两道影子",
+            "下巴双影"
+          ],
+          "exclude": [
+            "影子太大",
+            "底片残影"
+          ]
+        }
       },
       {
         "id": "crew.lighting.fill",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/01.fill.md",
         "title": "辅光范围｜要托起的最小区域在哪里",
         "text": "状态：专业知识单练，实际效果待验证\n触发：只有局部暗部影响辨认。\n判断：要托起的最小区域在哪里？\n做法：沿原光向关系把弱补光收在缺细节处，留住其余暗区。\n代价与例外：补宽会削弱空间层次。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：对照暗处细节、邻面和原有阴影。",
-        "sha256": "13639c5acc541fd1ea26a3cc1fe32020d494f12c64a74ec5ce31b1096f91ab65"
+        "sha256": "13639c5acc541fd1ea26a3cc1fe32020d494f12c64a74ec5ce31b1096f91ab65",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "补暗部",
+            "阴面局部提亮",
+            "眼下补光"
+          ],
+          "exclude": [
+            "整幅偏暗",
+            "负补光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.ratio",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/02.ratio.md",
         "title": "明暗光比｜亮暗差是否符合已选样张",
         "text": "状态：专业知识单练，实际效果待验证\n触发：层次太平或阴面死黑。\n判断：亮暗差是否符合已选样张？\n做法：选同材质的亮暗面，固定曝光和显示条件，单独调整暗侧回光。\n代价与例外：不同材质或调色后的像素差不能直接换算灯光功率。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：同时查看亮面纹理和暗面必要细节。",
-        "sha256": "e7eff76641746d57ef582052e134efc772af80b77e3163056d8dac2a34105863"
+        "sha256": "e7eff76641746d57ef582052e134efc772af80b77e3163056d8dac2a34105863",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "明暗反差",
+            "脸太平",
+            "阴阳面亮度差"
+          ],
+          "exclude": [
+            "只调影子边缘",
+            "整幅曝光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.softness",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/03.softness.md",
         "title": "光质软硬｜影边该有多宽的过渡",
         "text": "状态：专业知识单练，实际效果待验证\n触发：投影边缘过利或轮廓太散。\n判断：影边该有多宽的过渡？\n做法：固定方向与物距，改变主体看见的发光面大小，亮度配平后比较边界。\n代价与例外：扩大光面可能带亮邻区。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：同一处阴影的过渡宽度符合目标。",
-        "sha256": "8f5ec2fcf6206ea1248950c8b21a91c3bec672ff4344349602bd15459ec9366b"
+        "sha256": "8f5ec2fcf6206ea1248950c8b21a91c3bec672ff4344349602bd15459ec9366b",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "阴影边缘太硬",
+            "光太柔",
+            "过渡边界软硬"
+          ],
+          "exclude": [
+            "失焦",
+            "整体反差"
+          ]
+        }
       },
       {
         "id": "crew.lighting.negative",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/04.negative.md",
         "title": "减光塑形｜从哪边去掉多余反射",
         "text": "状态：专业知识单练，实际效果待验证\n触发：环境回光把侧面填平。\n判断：从哪边去掉多余反射？\n做法：在过亮阴侧截去一部分环境回光，保持主光可达。\n代价与例外：吸光面太近可能入画或压掉眼神。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：检查阴面层次恢复且细节未堵死。",
-        "sha256": "a2329c030365686e680485a8a9fab83ef9af65cf8f93224017f2768093f94a0b"
+        "sha256": "a2329c030365686e680485a8a9fab83ef9af65cf8f93224017f2768093f94a0b",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "吸掉反光",
+            "暗面压暗",
+            "阴面太亮",
+            "负补光"
+          ],
+          "exclude": [
+            "补亮阴面",
+            "画面欠曝"
+          ]
+        }
       },
       {
         "id": "crew.lighting.rim",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/05.rim.md",
         "title": "轮廓光｜需要分开哪一小段外沿",
         "text": "状态：专业知识单练，实际效果待验证\n触发：主体暗边与背景重合。\n判断：需要分开哪一小段外沿？\n做法：从主体侧后方勾出易丢的那段边，收掉朝镜头的杂光。\n代价与例外：整圈同亮会显得像贴边。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：查外缘是否连贯且主体内侧仍有体积。",
-        "sha256": "af73ee5ef9fddd5c14413d3ad9be58e4fc21c693d63eb8f7dd7bbf2b8c9127e4"
+        "sha256": "af73ee5ef9fddd5c14413d3ad9be58e4fc21c693d63eb8f7dd7bbf2b8c9127e4",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "轮廓亮边",
+            "勾边光",
+            "发丝边光"
+          ],
+          "exclude": [
+            "抠图白边",
+            "剪影藏脸"
+          ]
+        }
       },
       {
         "id": "crew.lighting.catchlight",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/06.catchlight.md",
         "title": "眼神光｜在预定目光下哪里能留下光点",
         "text": "状态：专业知识单练，实际效果待验证\n触发：眼睛入画清楚却缺可读的反射。\n判断：在预定目光下哪里能留下光点？\n做法：固定视线与镜位，挪动小块亮面到眼球能反映的位置。\n代价与例外：过亮光点会盖住瞳孔，远景可能根本看不见。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：核对抬眼前后的反光是否跟随眼球，瞳孔仍可读。",
-        "sha256": "0c293cb58cbef2168f89adf5d3368d467143d55a239ea490ed7877acc02f143a"
+        "sha256": "0c293cb58cbef2168f89adf5d3368d467143d55a239ea490ed7877acc02f143a",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "眼里没光",
+            "瞳孔亮点",
+            "眼睛发死",
+            "眼睛里反光"
+          ],
+          "exclude": [
+            "目光呆滞",
+            "只改眼睛大小"
+          ]
+        }
       },
       {
         "id": "crew.lighting.silhouette",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/07.silhouette.md",
         "title": "剪影控制｜哪些边能亮，哪些面须保持不可辨",
         "text": "状态：专业知识单练，实际效果待验证\n触发：轮廓要读清但身份不能提前出现。\n判断：哪些边能亮，哪些面须保持不可辨？\n做法：利用较亮背景分离形状，限制正面回光和可辨反射。\n代价与例外：太暗会让相邻肢体并成一团。\n交给：给分镜指定要读到的表面，向单镜说明允许保留的暗部。\n复核：复看外形能否认动作且面部或标志仍不可辨。",
-        "sha256": "c599ee9000ae972240a01875025ad0ce592287fabc177850e719bf7776ca341d"
+        "sha256": "c599ee9000ae972240a01875025ad0ce592287fabc177850e719bf7776ca341d",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "藏住五官",
+            "只看轮廓",
+            "人物全黑"
+          ],
+          "exclude": [
+            "轮廓补亮",
+            "误欠曝"
+          ]
+        }
       },
       {
         "id": "crew.lighting.pattern",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/08.pattern.md",
         "title": "面部影型｜既定脸向下鼻影和颊影应相接还是分开",
         "text": "状态：专业知识单练，实际效果待验证\n触发：要做伦勃朗光、蝶形光或分割光，鼻影和颊影却连错，三角区消失。\n判断：既定脸向下鼻影和颊影应相接还是分开？\n做法：以鼻下、颧骨和暗侧眼睛为参照，微调来光偏角到指定影型。\n代价与例外：骨相、表情和眼镜会改变影形。先保人物辨识及表情，不强求标准图形。\n交给：摄影和分镜岗收到同一脸向的影型、眼部保留和可容许偏差。\n复核：在相同脸向核鼻影末端、颊部亮区与暗侧眼睛。",
-        "sha256": "9cba8f45a3ecb2e382920fb251bf91b7c717615226f0761c184f07ddbe3ad51e"
+        "sha256": "9cba8f45a3ecb2e382920fb251bf91b7c717615226f0761c184f07ddbe3ad51e",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "伦勃朗光",
+            "蝶形光",
+            "分割光",
+            "面颊三角光"
+          ],
+          "exclude": [
+            "鼻影双重",
+            "只换灯色"
+          ]
+        }
       },
       {
         "id": "crew.lighting.isolate",
         "source": "skills/verdantflare-crew-lighting/references/methods/02.shape/09.isolate.md",
         "title": "多人分光｜哪一路只该影响其中一人",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同框想单独补一个人，旁边那张脸也跟着变亮。\n判断：哪一路只该影响其中一人？\n做法：逐人标出目标面与保护面，收窄或遮去串到邻人的那部分光。\n代价与例外：隔离过强会暴露不自然的边线。两人本应共享来光时保留共同底光。\n交给：执行导演收到逐人受光范围和交错时需保护的面部。\n复核：核目标脸改善、邻人原层次和两人相接处的过渡。",
-        "sha256": "2ee2b68a75346cc4bb08558d87da5f6401e5ae0515c3d47561d12fc15169fca9"
+        "sha256": "2ee2b68a75346cc4bb08558d87da5f6401e5ae0515c3d47561d12fc15169fca9",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "单独照亮一个人",
+            "同框分开打光",
+            "别照到旁人"
+          ],
+          "exclude": [
+            "人物站位",
+            "照整面背景"
+          ]
+        }
       },
       {
         "id": "crew.lighting.shadow",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/01.shadow.md",
         "title": "落影位置｜哪个物体把影子投到了哪里",
         "text": "状态：专业知识单练，实际效果待验证\n触发：阴影遮着必须读的细节。\n判断：哪个物体把影子投到了哪里？\n做法：沿光源、遮挡物和承影面找出对应关系，让影边避开目标。\n代价与例外：改入射方向可能破坏邻镜光向。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：看投影是否随遮挡物移动，暗处还能读到所需信息。",
-        "sha256": "a683d9019bbf26e7c12eee911379fb30978fc262f6b4f70c79deacc560511fc2"
+        "sha256": "a683d9019bbf26e7c12eee911379fb30978fc262f6b4f70c79deacc560511fc2",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "投影挡住",
+            "阴影压住",
+            "阴影落在哪"
+          ],
+          "exclude": [
+            "接地阴影",
+            "改影子长短"
+          ]
+        }
       },
       {
         "id": "crew.lighting.contact",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/02.contact.md",
         "title": "接触阴影｜哪一处应该与支撑面贴合",
         "text": "状态：专业知识单练，实际效果待验证\n触发：承重物看起来漂浮。\n判断：哪一处应该与支撑面贴合？\n做法：在实际承重点保留局部压暗，按离面距离让影子分开。\n代价与例外：深色面可能读不到影，须看挤压或遮挡证据。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：检查压住、离开时影根和接触点是否一起改变。",
-        "sha256": "fabb566f37a439df14d2ecdb2e08b43044588d9f9961832935f6641a92ef313c"
+        "sha256": "fabb566f37a439df14d2ecdb2e08b43044588d9f9961832935f6641a92ef313c",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "脚下没影",
+            "底下缺影",
+            "像飘着",
+            "贴地暗边"
+          ],
+          "exclude": [
+            "几何穿地",
+            "投影方向"
+          ]
+        }
       },
       {
         "id": "crew.lighting.specular",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/03.specular.md",
         "title": "镜面高光｜要挪开哪一块被映入的亮面",
         "text": "状态：专业知识单练，实际效果待验证\n触发：转面或移动视点时，亮线贴在纹理上、突然断掉或吞字。\n判断：要挪开哪一块被映入的亮面？\n做法：固定镜位，调整反射中可见的亮面位置或形状，让高光避开必读区。\n代价与例外：消尽亮线会把金属做成哑面。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：在使用角度下确认亮线仍描述曲面且字纹保留。",
-        "sha256": "955017732770e17aa5bacc0aea922a3b424897b42dba72d1aa195b55f69578d7"
+        "sha256": "955017732770e17aa5bacc0aea922a3b424897b42dba72d1aa195b55f69578d7",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "反光带",
+            "亮线随物体转动",
+            "亮线吞字",
+            "反光遮字"
+          ],
+          "exclude": [
+            "整体爆白",
+            "玻璃倒影"
+          ]
+        }
       },
       {
         "id": "crew.lighting.transmission",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/04.transmission.md",
         "title": "透射层次｜哪一层需要透过主体被看见",
         "text": "状态：专业知识单练，实际效果待验证\n触发：半透明物体显成实心。\n判断：哪一层需要透过主体被看见？\n做法：在物体后方留受控亮面，分开透过的轮廓与正面反光。\n代价与例外：背面过亮会冲掉前层细节。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：看厚薄或内部遮挡能否从透光差别读出。",
-        "sha256": "a0d4c5311c29ea7c7e2af137a5f21039ef1f38588d3ea26ba63bf38f624b77f5"
+        "sha256": "a0d4c5311c29ea7c7e2af137a5f21039ef1f38588d3ea26ba63bf38f624b77f5",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "透光感",
+            "半透明像实心",
+            "光透不过"
+          ],
+          "exclude": [
+            "透明遮罩",
+            "玻璃反射"
+          ]
+        }
       },
       {
         "id": "crew.lighting.reflection",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/05.reflection.md",
         "title": "玻璃反射｜观众此时该读玻璃哪边",
         "text": "状态：专业知识单练，实际效果待验证\n触发：反光和透景相互遮盖。\n判断：观众此时该读玻璃哪边？\n做法：按机位标出映入的亮面，局部收弱它或保留指定倒影。\n代价与例外：全去反光会丢掉空间隔断。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：连看视点改变时，主层清楚且仍知道存在玻璃。",
-        "sha256": "d9118595b184be89090a992d659b485d83d60a609898c87752c80baad07b485b"
+        "sha256": "d9118595b184be89090a992d659b485d83d60a609898c87752c80baad07b485b",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "倒影遮住",
+            "玻璃映出",
+            "透景和反光"
+          ],
+          "exclude": [
+            "金属亮斑",
+            "漫反射补光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.texture",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/06.texture.md",
         "title": "表面纹理｜表面纹理的哪些细微起伏需要用光显出",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同色材料难以区分。\n判断：表面纹理的哪些细微起伏需要用光显出？\n做法：沿表面掠入侧光，选能显出细小明暗交替的方向。\n代价与例外：过斜可能突出无关瑕疵。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：按交付尺寸看纹理可辨且没有变成夸张沟槽。",
-        "sha256": "42d0f34688760c38e79574dce0a29e6b5b3fae4ed37441eb38cf22f5312c97a2"
+        "sha256": "42d0f34688760c38e79574dce0a29e6b5b3fae4ed37441eb38cf22f5312c97a2",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "纹理看不出",
+            "掠射光",
+            "表面凹凸",
+            "侧光显纹"
+          ],
+          "exclude": [
+            "更换材质",
+            "纹理因过曝丢失"
+          ]
+        }
       },
       {
         "id": "crew.lighting.spill",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/07.spill.md",
         "title": "杂散光限制｜要截断哪一束漏光",
         "text": "状态：专业知识单练，实际效果待验证\n触发：目标区亮度已够，周围多出亮块。\n判断：要截断哪一束漏光？\n做法：找出溢到禁露区的光路，收窄照明边界而保留目标亮度。\n代价与例外：收得过窄会缩小可活动区。\n交给：向摄影标出需复看的视点，给关键帧标出必须可辨的细节。\n复核：看演员经过时挡光边界是否意外切过动作。",
-        "sha256": "acf3113c14a85f379099a77776bcb64c774fa21c5c7aaea287a36654a0b4798b"
+        "sha256": "acf3113c14a85f379099a77776bcb64c774fa21c5c7aaea287a36654a0b4798b",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "串光",
+            "漏到旁边",
+            "亮斑越界"
+          ],
+          "exclude": [
+            "有意反光",
+            "切出图案"
+          ]
+        }
       },
       {
         "id": "crew.lighting.shadow_scale",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/08.shadow_scale.md",
         "title": "投影尺度｜影子相对投影物和承接面的大小应是多少",
         "text": "状态：专业知识单练，实际效果待验证\n触发：灯光方向正确，墙上的手影太大或人物投影太长，需要只改影子大小。\n判断：影子相对投影物和承接面的大小应是多少？\n做法：以固定接缝量影子两端，沿投射方向调整光源与遮挡物的相对距离。\n代价与例外：距离也会改变亮度和影边。远处日光的影长主要看入射角与承影面。\n交给：场景与分镜岗收到投影大小参照和不能碰到的边界。\n复核：对照影子跨度、锚点和物体比例，核物体没有被缩放。",
-        "sha256": "0e27197169587d0105d27abb07bed3a06aaf8949db021def46f2b9d50380533f"
+        "sha256": "0e27197169587d0105d27abb07bed3a06aaf8949db021def46f2b9d50380533f",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "影子太长",
+            "影子太大",
+            "投影尺寸"
+          ],
+          "exclude": [
+            "移动投影",
+            "换影子方向"
+          ]
+        }
       },
       {
         "id": "crew.lighting.flare",
         "source": "skills/verdantflare-crew-lighting/references/methods/03.surface/09.flare.md",
         "title": "镜头眩光｜哪一路直入镜头的光在降低对比",
         "text": "状态：专业知识单练，实际效果待验证\n触发：逆光一入镜全画面发灰，鬼影或耀斑遮住主体。\n判断：哪一路直入镜头的光在降低对比？\n做法：固定镜位试遮镜前直射光，对照暗部和亮斑变化，保留场内受光。\n代价与例外：刻意炫光可保留指定范围。遮挡入画、镜片污迹或后期叠层须另查。\n交给：摄影岗收到眩光来向、允许擦过的位置和必须清楚的时段。\n复核：看暗部反差是否恢复，核主体边光及现场亮度未变。",
-        "sha256": "f84cf0e91913c188fb51e3a243ed46734307f1810920807482de5cffb26317d0"
+        "sha256": "f84cf0e91913c188fb51e3a243ed46734307f1810920807482de5cffb26317d0",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "镜头鬼影",
+            "逆光发灰",
+            "耀斑遮脸"
+          ],
+          "exclude": [
+            "主动造雾",
+            "玻璃里面的倒影"
+          ]
+        }
       },
       {
         "id": "crew.lighting.exposure",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/01.exposure.md",
         "title": "曝光基准｜比较依据变了还是局部光变了",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两版看起来明暗不一。\n判断：比较依据变了还是局部光变了？\n做法：选同一输出变换下的稳定中间调作参照，对照亮暗两端。\n代价与例外：已溢出的原始细节无法靠显示压暗找回。\n交给：给风格和关键帧标出对照区域、允许色偏与不可丢失的细节。\n复核：核中间调、最亮纹理与最低必读暗部是否同时可辨。",
-        "sha256": "8a4dffc47b6b36be294d7c37ad3560f3a01767ba6ef2c51fc18e158248176283"
+        "sha256": "8a4dffc47b6b36be294d7c37ad3560f3a01767ba6ef2c51fc18e158248176283",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "曝光参照",
+            "统一灰阶",
+            "整体太亮",
+            "整体偏暗"
+          ],
+          "exclude": [
+            "单个亮点",
+            "局部补光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.separation",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/02.separation.md",
         "title": "明度分离｜应从主体还是邻近背景拉开差值",
         "text": "状态：专业知识单练，实际效果待验证\n触发：动作与背景都清楚却重合成一块。\n判断：应从主体还是邻近背景拉开差值？\n做法：取轮廓两侧小块比较，先调允许改变且副作用小的一侧。\n代价与例外：抬亮主体可能同时抬亮背景。\n交给：给风格和关键帧标出对照区域、允许色偏与不可丢失的细节。\n复核：看动作经过最接近背景色的位置是否仍能辨形。",
-        "sha256": "b91bb47143d028996c8eff5841698dfc45edcd190b8fdb84482a68e64480b58d"
+        "sha256": "b91bb47143d028996c8eff5841698dfc45edcd190b8fdb84482a68e64480b58d",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "人影融进背景",
+            "暗衣暗底",
+            "人物从背景分开"
+          ],
+          "exclude": [
+            "虚焦",
+            "只变轮廓光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.temperature",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/03.temperature.md",
         "title": "光源冷暖｜哪一路光作为中性或相对色参照",
         "text": "状态：专业知识单练，实际效果待验证\n触发：不同来光需要可辨的冷暖关系。\n判断：哪一路光作为中性或相对色参照？\n做法：以已定样张的同材质区域为基准，只改变目标来光的相对冷暖。\n代价与例外：全幅偏暖会抹掉两路光的差别。\n交给：给风格和关键帧标出对照区域、允许色偏与不可丢失的细节。\n复核：看同一面朝向两路光时是否有可解释的色差。",
-        "sha256": "71122371dbf34ebf2bee783b5321f2231bff52ef10d5bee37939d0ab3efa4c2b"
+        "sha256": "71122371dbf34ebf2bee783b5321f2231bff52ef10d5bee37939d0ab3efa4c2b",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "色温",
+            "冷暖关系",
+            "光偏蓝",
+            "灯偏黄"
+          ],
+          "exclude": [
+            "肤色偏绿",
+            "色彩浓度"
+          ]
+        }
       },
       {
         "id": "crew.lighting.tint",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/04.tint.md",
         "title": "局部染色｜色偏跟着光区还是跟着物体",
         "text": "状态：专业知识单练，实际效果待验证\n触发：人物或物件局部变色。\n判断：色偏跟着光区还是跟着物体？\n做法：沿已知反射面或色光的覆盖范围限定染色，保留未受光处的本色。\n代价与例外：无参照时不能断言是灯色或材质变化。\n交给：给风格和关键帧标出对照区域、允许色偏与不可丢失的细节。\n复核：核目标离开光区后是否恢复原有可辨特征。",
-        "sha256": "20f26f405e45ab065566d75f9634b2bc08fe87848a7d3042c3c274427160d073"
+        "sha256": "20f26f405e45ab065566d75f9634b2bc08fe87848a7d3042c3c274427160d073",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "局部染上颜色",
+            "彩光沾到脸上",
+            "反射带色"
+          ],
+          "exclude": [
+            "全画面偏绿",
+            "改主色"
+          ]
+        }
       },
       {
         "id": "crew.lighting.highlight",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/05.highlight.md",
         "title": "亮部保层｜最亮区域里哪些纹理必须留下",
         "text": "状态：专业知识单练，实际效果待验证\n触发：主体曝光不变，窗外太白、白衣过曝或亮面看不清纹理。\n判断：最亮区域里哪些纹理必须留下？\n做法：固定中间调，只收目标亮面的受光，区分允许放白的光芯和必读边缘。\n代价与例外：收得过多会失去发光感。已有材料若无细节，不能保证靠调暗恢复。\n交给：摄影与后期收到需保纹理的最亮区域和可放弃的高光。\n复核：核最亮面内部仍有可辨差值，主体中间调未沉下去。",
-        "sha256": "ca2ec9abf40e26e430a364f12d2379fa011506a597fa7a84785abbc867dcb574"
+        "sha256": "ca2ec9abf40e26e430a364f12d2379fa011506a597fa7a84785abbc867dcb574",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "亮处一片白",
+            "高光没细节",
+            "亮面爆掉",
+            "高光吃掉纹理",
+            "保住亮部纹理"
+          ],
+          "exclude": [
+            "整体提亮",
+            "改表面材料"
+          ]
+        }
       },
       {
         "id": "crew.lighting.bias",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/06.bias.md",
         "title": "偏色校正｜偏色来自哪一路光，哪块中性参照应保持",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两盏灯冷暖相同，白面却一边发绿一边泛粉。\n判断：偏色来自哪一路光，哪块中性参照应保持？\n做法：分路对照同一中性面，只修正偏色一路的绿与品红间的偏移，保留冷暖差。\n代价与例外：环境反色未必来自灯具。中性参照缺失时不能仅凭肤色定校正量。\n交给：摄影和调色岗收到偏色来向、中性样及需保留的本意。\n复核：核中性面不再突绿或泛粉，原有冷暖层次仍在。",
-        "sha256": "95779ec9ef52cbd6086669b53ef91d8b7677cd4088b8313293b2eab0c942b59e"
+        "sha256": "95779ec9ef52cbd6086669b53ef91d8b7677cd4088b8313293b2eab0c942b59e",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "泛绿",
+            "偏洋红",
+            "灰面不灰",
+            "白里带粉"
+          ],
+          "exclude": [
+            "冷暖差",
+            "局部彩灯"
+          ]
+        }
       },
       {
         "id": "crew.lighting.fidelity",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/07.fidelity.md",
         "title": "显色保真｜中性已对齐后哪一对已知材料仍须能分辨",
         "text": "状态：专业知识单练，实际效果待验证\n触发：灰卡准了，衣料或品牌色却失真，原本不同的两种红色分不开。\n判断：中性已对齐后哪一对已知材料仍须能分辨？\n做法：同亮度并排比对标准样和实物受光，对失真的光区换用能保留关键色差的来光。\n代价与例外：更换来光可能破坏气氛。未经实物或核准色样核对只能提出保色条件。\n交给：美术与摄影收到受保护色样、比较条件和不可混同的两种颜色。\n复核：在相同显示条件下查关键色差、纹理和对照灰是否同时保住。",
-        "sha256": "4394c77e46c23a43f6ae8b14230432f1af24ea29ab23beab0fa5c9d2d934cd92"
+        "sha256": "4394c77e46c23a43f6ae8b14230432f1af24ea29ab23beab0fa5c9d2d934cd92",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "肤色还原",
+            "衣服颜色失真",
+            "品牌色不准"
+          ],
+          "exclude": [
+            "只改饱和度",
+            "换服装"
+          ]
+        }
       },
       {
         "id": "crew.lighting.chroma",
         "source": "skills/verdantflare-crew-lighting/references/methods/04.tone/08.chroma.md",
         "title": "色光浓度｜在亮度相近时色光应保留多浓",
         "text": "状态：专业知识单练，实际效果待验证\n触发：彩光太饱和或过淡，只想调浓淡，不换颜色也不改亮度。\n判断：在亮度相近时色光应保留多浓？\n做法：固定色相和覆盖范围，调彩光与中性底光占比，配平亮度后比较。\n代价与例外：浓色与真实还原可能冲突。先遵守保护色和允许风格化的范围。\n交给：风格岗收到色相、浓淡参照和受保护材质。\n复核：对照相同明度的样面，核色感仍在且关键细节可辨。",
-        "sha256": "7dd94a0e91968e96d0f67c95135a301f53bf12181896030d43ca8daf9f1d82c2"
+        "sha256": "7dd94a0e91968e96d0f67c95135a301f53bf12181896030d43ca8daf9f1d82c2",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "彩灯太艳",
+            "颜色太淡",
+            "饱和度高"
+          ],
+          "exclude": [
+            "改色相",
+            "只调亮度"
+          ]
+        }
       },
       {
         "id": "crew.lighting.reverse",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/01.reverse.md",
         "title": "反打光向｜改变的是屏幕左右还是场景来光",
         "text": "状态：专业知识单练，实际效果待验证\n触发：拍到对面，窗户还在同一面墙上，人物的亮边却换侧。\n判断：改变的是屏幕左右还是场景来光？\n做法：固定光源与角色朝向，按同一空间关系重投到反打画面。\n代价与例外：人物同时转头时相同脸颊也可能由亮转暗。\n交给：给运镜和审片标出比较时刻、固定参照和允许变化。\n复核：对照同一身体侧的受光与背景投影，允许屏幕左右变化。",
-        "sha256": "feea74fe6f9e01083e67a7aea00493b77b966cace14a1e051e9cec4c3d86f781"
+        "sha256": "feea74fe6f9e01083e67a7aea00493b77b966cace14a1e051e9cec4c3d86f781",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "反打后光线换边",
+            "对面机位的来光方向",
+            "窗光方向反了"
+          ],
+          "exclude": [
+            "同镜转头",
+            "剪后色温跳变"
+          ]
+        }
       },
       {
         "id": "crew.lighting.turn",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/02.turn.md",
         "title": "转头受光｜哪一段脸转出了有效光面",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一镜内转头后表情消失。\n判断：哪一段脸转出了有效光面？\n做法：固定光源，在起点、最侧和回正处检查眼睑和嘴角，必要时拓宽受光区。\n代价与例外：补得过满会失去转头带来的光面变化。\n交给：给运镜和审片标出比较时刻、固定参照和允许变化。\n复核：亮暗交界随脸朝向移动，要求看清的一刻仍可读。",
-        "sha256": "ced234ec3012486cea9ecdb3e687cc6903c00e20aab8296bfd5fcdd24c5be69d"
+        "sha256": "ced234ec3012486cea9ecdb3e687cc6903c00e20aab8296bfd5fcdd24c5be69d",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "转身后脸黑了",
+            "转头时明暗",
+            "侧脸变暗",
+            "脸转进阴影"
+          ],
+          "exclude": [
+            "换机位后跳光",
+            "五官换人"
+          ]
+        }
       },
       {
         "id": "crew.lighting.crossing",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/03.crossing.md",
         "title": "过光区｜哪段必须持续看清，哪段允许暗下去",
         "text": "状态：专业知识单练，实际效果待验证\n触发：主体移动途中进入暗段。\n判断：哪段必须持续看清，哪段允许暗下去？\n做法：沿路线标出入光、最暗和离光位置，保证必读动作在可用光区。\n代价与例外：照满整段会消除经过不同区域的感觉。\n交给：给运镜和审片标出比较时刻、固定参照和允许变化。\n复核：核最暗位置的必读部位，别只比较起止两格。",
-        "sha256": "ba5778c5ff8c920a4761fbc98e9b2ea167dab29324cf069da75ae0f74c54ee51"
+        "sha256": "ba5778c5ff8c920a4761fbc98e9b2ea167dab29324cf069da75ae0f74c54ee51",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "走入暗区",
+            "出光区",
+            "穿过亮暗交界"
+          ],
+          "exclude": [
+            "原地转脸",
+            "灯关了"
+          ]
+        }
       },
       {
         "id": "crew.lighting.cue",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/04.cue.md",
         "title": "亮灯时点｜触发和首次可辨是否相符",
         "text": "状态：专业知识单练，实际效果待验证\n触发：某条信息必须到指定时刻才出现。\n判断：触发和首次可辨是否相符？\n做法：分别标明动作触发、亮度开始变化和目标可辨的时刻，按可辨时刻调起光。\n代价与例外：有渐亮时开灯与读清不同时发生。\n交给：给运镜和审片标出比较时刻、固定参照和允许变化。\n复核：查变化前最后一格与首次能认出的画格。",
-        "sha256": "3147587607ba8345c99ac66a1eb1ea980789d9316c390b8020ea0501dd0a0f42"
+        "sha256": "3147587607ba8345c99ac66a1eb1ea980789d9316c390b8020ea0501dd0a0f42",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "什么时候开灯",
+            "亮起时刻",
+            "提前照亮"
+          ],
+          "exclude": [
+            "渐亮速度",
+            "反复闪烁"
+          ]
+        }
       },
       {
         "id": "crew.lighting.ramp",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/05.ramp.md",
         "title": "明暗过渡｜变化应当突变还是渐变",
         "text": "状态：专业知识单练，实际效果待验证\n触发：亮度变化速度抢走注意。\n判断：变化应当突变还是渐变？\n做法：保留触发与终点，限定变化持续区间和增减趋势。\n代价与例外：渐变太长会吞掉稳定观察时间。\n交给：给运镜和审片标出比较时刻、固定参照和允许变化。\n复核：检查中途无反向跳变，结束前目标已达到约定状态。",
-        "sha256": "13f9261e531fb854c24ac4a0e83f838c7f0e93786e6dc35c04fda0b2334394bc"
+        "sha256": "13f9261e531fb854c24ac4a0e83f838c7f0e93786e6dc35c04fda0b2334394bc",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "亮度渐变",
+            "变暗太快",
+            "慢慢亮起来"
+          ],
+          "exclude": [
+            "两盏灯交替",
+            "颜色渐变"
+          ]
+        }
       },
       {
         "id": "crew.lighting.crossfade",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/06.crossfade.md",
         "title": "双路换光｜旧光退出与新光接手应重叠多久",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两盏灯交接时一明一暗，中间突然黑了或出现双亮。\n判断：旧光退出与新光接手应重叠多久？\n做法：标旧光退点、新光接点与交叠段，按同一受光面的合成亮度配平。\n代价与例外：刻意暗场或重叠强调须保留。两路色彩相混时再核过渡色。\n交给：单镜岗收到两路变化的先后、交叠区和稳定参照。\n复核：核交接前中后三处亮度、主次和必读细节。",
-        "sha256": "8bd60d5df8bae3ae9d8e91ba53ac4f849f6ea5a625a70e7134ebb59555613aaa"
+        "sha256": "8bd60d5df8bae3ae9d8e91ba53ac4f849f6ea5a625a70e7134ebb59555613aaa",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "两路灯交接",
+            "换光中间黑一下",
+            "灯组接力过渡"
+          ],
+          "exclude": [
+            "单灯变暗",
+            "视频淡入淡出"
+          ]
+        }
       },
       {
         "id": "crew.lighting.match",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/07.match.md",
         "title": "亮色接续｜切点两侧同一光源应处在变化的哪个阶段",
         "text": "状态：专业知识单练，实际效果待验证\n触发：正反打光的方向没问题，切回来却跳亮、色温跳变或光效从头开始。\n判断：切点两侧同一光源应处在变化的哪个阶段？\n做法：对齐动作和光源阶段，用同材质同朝向参照比较亮度、偏色和变化趋势。\n代价与例外：反打能看见不同受光面。省略时间或有意跳变以叙事依据为准。\n交给：连续性和剪辑岗收到切点前后状态、允许变化及应沿用的光效进度。\n复核：以动作对齐前后数帧，核光效没有重启或倒退。",
-        "sha256": "707c4ef6783475902389ec849a52d61c47d10dcadbe6cea86a7352a2aa5be061"
+        "sha256": "707c4ef6783475902389ec849a52d61c47d10dcadbe6cea86a7352a2aa5be061",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "切回来跳亮",
+            "色温接不上",
+            "切换亮度断层"
+          ],
+          "exclude": [
+            "单镜人转头",
+            "两个角度辨认光向"
+          ]
+        }
       },
       {
         "id": "crew.lighting.flicker",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/08.flicker.md",
         "title": "异常闪变｜异常跟随哪一光区，还是整帧一起波动",
         "text": "状态：专业知识单练，实际效果待验证\n触发：常亮灯没在闪，画面却有一条条暗带、横纹、明暗抽动或色跳。\n判断：异常跟随哪一光区，还是整帧一起波动？\n做法：对照稳定参照与问题光区，标首次异常及重复规律，分开来源、记录和回放环节。\n代价与例外：没有原始连续帧不能从截图认定故障。文字方案不承诺消除实拍条纹。\n交给：摄影、单镜和审片岗收到影响区间、疑似环节及常亮对照条件。\n复核：核原始相邻帧与输出版本上必读区域是否稳定。",
-        "sha256": "0553f521a451139058e1658db0e2a768b5628d54189ca7703dbfb14229cd70b1"
+        "sha256": "0553f521a451139058e1658db0e2a768b5628d54189ca7703dbfb14229cd70b1",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "灯没闪画面闪",
+            "扫描暗带",
+            "灯光横纹"
+          ],
+          "exclude": [
+            "有意频闪",
+            "烛火跳动"
+          ]
+        }
       },
       {
         "id": "crew.lighting.moving",
         "source": "skills/verdantflare-crew-lighting/references/methods/05.time/09.moving.md",
         "title": "移动光源｜发光点移动时哪些面依次受光，影子朝哪里变化",
         "text": "状态：专业知识单练，实际效果待验证\n触发：手电、提灯跟人走或车灯经过，周围的影子没动，亮面也没换边。\n判断：发光点移动时哪些面依次受光，影子朝哪里变化？\n做法：沿既定光源路径取起中止位置，逐点连到同一受光面与遮挡物。\n代价与例外：移动亮斑也可能来自原地转灯。源位置无依据时不擅改物体轨迹。\n交给：场景、分镜和单镜岗收到光源随动参照、明暗翻面与遮挡点。\n复核：核光源相对目标换边时亮面和影子一起响应。",
-        "sha256": "371ee50dc50688636d31b84516c690ebda39d1eec07e7475d571d41d22436485"
+        "sha256": "371ee50dc50688636d31b84516c690ebda39d1eec07e7475d571d41d22436485",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "手电移动",
+            "车灯扫过",
+            "提灯跟人走"
+          ],
+          "exclude": [
+            "机位绕行",
+            "追光灯"
+          ]
+        }
       },
       {
         "id": "crew.lighting.beam",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/01.beam.md",
         "title": "光束显形｜光路在哪段空气里可见，在何处被挡住",
         "text": "状态：专业知识单练，实际效果待验证\n触发：光束灯只见地上的光斑，看不见空气里的光路或雾中的光柱。\n判断：光路在哪段空气里可见，在何处被挡住？\n做法：按光源、已有薄雾或尘埃和落点勾出可见段，保留光束边缘与背景的明度差。\n代价与例外：雾太重会抹掉远近层次。没有散射依据时可只见光斑，添加烟雾先确认场景许可。\n交给：分镜和场景岗收到光路、遮断点及应保持清楚的主体。\n复核：沿束心从出光处看到落点，核光路不穿实墙，雾外仍能分清背景。",
-        "sha256": "bc70daf4b25a4fc83bd9ba9b4fb60efbcd728fa1b81c37d80e041270619a9804"
+        "sha256": "bc70daf4b25a4fc83bd9ba9b4fb60efbcd728fa1b81c37d80e041270619a9804",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "看不见光路",
+            "空中光柱",
+            "灯束显出来"
+          ],
+          "exclude": [
+            "只要地面光斑",
+            "环境雾层"
+          ]
+        }
       },
       {
         "id": "crew.lighting.sweep",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/02.sweep.md",
         "title": "光束扫动｜光路何时经过哪个参照，在哪里停住",
         "text": "状态：专业知识单练，实际效果待验证\n触发：灯光从舞台左侧扫到右侧，光斑在移动，机位要稳。\n判断：光路何时经过哪个参照，在哪里停住？\n做法：固定灯位与场景参照，沿起点、经过点、停点写明扫动方向和节奏，标出须绕开的动作。\n代价与例外：越过眼睛或手势可能遮断表演。扫光与摄影机同时移动时先按静止背景拆开两条路径。\n交给：运镜和单镜岗拿到相对于场景的路径、避让区与停住的时刻。\n复核：对照背景固定点和光斑相对位移，核途中没有跳位、反扫或带动整个画面。",
-        "sha256": "964273633998d1613bceeb4a1913268583562c049a1096b5f7a205cfe954aeb6"
+        "sha256": "964273633998d1613bceeb4a1913268583562c049a1096b5f7a205cfe954aeb6",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "光斑扫过",
+            "扫光",
+            "灯束横移"
+          ],
+          "exclude": [
+            "追光跟人",
+            "摄影机横摇"
+          ]
+        }
       },
       {
         "id": "crew.lighting.array",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/03.array.md",
         "title": "光束排列｜各束在什么位置分开、相交或合拢",
         "text": "状态：专业知识单练，实际效果待验证\n触发：多道光柱要平行、放射或让两束交叉，画面里却糊成一片。\n判断：各束在什么位置分开、相交或合拢？\n做法：标清出光点和各自落点，以主体轮廓为参照安排束间空隙、交叉高度和前后层次。\n代价与例外：视角压缩会让分开的两束在画面重合，交叉看起来成立也未必在空间相交。\n交给：分镜和摄影岗收到主视点下可数的束组、预留暗隙与交叉位置。\n复核：核出光数、交点和落点的一一对应，换角度后查是否只是投影重合。",
-        "sha256": "cd8e6f8585b204dd5c442c83bb6cb95d135cc95bfe763b0440e785a090beb614"
+        "sha256": "cd8e6f8585b204dd5c442c83bb6cb95d135cc95bfe763b0440e785a090beb614",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "交叉光束",
+            "光柱间距",
+            "放射光排布"
+          ],
+          "exclude": [
+            "像素灯带",
+            "渐变铺色"
+          ]
+        }
       },
       {
         "id": "crew.lighting.laser",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/04.laser.md",
         "title": "激光造型｜要读到的是空中的线面，还是贴在承接面上的轮廓",
         "text": "状态：专业知识单练，实际效果待验证\n触发：激光灯要在人物身后展开扇形线条、光网或几何轮廓。\n判断：要读到的是空中的线面，还是贴在承接面上的轮廓？\n做法：先定承接条件和线条锚点，空中扇面按顶点和两侧边界展开，表面轮廓随承接面透视变化。\n代价与例外：薄雾、遮挡和视角会改变线条分离度，过密会并成一块亮面。\n交给：场景和单镜岗收到承接位置、轮廓边界、主体前后关系与必须留空处。\n复核：在代表时刻核线条是否仍可分辨、遮挡关系是否成立，换视点后图形不能粘在屏幕上。",
-        "sha256": "7c6de4f5b3b54ae07443f9f864ba563868050aa85e51ddd8129c162cab1d12aa"
+        "sha256": "7c6de4f5b3b54ae07443f9f864ba563868050aa85e51ddd8129c162cab1d12aa",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "激光线条",
+            "激光扇面",
+            "几何光网"
+          ],
+          "exclude": [
+            "普通光柱",
+            "投影图案"
+          ]
+        }
       },
       {
         "id": "crew.lighting.wash",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/05.wash.md",
         "title": "区域铺色｜目标面从中心到边缘哪里漏色、叠亮或越界",
         "text": "状态：专业知识单练，实际效果待验证\n触发：染色灯要把整面背景铺成一种颜色，前景人脸保持自然，物体保留原色。\n判断：目标面从中心到边缘哪里漏色、叠亮或越界？\n做法：固定白平衡和材质参照，分区检查中心、接缝与边缘，接平目标区并把溢色收在保护区外。\n代价与例外：有意渐层可保留。反射面会把颜色带回主体，均匀覆盖也要留出原有体积。\n交给：场景岗拿到目标范围和允许渐层，人物与商品岗拿到保护区及本色依据。\n复核：比较目标区内相同材质和边界外的参照，看有无亮带、缺口或全景一起偏色。",
-        "sha256": "873f3b4f4799654b831a9045fc1f0dd70c66bd8776d621f315feb03f79457a1a"
+        "sha256": "873f3b4f4799654b831a9045fc1f0dd70c66bd8776d621f315feb03f79457a1a",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "染色灯",
+            "背景铺色",
+            "整墙均匀打色"
+          ],
+          "exclude": [
+            "局部渐层",
+            "只改皮肤色"
+          ]
+        }
       },
       {
         "id": "crew.lighting.change",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/06.change.md",
         "title": "光色转换｜哪一路光在何时换色，哪些区域的颜色和亮度保持不变",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一区域随时间换色，如背景的灯光慢慢由蓝换到紫色，人物的脸不要变色。\n判断：哪一路光在何时换色，哪些区域的颜色和亮度保持不变？\n做法：锁定受光面与中性参照，写明起色、转折依据、过渡方式、落色和保持段。\n代价与例外：两色叠加可能出现额外亮带或中途褪色。若要求瞬间切色，核切点两侧即可。\n交给：分镜和单镜岗拿到换色触发、变化区域与落色时的保留项。\n复核：核变化前中后的同一表面和邻近不变区，检查提前跳色、亮度突变及落色回弹。",
-        "sha256": "dbf91356b14a96367a22c4b2d64eb480ad78036181bc93ae2531b5a7e3160064"
+        "sha256": "dbf91356b14a96367a22c4b2d64eb480ad78036181bc93ae2531b5a7e3160064",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "同一灯区换色",
+            "灯从蓝变紫",
+            "随时间变色"
+          ],
+          "exclude": [
+            "一面墙左右渐变",
+            "换灯亮度"
+          ]
+        }
       },
       {
         "id": "crew.lighting.pulse",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/07.pulse.md",
         "title": "频闪节奏｜哪几个时点需要亮一下，哪些区间必须持续可读",
         "text": "状态：专业知识单练，实际效果待验证\n触发：频闪灯在局部跟鼓点闪几下就停，暗段仍要看清动作。\n判断：哪几个时点需要亮一下，哪些区间必须持续可读？\n做法：标出局部亮起、回落、间隔与停止位置，保留主体稳定光和无闪替代方案。\n代价与例外：不默认使用频闪。若影响观看或缺少成片闪烁评估，交常亮或缓变备选，不判可安全播放。\n交给：剪辑与审片岗收到作用区域、触发与停止点、稳定观察窗和无闪替代版。\n复核：核每次亮暗是否对应指定事件，检查前后镜拼接、明暗反差与覆盖面积，未测不作安全结论。",
-        "sha256": "371fef4be7cecfcd902f7947642fa34a5043f501ab6d6fb18d2ea9c29cebfba2"
+        "sha256": "371fef4be7cecfcd902f7947642fa34a5043f501ab6d6fb18d2ea9c29cebfba2",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "跟鼓点闪",
+            "节拍闪光",
+            "舞台频闪"
+          ],
+          "exclude": [
+            "意外闪烁",
+            "无规律火光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.gobo",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/08.gobo.md",
         "title": "图案投光｜图案应落在哪一层表面，遇到转角与遮挡怎样变化",
         "text": "状态：专业知识单练，实际效果待验证\n触发：窗格光、叶影或水纹投影到墙上，要贴住墙，不能跟着镜头走。\n判断：图案应落在哪一层表面，遇到转角与遮挡怎样变化？\n做法：固定光源、图案与承接面，沿透视标清图案尺度、边缘软硬与被前景截断的位置。\n代价与例外：图案越醒目越可能抢走注意力。没有投射依据时保留原材质，不能把花纹误当受光。\n交给：场景、摄影和连续性岗位收到承接面、图案定位点、允许移动与必须留清的区域。\n复核：换角度与遮挡后查同一个图案锚点，核图案有无穿物、滑动或粘住画框。",
-        "sha256": "7a15153c01afe263ed21a5549e673a432fd289f319013f99aeaf4367b684d0ac"
+        "sha256": "7a15153c01afe263ed21a5549e673a432fd289f319013f99aeaf4367b684d0ac",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "窗格投影",
+            "树叶光斑",
+            "水纹映墙"
+          ],
+          "exclude": [
+            "遮罩贴图",
+            "整墙染色"
+          ]
+        }
       },
       {
         "id": "crew.lighting.follow",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/09.follow.md",
         "title": "追光跟随｜光斑中心应跟随谁的哪个身体参照",
         "text": "状态：专业知识单练，实际效果待验证\n触发：追光灯在人物停步、折返或交错后跟错人。\n判断：光斑中心应跟随谁的哪个身体参照？\n做法：固定目标身份与覆盖边缘，按停步、换向和重现位置复查中心偏移。\n代价与例外：跟随太紧可能放大细小动作。只在约定范围内留余量，保留获准的滞后。\n交给：单镜岗收到目标、跟随部位、遮挡时处理和停光点。\n复核：查人停光停、折返不越位、遮挡后仍跟原对象。",
-        "sha256": "02dbed8ec37ac9a8d96bf49906a86fb6528e9bbb128863ae0a8b32bb87367ba8"
+        "sha256": "02dbed8ec37ac9a8d96bf49906a86fb6528e9bbb128863ae0a8b32bb87367ba8",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "追光掉队",
+            "追光跟错人",
+            "人停光不停"
+          ],
+          "exclude": [
+            "预定扫光",
+            "摄影机跟拍"
+          ]
+        }
       },
       {
         "id": "crew.lighting.iris",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/10.iris.md",
         "title": "光斑收放｜光斑在受光面上应覆盖到哪一圈",
         "text": "状态：专业知识单练，实际效果待验证\n触发：光圈要从全身收至手心，中心和光路已经正确。\n判断：光斑在受光面上应覆盖到哪一圈？\n做法：固定中心与承接面，用边界参照标起止宽度及收放过程。\n代价与例外：缩小时可能切掉重要动作或改变亮度。亮度、边缘软硬按原意另核。\n交给：关键帧和单镜岗收到中心、起止范围、过渡与必留边缘。\n复核：核光斑边缘相对场景移动，中心、机位和受光物比例不动。",
-        "sha256": "9be788b49583c351dcd03bd30b56795ba2b2c209afd1ddcc36bed1f6a9b5f728"
+        "sha256": "9be788b49583c351dcd03bd30b56795ba2b2c209afd1ddcc36bed1f6a9b5f728",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "光斑缩小",
+            "光圈收紧",
+            "光斑变大"
+          ],
+          "exclude": [
+            "相机光圈",
+            "镜头推近"
+          ]
+        }
       },
       {
         "id": "crew.lighting.cut",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/11.cut.md",
         "title": "切光边界｜哪几条明暗边要贴合场景轮廓",
         "text": "状态：专业知识单练，实际效果待验证\n触发：边界要紧贴门边或桌沿，把光切成一条窄缝或一块梯形。\n判断：哪几条明暗边要贴合场景轮廓？\n做法：以受光面的交点逐边定切口，标出亮侧、避让侧与边缘过渡。\n代价与例外：切口过硬可能破坏自然动机。多平面有视差，不能要求所有面都同样贴边。\n交给：场景与分镜岗收到切口锚点、受光侧和允许的软边宽度。\n复核：核每一条边与实物接缝相合，换机位后仍贴着同一面。",
-        "sha256": "d4ef8f300ee8e47bc74729302fa84a0d539feb4bed187cddb2060f222506a92d"
+        "sha256": "d4ef8f300ee8e47bc74729302fa84a0d539feb4bed187cddb2060f222506a92d",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "切出窄缝",
+            "光斑边界",
+            "遮扉切光"
+          ],
+          "exclude": [
+            "剪切动作",
+            "影子大小"
+          ]
+        }
       },
       {
         "id": "crew.lighting.chase",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/12.chase.md",
         "title": "分区追逐｜哪几个固定发光区按什么次序接力",
         "text": "状态：专业知识单练，实际效果待验证\n触发：跑马灯或像素灯带要分段依次亮起，次序却乱了。\n判断：哪几个固定发光区按什么次序接力？\n做法：编号固定分区，标起区、传递次序、前区保留状态和停止条件。\n代价与例外：分区过密会混成整体闪动。不能确认观看条件时改为常亮分区或缓变。\n交给：单镜和剪辑岗收到区号、传递方向、是否留亮及停止状态。\n复核：查每区位置不移、没有跳区或误循环，切后沿用同一进度。",
-        "sha256": "387a676e6f6c74441950c838c9c9b503f8083ddaec5c93ce7f2c757a24fb15e5"
+        "sha256": "387a676e6f6c74441950c838c9c9b503f8083ddaec5c93ce7f2c757a24fb15e5",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "跑马灯",
+            "灯带逐段亮",
+            "依次点亮"
+          ],
+          "exclude": [
+            "一束光扫过",
+            "全场同闪"
+          ]
+        }
       },
       {
         "id": "crew.lighting.spin",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/13.spin.md",
         "title": "图案运动｜纹样内部哪一点相对投射边框怎样运动",
         "text": "状态：专业知识单练，实际效果待验证\n触发：投影外框或灯斑不动，里面的花纹要慢慢转动或随水波流动。\n判断：纹样内部哪一点相对投射边框怎样运动？\n做法：分开标记外框锚点与内部纹路，给出内部转向、流向和停点。\n代价与例外：纹样移动过强会抢动作。没有运动依据时保持静态，保留承接面的纹理。\n交给：单镜岗收到图案运动参照、边框约束和允许变化的区间。\n复核：核外框与表面关系不变，内部纹样依指定方向经过参照点。",
-        "sha256": "95ed7a2e5fbe3bbd8fc27d1b03d37168ce72337be2066009c152134a4abf4c63"
+        "sha256": "95ed7a2e5fbe3bbd8fc27d1b03d37168ce72337be2066009c152134a4abf4c63",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "光斑内转动",
+            "花纹旋转",
+            "图案在动"
+          ],
+          "exclude": [
+            "整个光斑平移",
+            "转动摄影机"
+          ]
+        }
       },
       {
         "id": "crew.lighting.response",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/14.response.md",
         "title": "同步受光｜哪块表面应与可见光源的变化同步",
         "text": "状态：专业知识单练，实际效果待验证\n触发：电视、屏幕或指示灯亮了，旁边的脸上或物体没有跟着亮。\n判断：哪块表面应与可见光源的变化同步？\n做法：找出照得到的面，按原光源事件对齐受光起落和遮断，留一处不响应的参照。\n代价与例外：小灯未必足以改变整张脸。无照明依据时保留微弱反射或无响应。\n交给：单镜岗收到来源事件、响应部位和不受影响的区域。\n复核：核变光与事件对齐、强弱有远近，挡住处没有同步泛亮。",
-        "sha256": "d7668f1b9ad28402af35a7a028b4123e0026173677c178397c64ecc662e06fde"
+        "sha256": "d7668f1b9ad28402af35a7a028b4123e0026173677c178397c64ecc662e06fde",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "屏幕亮脸没亮",
+            "邻近物体没受光",
+            "亮屏不照人"
+          ],
+          "exclude": [
+            "屏幕内容替换",
+            "灯泡曝光"
+          ]
+        }
       },
       {
         "id": "crew.lighting.variance",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/15.variance.md",
         "title": "不规则起伏｜持续存在的光应在多大范围内自然起伏",
         "text": "状态：专业知识单练，实际效果待验证\n触发：烛光、火光或树隙碎光像节拍器一样反复跳亮。\n判断：持续存在的光应在多大范围内自然起伏？\n做法：固定底光与来源，只给受影响的小范围非等距、幅度受限的明暗波动。\n代价与例外：扰动过强会像故障。无明确需要或未核观看风险时保留稳定或缓变方案。\n交给：单镜岗收到稳定下限、局部起伏范围和不随动的参照物。\n复核：核相邻起伏不机械重复，最暗时动作仍可读，静止处不跳。",
-        "sha256": "1302c954ee571a79831cc4214619ed8d89f3ca58b34902bedf852fb6990ea7d6"
+        "sha256": "1302c954ee571a79831cc4214619ed8d89f3ca58b34902bedf852fb6990ea7d6",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "火光不自然",
+            "烛光太规律",
+            "不规则闪动"
+          ],
+          "exclude": [
+            "音乐节拍频闪",
+            "灯光横纹"
+          ]
+        }
       },
       {
         "id": "crew.lighting.fluor",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/16.fluor.md",
         "title": "荧光显色｜哪种已确认的材料在激发光下应出现独有的可见色",
         "text": "状态：专业知识单练，实际效果待验证\n触发：黑光场景中指定材料要显出图案，普通衣料却一起泛亮。\n判断：哪种已确认的材料在激发光下应出现独有的可见色？\n做法：对照材料清单和常态样，只给指定区域增加与激发状态相符的发光表现。\n代价与例外：材质反应未知时先索取样图。不得假设所有白色都会发光，不提供现场照射参数。\n交给：美术与单镜岗收到指定材质的范围、常态和激发态的可见差别。\n复核：核受光材料有选择地显色，关闭后回到已知常态，其他表面不自发亮。",
-        "sha256": "4de1153b2909b21615e5b9d1ee0e8bb5350e4c845c3b84c71f135ea890b2b62f"
+        "sha256": "4de1153b2909b21615e5b9d1ee0e8bb5350e4c845c3b84c71f135ea890b2b62f",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "黑光",
+            "荧光图案",
+            "发光材料显色"
+          ],
+          "exclude": [
+            "整面染色",
+            "主光偏蓝"
+          ]
+        }
       },
       {
         "id": "crew.lighting.gradient",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/17.gradient.md",
         "title": "空间渐色｜同一时刻两色应在哪里相交，沿哪一方向过渡",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一面背景要由一种颜色渐变到另一种，接缝却有白带或脏色。\n判断：同一时刻两色应在哪里相交，沿哪一方向过渡？\n做法：在受光面上定起色、交会区与末色，分别检查颜色和亮度的空间过渡。\n代价与例外：叠加可能抬高交界亮度或冲淡颜色。指定硬分色时保留清晰分界。\n交给：分镜和风格岗收到渐变轴、交界参照及前景保护区。\n复核：在同一时刻沿轴取三处，核顺序、接缝和曝光，移镜后仍贴合场景。",
-        "sha256": "697cc976f42513e7bfaf5a435360aefc74d36916acc9d9ee6952edd697464433"
+        "sha256": "697cc976f42513e7bfaf5a435360aefc74d36916acc9d9ee6952edd697464433",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "墙面渐变",
+            "色带断层",
+            "空间颜色过渡"
+          ],
+          "exclude": [
+            "随时间换色",
+            "亮度渐变"
+          ]
+        }
       },
       {
         "id": "crew.lighting.haze",
         "source": "skills/verdantflare-crew-lighting/references/methods/06.effects/18.haze.md",
         "title": "雾层分离｜已有空气介质应在哪个纵深显亮，哪一层需保留反差",
         "text": "状态：专业知识单练，实际效果待验证\n触发：近处和远处被晨雾、尘雾糊成同一层灰，主体轮廓也丢了。\n判断：已有空气介质应在哪个纵深显亮，哪一层需保留反差？\n做法：以近中远轮廓为参照，限制照向镜前雾层的光，留出有纵深的亮雾区。\n代价与例外：前雾过亮会吞掉主体。没有雾的依据不增加雾，不借机改变天气和能见度设定。\n交给：场景与摄影岗收到亮雾的深度范围和不可丢失的轮廓。\n复核：核三层对比关系、主体边线和遮挡，确认雾未贴住画框。",
-        "sha256": "66b835e43b6cfdcd44239a3cfd4dafaf690ed3a67398311c61cf849cf3465c42"
+        "sha256": "66b835e43b6cfdcd44239a3cfd4dafaf690ed3a67398311c61cf849cf3465c42",
+        "retrieval": {
+          "entry": "01.light-plan.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "雾里没层次",
+            "雾里分不出远近",
+            "晨雾分层"
+          ],
+          "exclude": [
+            "焦点模糊",
+            "镜头眩光"
+          ]
+        }
       },
       {
         "title": "门口与工作面的视觉层次",
@@ -6401,12 +8155,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-magimotion/references/01.motion.entrypoint.md",
-        "text": "**镜头交接。** 以原舞版本、连续可用段和成员映射交白模对照，标镜号、源时码、支撑与首尾偏差。",
-        "sha256": "0a1bb462c7b96f186f01934409095ef9f7139331af43f880316aa47b3fdc3939"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-magimotion/references/01.motion.entrypoint.md",
         "text": "**指定单练。** 仅点名本实验后，核一处镜头偏差或真人映射。按需选题并核对反例。以下只供文字练习，正式交付沿用原流程。",
         "sha256": "bc6a3899d92ba9b035aa0e9277197a366696d99f3595d4e254845585318cf0c5"
       },
@@ -6475,12 +8223,6 @@
         "source": "skills/verdantflare-crew-magimotion/references/02.live.entrypoint.md",
         "text": "输入定长白模、原舞、成员与镜头对应表、四张匹配造型的全身照和舞台说明。输出试拍方案或已授权的回片、同步对比和偏差记录。",
         "sha256": "d92e0c7919626237387c5e57f52b0bf19a3698e51cb071f836ad6757baacbdfb"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-magimotion/references/02.live.entrypoint.md",
-        "text": "**镜头交接。** 核白模通过区间、原舞、成员造型版和舞台引用，交真人输入对应表与获准的试拍范围。",
-        "sha256": "1fe9cf4d44b1ab9bd3ddd4b9547d66d229df0d8ed52ee9f67850e0efa6c8d08a"
       },
       {
         "title": "岗位方法",
@@ -7148,12 +8890,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-props/references/01.design-props.entrypoint.md",
-        "text": "**镜头交接。** 按同版实物参考和动作先后，交道具引用、朝向、持用手和入拍出拍状态。",
-        "sha256": "86582daf105e1c8a3d9fa40e0d31d9432f925673726cb4d3236de0e67829ea69"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-props/references/01.design-props.entrypoint.md",
         "text": "**指定单练。** 以同一实例交使用前后的可见状态。按需选题并核对反例。以下只供文字练习，正式交付沿用原流程。",
         "sha256": "3cde1837f1f791a88b41584f8faa1e6180b5805f02cb5b0031b30ea97c26307e"
       },
@@ -7651,12 +9387,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-set/references/02.blindspot-and-look.entrypoint.md",
-        "text": "**镜头交接。** 据已定白模、机位路径和缺面清单，交新露区域的场景引用和可见范围。",
-        "sha256": "c611b95e2183b057166eb6590dc5e42ffe634620aa9456173d590e87b59a50ce"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-set/references/02.blindspot-and-look.entrypoint.md",
         "text": "**指定单练。** 沿同一空间基准，交一处位置关系与复测办法。只描述现象时，先选下列题名，核对触发与反例。以下只供文字练习，正式交付沿用原流程。",
         "sha256": "1114080630d25a4974d6fb8e171c4bfb15fca7d6863fd162c9f1d4e15d5d5ec5"
       },
@@ -7755,147 +9485,430 @@
         "source": "skills/verdantflare-crew-set/references/methods/01.scale/01.unit.md",
         "title": "尺度参照｜拿哪个有已知尺寸的物体来比大小，才能核定场景与人物的比例",
         "text": "状态：专业知识单练，实际效果待验证\n触发：门窗看起来特别小、人显得过大，场景像玩具。\n判断：拿哪个有已知尺寸的物体来比大小，才能核定场景与人物的比例？\n做法：选有可靠尺寸和落地点的参照，统一单位后用第二个独立距离复核。\n代价与例外：门窗和家具没有统一尺寸，只有图片时可先交相对大小。\n交给：给摄影与美术交一个基准物、可测关系和未定尺寸。\n复核：用同一比例反算另一物件，注明视角和深度是否允许比较。",
-        "sha256": "138da237c9ba7ed87c337db406b174c258810f0e7bb1066aae8578f9569d65d6"
+        "sha256": "138da237c9ba7ed87c337db406b174c258810f0e7bb1066aae8578f9569d65d6",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "房间像玩具",
+            "门窗比例不对",
+            "比例尺",
+            "尺寸参照"
+          ],
+          "exclude": [
+            "演员跨镜变高",
+            "镜头透视"
+          ]
+        }
       },
       {
         "id": "crew.set.ground",
         "source": "skills/verdantflare-crew-set/references/methods/01.scale/02.ground.md",
         "title": "地面标高｜人和物各自以哪一层为地面",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两处站位看似相邻却高低不对。\n判断：人和物各自以哪一层为地面？\n做法：选统一零点，逐处记录地面高度和台阶方向，分开局部高度与全场高度。\n代价与例外：斜坡和船板有连续起伏，不能用单一平面代替。\n交给：给摄影与美术交一个基准物、可测关系和未定尺寸。\n复核：从两个方向走同一路，起终标高差应当互为相反数。",
-        "sha256": "6530ba921f7734d911ff111ad23596245273e47dcc112ee138b646425c55d292"
+        "sha256": "6530ba921f7734d911ff111ad23596245273e47dcc112ee138b646425c55d292",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "地面高差",
+            "台阶落差",
+            "站位高低",
+            "地坪高度"
+          ],
+          "exclude": [
+            "眼平机位",
+            "物体悬空"
+          ]
+        }
       },
       {
         "id": "crew.set.origin",
         "source": "skills/verdantflare-crew-set/references/methods/01.scale/03.origin.md",
         "title": "空间原点｜位置和方向从哪里开始计算",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两份布局尺寸接近却叠不到一起。\n判断：位置和方向从哪里开始计算？\n做法：指定固定原点、两个不共线的方向参照与向上方向，统一坐标和单位。\n代价与例外：若一侧资料只给相对位置，保留未知朝向。\n交给：给摄影与美术交一个基准物、可测关系和未定尺寸。\n复核：用未参与对齐的第三处固定点检查平移、旋转和镜像。",
-        "sha256": "d6f9a768e7d92aa184fc33f459719949106ab799a1a40070946043e1978fdc89"
+        "sha256": "d6f9a768e7d92aa184fc33f459719949106ab799a1a40070946043e1978fdc89",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "坐标对不上",
+            "对齐基准点",
+            "布局叠不齐"
+          ],
+          "exclude": [
+            "时间码起点",
+            "只换视角"
+          ]
+        }
       },
       {
         "id": "crew.set.depth",
         "source": "skills/verdantflare-crew-set/references/methods/01.scale/04.depth.md",
         "title": "纵深层次｜哪一组空间关系能让人读出远近",
         "text": "状态：专业知识单练，实际效果待验证\n触发：景物挤在一张平面上，前后难辨。\n判断：哪一组空间关系能让人读出远近？\n做法：给近中远层各选能说明距离的遮挡、尺度或落地关系，让主体所在层可辨。\n代价与例外：长焦或平面风格可以压缩纵深，仍要保留必要路线。\n交给：给摄影与美术交一个基准物、可测关系和未定尺寸。\n复核：稍换视点，检查前后遮挡次序是否符合实际布局。",
-        "sha256": "9c79f6ac15f1baa258ff94b3e3916e4d42ff91788276cd9e128d297af1554851"
+        "sha256": "9c79f6ac15f1baa258ff94b3e3916e4d42ff91788276cd9e128d297af1554851",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "前后挤成一层",
+            "空间太平",
+            "远近距离"
+          ],
+          "exclude": [
+            "雾气糊在一起",
+            "背景虚化"
+          ]
+        }
       },
       {
         "id": "crew.set.adjacent",
         "source": "skills/verdantflare-crew-set/references/methods/01.scale/05.adjacent.md",
         "title": "区域邻接｜哪些区域真正相通，哪些只在画面里靠得近",
         "text": "状态：专业知识单练，实际效果待验证\n触发：从一处离开后不清楚能到哪里。\n判断：哪些区域真正相通，哪些只在画面里靠得近？\n做法：以固定墙体和可用开口列出相邻空间的直接连接及通行条件。\n代价与例外：单向门、临时封闭和剧情锁闭会改变可达性。\n交给：给摄影与美术交一个基准物、可测关系和未定尺寸。\n复核：从任一目的地反走一遍，看是否要穿过实体或未交代的门。",
-        "sha256": "2dd3457862f27bf481acb937eeae5b3504ecaca130089acdee099261ee0e5a5a"
+        "sha256": "2dd3457862f27bf481acb937eeae5b3504ecaca130089acdee099261ee0e5a5a",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "房间怎么连",
+            "房间相通",
+            "从哪通往哪里",
+            "中间经过哪里"
+          ],
+          "exclude": [
+            "通道宽度",
+            "真实步速"
+          ]
+        }
       },
       {
         "id": "crew.set.clearance",
         "source": "skills/verdantflare-crew-set/references/methods/02.path/01.clearance.md",
         "title": "通行净宽｜路线最窄处能否容纳实际通过的外轮廓",
         "text": "状态：专业知识单练，实际效果待验证\n触发：人物能穿过但带着东西就会撞上。\n判断：路线最窄处能否容纳实际通过的外轮廓？\n做法：在行进方向的横截面比较有效净宽与人、携物及已定余量的总宽。\n代价与例外：侧身可缩小投影宽度，同时会改变持物方向和动作时长。\n交给：给表演及运镜交行动路径、必要净空与发生阻挡的位置。\n复核：沿整条路线找最小净空，核肩高和持物高度是否遇到不同障碍。",
-        "sha256": "1b0bb756e2343f53c3195442665c0689f6030ebb0d3b7a8d38931843d5c66653"
+        "sha256": "1b0bb756e2343f53c3195442665c0689f6030ebb0d3b7a8d38931843d5c66653",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "并排通行",
+            "能过两个人",
+            "通道最窄处",
+            "净空宽度"
+          ],
+          "exclude": [
+            "门扇扫过",
+            "转角卡住"
+          ]
+        }
       },
       {
         "id": "crew.set.swing",
         "source": "skills/verdantflare-crew-set/references/methods/02.path/02.swing.md",
         "title": "门扇开合｜门往哪侧开，开启过程中扫过哪些位置",
         "text": "状态：专业知识单练，实际效果待验证\n触发：开门后撞人或挡住原定退路。\n判断：门往哪侧开，开启过程中扫过哪些位置？\n做法：以合页为固定边描出门扇扫过的区域，再与站位、把手和邻近物比较。\n代价与例外：推拉门沿轨道移动，需改查门袋与剩余净宽。\n交给：给表演及运镜交行动路径、必要净空与发生阻挡的位置。\n复核：核关闭、半开和到位三处，检查人能否接近并退出。",
-        "sha256": "9270194c5114915aa107654d5115d9484b4b39d83039080c0d13dd2574aa5ab6"
+        "sha256": "9270194c5114915aa107654d5115d9484b4b39d83039080c0d13dd2574aa5ab6",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "开门会撞",
+            "柜门打开",
+            "开合范围",
+            "门扇挡路"
+          ],
+          "exclude": [
+            "通道本身太窄",
+            "接镜门开度"
+          ]
+        }
       },
       {
         "id": "crew.set.turn",
         "source": "skills/verdantflare-crew-set/references/methods/02.path/03.turn.md",
         "title": "转身余量｜转向过程中物体最远端会扫到哪里",
         "text": "状态：专业知识单练，实际效果待验证\n触发：入口够宽但转弯处卡住。\n判断：转向过程中物体最远端会扫到哪里？\n做法：以实际手位或转轴带动完整外轮廓，检查转角中段的最大外伸。\n代价与例外：可改变转轴时应重算移动轨迹，不能沿用原结果。\n交给：给表演及运镜交行动路径、必要净空与发生阻挡的位置。\n复核：比较起向、斜向与终向的四角净距，查有无更紧的位置。",
-        "sha256": "792667ff3d9a53ccb1d4c4857b98262c5c9c24126658062459d6449fb8af617b"
+        "sha256": "792667ff3d9a53ccb1d4c4857b98262c5c9c24126658062459d6449fb8af617b",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "拐弯卡住",
+            "转角过不去",
+            "掉头空间"
+          ],
+          "exclude": [
+            "角色原地转脸",
+            "直道太窄"
+          ]
+        }
       },
       {
         "id": "crew.set.position",
         "source": "skills/verdantflare-crew-set/references/methods/02.path/04.position.md",
         "title": "相对站位｜怎样把站位写成换机位仍能复摆的关系",
         "text": "状态：专业知识单练，实际效果待验证\n触发：换镜后两人离得忽远忽近。\n判断：怎样把站位写成换机位仍能复摆的关系？\n做法：用地面固定点记人物脚位和朝向，再补两人间距及站位变化时机。\n代价与例外：表演允许游移时交可活动范围，不锁死每一步。\n交给：给表演及运镜交行动路径、必要净空与发生阻挡的位置。\n复核：移去摄影机标记后仍能复摆，核是否够得到约定对象。",
-        "sha256": "f205685982b387702fb0d57a89ede34041c9fb6fd35d187f47d16550c6a1eefa"
+        "sha256": "f205685982b387702fb0d57a89ede34041c9fb6fd35d187f47d16550c6a1eefa",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "两人间距",
+            "谁靠近窗",
+            "左右站位",
+            "相对位置"
+          ],
+          "exclude": [
+            "演员站姿",
+            "切后跳轴"
+          ]
+        }
       },
       {
         "id": "crew.set.cross",
         "source": "skills/verdantflare-crew-set/references/methods/02.path/05.cross.md",
         "title": "交错通路｜两条路线在什么时刻争用同一块空间",
         "text": "状态：专业知识单练，实际效果待验证\n触发：两人相向而行或演员与机位交错，担心在窄处相撞。\n判断：两条路线在什么时刻争用同一块空间？\n做法：把各自的占地范围和通过时段叠到交叉区域，区分先后经过与同时占用。\n代价与例外：镜头投影重叠不等于实体碰撞，还需核高度和深度。\n交给：给表演及运镜交行动路径、必要净空与发生阻挡的位置。\n复核：查最早进入和最晚离开，核有无等待或避让位置。",
-        "sha256": "012e5a180f2aa2fd5613572c62f74e00d60ebf45943d3282db97ecdd650c0cff"
+        "sha256": "012e5a180f2aa2fd5613572c62f74e00d60ebf45943d3282db97ecdd650c0cff",
+        "retrieval": {
+          "entry": "01.spatial-whitebox.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "迎面交错",
+            "相向通行",
+            "机位与人撞上",
+            "交会让路"
+          ],
+          "exclude": [
+            "两人并排行走",
+            "画面遮住动作"
+          ]
+        }
       },
       {
         "id": "crew.set.occlusion",
         "source": "skills/verdantflare-crew-set/references/methods/03.view/01.occlusion.md",
         "title": "遮挡判断｜从指定眼高到目标的视线被哪里截断",
         "text": "状态：专业知识单练，实际效果待验证\n触发：俯视有空隙，实际却看不清动作。\n判断：从指定眼高到目标的视线被哪里截断？\n做法：连观察点与目标边界，在经过障碍的位置对照高度，分出全挡和局部遮挡。\n代价与例外：半透明或反射物还须查材质，几何可见不能保证画面可读。\n交给：给摄影与分镜标出哪一面能见、何时被挡和待补视点。\n复核：分别核目标上缘、下缘和关键动作点，不能只测中心。",
-        "sha256": "790b90a43917f62878d67f891bb9ade87213fe8b1b0f8e1e9aff516c41f3be64"
+        "sha256": "790b90a43917f62878d67f891bb9ade87213fe8b1b0f8e1e9aff516c41f3be64",
+        "retrieval": {
+          "entry": "02.blindspot-and-look.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "视线被挡",
+            "机位看不到",
+            "从这个高度能看见吗"
+          ],
+          "exclude": [
+            "缺少背面参考",
+            "后期遮罩"
+          ]
+        }
       },
       {
         "id": "crew.set.reverse",
         "source": "skills/verdantflare-crew-set/references/methods/03.view/02.reverse.md",
         "title": "反向还原｜按同一布局从反面应当看见哪面墙和哪个开口",
         "text": "状态：专业知识单练，实际效果待验证\n触发：从对面回头看，门窗跑到另一侧，正拍和反拍像两个不同的房间。\n判断：按同一布局从反面应当看见哪面墙和哪个开口？\n做法：固定门窗、家具和人物的世界位置，在同一平面上反向追到可见背景。\n代价与例外：反打可能看不到原地标，改用能跨视角定位的第二个结构。\n交给：给摄影与分镜标出哪一面能见、何时被挡和待补视点。\n复核：从两端核同一结构的相邻关系和被遮住的部分。",
-        "sha256": "59539e9090427401c7c9de14b3c06957a02ec4c39503e20ab13a699587d8fbd3"
+        "sha256": "59539e9090427401c7c9de14b3c06957a02ec4c39503e20ab13a699587d8fbd3",
+        "retrieval": {
+          "entry": "02.blindspot-and-look.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "反过来拍",
+            "反打看门窗",
+            "回头看布局",
+            "门窗左右反了"
+          ],
+          "exclude": [
+            "反打灯光",
+            "没有背面依据"
+          ]
+        }
       },
       {
         "id": "crew.set.blind",
         "source": "skills/verdantflare-crew-set/references/methods/03.view/03.blind.md",
         "title": "盲区定位｜缺的是哪块表面的哪种观察角度",
         "text": "状态：专业知识单练，实际效果待验证\n触发：现有视图很多却始终看不到目标表面。\n判断：缺的是哪块表面的哪种观察角度？\n做法：按目标面标记已看清、斜掠、遮挡和未覆盖区域，优先找能补足缺口的视点。\n代价与例外：不参与本镜表达的未知背面可先保留，不扩成全场重建。\n交给：给摄影与分镜标出哪一面能见、何时被挡和待补视点。\n复核：用另一视点核缺口能否真实露出，区分有效覆盖与重复拍到。",
-        "sha256": "132140786971f62a14eff41940d635d706b8de816e19ef25faaa653f23facefe"
+        "sha256": "132140786971f62a14eff41940d635d706b8de816e19ef25faaa653f23facefe",
+        "retrieval": {
+          "entry": "02.blindspot-and-look.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "哪一面没拍到",
+            "缺背面",
+            "照片覆盖不全",
+            "反面缺图",
+            "视角没覆盖"
+          ],
+          "exclude": [
+            "已知布局还原",
+            "一时被挡"
+          ]
+        }
       },
       {
         "id": "crew.set.surface",
         "source": "skills/verdantflare-crew-set/references/methods/03.view/04.surface.md",
         "title": "外观对齐｜哪些差别来自材质，哪些只在特定照明下出现",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一个空间的几张参考图材质对不上。\n判断：哪些差别来自材质，哪些只在特定照明下出现？\n做法：以固定几何接缝对准同一表面，比较纹理走向、重复尺度和高光移动。\n代价与例外：透明、镜面与投影必须另查来源，不把倒影刻成固定纹理。\n交给：给摄影与分镜标出哪一面能见、何时被挡和待补视点。\n复核：视点改变后纹理应随表面保持，高光可因角度变化而移动。",
-        "sha256": "74cfcce71ccc216611f3c8adf9c54614b0fb4e68c46ffa330b051dd817be0349"
+        "sha256": "74cfcce71ccc216611f3c8adf9c54614b0fb4e68c46ffa330b051dd817be0349",
+        "retrieval": {
+          "entry": "02.blindspot-and-look.entrypoint.md",
+          "stage": "frame",
+          "aliases": [
+            "同一面墙颜色不同",
+            "多张图材质不一致",
+            "外观参照"
+          ],
+          "exclude": [
+            "写实层换光失真",
+            "临时受光"
+          ]
+        }
       },
       {
         "id": "crew.set.pose",
         "source": "skills/verdantflare-crew-set/references/methods/04.proof/01.pose.md",
         "title": "机位对应｜两份视图究竟是不是从同一位置观看",
         "text": "状态：专业知识单练，实际效果待验证\n触发：叠图的近景和远景朝不同方向偏移。\n判断：两份视图究竟是不是从同一位置观看？\n做法：先核坐标系、单位及变换方向，再对同一视口比较近远两组固定点。\n代价与例外：裁切和镜头畸变会改变边界，缺少视口记录先标不可比。\n交给：给重建与连续性岗位交对照基准、差异位置和不能据此判定的部分。\n复核：换用未参加对齐的另一点，看两层是否仍落在同一边。",
-        "sha256": "030b7557ab578b2412a8c4f769b028b1cc1df3d11ab695e1639cf1bba674dde2"
+        "sha256": "030b7557ab578b2412a8c4f769b028b1cc1df3d11ab695e1639cf1bba674dde2",
+        "retrieval": {
+          "entry": "03.world-reconstruct.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "相机外参对齐",
+            "机位反求",
+            "远近反向滑动"
+          ],
+          "exclude": [
+            "人物姿态",
+            "原点偏移"
+          ]
+        }
       },
       {
         "id": "crew.set.residual",
         "source": "skills/verdantflare-crew-set/references/methods/04.proof/02.residual.md",
         "title": "深度复核｜偏离集中在哪个深度层",
         "text": "状态：专业知识单练，实际效果待验证\n触发：正面轮廓吻合但横移后前后关系错位。\n判断：偏离集中在哪个深度层？\n做法：保持两机位标定不变，按近中远列出同一组特征的相对位移，找出异常层。\n代价与例外：纯转动不足以提供平移视差，先保留深度未知。\n交给：给重建与连续性岗位交对照基准、差异位置和不能据此判定的部分。\n复核：换一段有横向位移的视角，验证偏差是否仍跟着该层。",
-        "sha256": "7becb8ccc3cb67177939e22931092c504573da4491506c9e9b9f2e6a7509ecb7"
+        "sha256": "7becb8ccc3cb67177939e22931092c504573da4491506c9e9b9f2e6a7509ecb7",
+        "retrieval": {
+          "entry": "03.world-reconstruct.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "换角度后错层",
+            "横移视差",
+            "深度偏差"
+          ],
+          "exclude": [
+            "色差",
+            "留出视点"
+          ]
+        }
       },
       {
         "id": "crew.set.holdout",
         "source": "skills/verdantflare-crew-set/references/methods/04.proof/03.holdout.md",
         "title": "留出视点｜这张对照图是否真正独立于制作输入",
         "text": "状态：专业知识单练，实际效果待验证\n触发：训练视角很像却不知未见角度表现如何。\n判断：这张对照图是否真正独立于制作输入？\n做法：先冻结视点、帧来源和派生关系，把留出内容与近重复图从制作输入隔开。\n代价与例外：素材太少可报告覆盖不足，不能借用制作输入冒充独立复核。\n交给：给重建与连续性岗位交对照基准、差异位置和不能据此判定的部分。\n复核：反查该帧和派生图是否出现在拟合、调参或挑选依据里。",
-        "sha256": "b6efa8b0829b2734a041bab64e66fd31d47131922d4d80f1ca10775aa607c887"
+        "sha256": "b6efa8b0829b2734a041bab64e66fd31d47131922d4d80f1ca10775aa607c887",
+        "retrieval": {
+          "entry": "03.world-reconstruct.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "没参与重建的角度",
+            "新视角检验",
+            "留出相机"
+          ],
+          "exclude": [
+            "训练视角对齐",
+            "补拍一张"
+          ]
+        }
       },
       {
         "id": "crew.set.retain",
         "source": "skills/verdantflare-crew-set/references/methods/04.proof/04.retain.md",
         "title": "替换保留｜修改前后哪几个关系必须保持",
         "text": "状态：专业知识单练，实际效果待验证\n触发：局部换件后原有空间关系也发生了变化。\n判断：修改前后哪几个关系必须保持？\n做法：锁定原修订和周围不动点，只列允许变化的部件与接口，比较新旧轮廓占位。\n代价与例外：新件超出原有包络时先报冲突，需要改布局另交导演决定。\n交给：给重建与连续性岗位交对照基准、差异位置和不能据此判定的部分。\n复核：从原来能暴露穿插的角度复核连接和通行余量。",
-        "sha256": "86d2ffd4f386b0b5159905b5bd478f12a5d6f6ba0189d4bdad2fb88c01df35b5"
+        "sha256": "86d2ffd4f386b0b5159905b5bd478f12a5d6f6ba0189d4bdad2fb88c01df35b5",
+        "retrieval": {
+          "entry": "03.world-reconstruct.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "替换后布局变了",
+            "换件不动空间",
+            "只替一个部件"
+          ],
+          "exclude": [
+            "整体重建",
+            "换镜头"
+          ]
+        }
       },
       {
         "id": "crew.set.contact",
         "source": "skills/verdantflare-crew-set/references/methods/05.runtime/01.contact.md",
         "title": "动态接地｜承重点应随哪一个表面变化",
         "text": "状态：专业知识单练，实际效果待验证\n触发：可动物体悬空、陷地或被错误表面托住。\n判断：承重点应随哪一个表面变化？\n做法：沿路径标出真实承载面和接触点，分段核高度与坡度变化。\n代价与例外：腾空动作允许暂时离地，需标出起落依据。\n交给：给片场与后期交分层对象、对照条件和需复查的接触面。\n复核：复查进入、跨越和离开高差时各接触点的间隙。",
-        "sha256": "daeedbce9378cbd8ba5c154de1e7fa75ced31dc74cdd38f94632d45aba45765a"
+        "sha256": "daeedbce9378cbd8ba5c154de1e7fa75ced31dc74cdd38f94632d45aba45765a",
+        "retrieval": {
+          "entry": "04.aaa-world-production.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "几何穿地",
+            "模型悬空",
+            "碰撞面不对"
+          ],
+          "exclude": [
+            "只有阴影缺失",
+            "后期贴补"
+          ]
+        }
       },
       {
         "id": "crew.set.layers",
         "source": "skills/verdantflare-crew-set/references/methods/05.runtime/02.layers.md",
         "title": "动静分离｜哪里应留在静态底层，哪里随主体走",
         "text": "状态：专业知识单练，实际效果待验证\n触发：物体移动后原位置还留着一份。\n判断：哪里应留在静态底层，哪里随主体走？\n做法：把可动物件和依附细节单列，指出移开后需要还原的遮挡面与残影。\n代价与例外：没有被遮面的依据时保留待补，不虚构为已复原。\n交给：给片场与后期交分层对象、对照条件和需复查的接触面。\n复核：在原位、移开以及回位三态核数量、露底和阴影。",
-        "sha256": "bd48889c8868c8eb3fed910f21a731eb2b934dfe76335dc871918be298c9ec52"
+        "sha256": "bd48889c8868c8eb3fed910f21a731eb2b934dfe76335dc871918be298c9ec52",
+        "retrieval": {
+          "entry": "04.aaa-world-production.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "动态物件重影",
+            "移走后原位还有一份",
+            "分离可动物"
+          ],
+          "exclude": [
+            "剪辑拖影",
+            "残留阴影"
+          ]
+        }
       },
       {
         "id": "crew.set.finish",
         "source": "skills/verdantflare-crew-set/references/methods/05.runtime/03.finish.md",
         "title": "材质还原｜问题来自纹理底色、反射还是烘进表面的光影",
         "text": "状态：专业知识单练，实际效果待验证\n触发：写实参照和可编辑层的材质在换光后差异明显。\n判断：问题来自纹理底色、反射还是烘进表面的光影？\n做法：固定机位和几何，先同光对比，再只改光向，分开标记随光变化和不变的区域。\n代价与例外：粗糙度判断受曝光影响，只有单张照片时注明推测。\n交给：给片场与后期交分层对象、对照条件和需复查的接触面。\n复核：同一接缝两边的纹理应随物体稳定，高光变化应有光源或视角依据。",
-        "sha256": "a264b03380d99dc913a7e7f9dc611d49c675aba8f6913fff19693a3983a09cf4"
+        "sha256": "a264b03380d99dc913a7e7f9dc611d49c675aba8f6913fff19693a3983a09cf4",
+        "retrieval": {
+          "entry": "04.aaa-world-production.entrypoint.md",
+          "stage": null,
+          "aliases": [
+            "换光后材质变样",
+            "写实层和编辑层色差",
+            "材质重照明"
+          ],
+          "exclude": [
+            "多张参考外观不同",
+            "换灯显色"
+          ]
+        }
       },
       {
         "title": "按眼高试摆",
@@ -9607,12 +11620,6 @@
       {
         "title": "岗位方法",
         "source": "skills/verdantflare-crew-storyboard/references/01.storyboard.entrypoint.md",
-        "text": "**镜头交接。** 据本镜修订、起幅、落幅与导演保留项，把同版拍序和区间交给本镜受派岗位。",
-        "sha256": "09e6beb9d4c7e522e194d1bdfd1e29d1633cbae7014e6fcd0b819945fca6f493"
-      },
-      {
-        "title": "岗位方法",
-        "source": "skills/verdantflare-crew-storyboard/references/01.storyboard.entrypoint.md",
         "text": "**指定单练。** 给导演格号、必须读到的变化和一条漏格判据。只画已定视点下的证据，静态格不能证明动作时长。",
         "sha256": "39b6ece7713717995e93d661282b65caa4c2ed2fde102341d2f7d6a9b8556c90"
       },
@@ -10689,84 +12696,253 @@
         "source": "skills/verdantflare-crew-videoedit/references/methods/01.source/01.origin.md",
         "title": "时码原点｜剪点相对哪个起点计数",
         "text": "状态：专业知识单练，实际效果待验证\n触发：同一时码重开后跳到别处。\n判断：剪点相对哪个起点计数？\n做法：分清素材起始时码、文件首帧和序列起点。\n代价与例外：非恒定帧率先核真实时间戳。\n交给：交后期源版本、帧区间和可重建的序列落点。\n复核：首个已知事件可从序列反查到源帧。",
-        "sha256": "4a7c1c5be2e83c45af9e0d8ca8f63332d714756d0004cda1804a7574ca8e6ba1"
+        "sha256": "4a7c1c5be2e83c45af9e0d8ca8f63332d714756d0004cda1804a7574ca8e6ba1",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "源时码起点",
+            "第零帧在哪",
+            "时间线偏移",
+            "对不上时间码"
+          ],
+          "exclude": [
+            "人物偏离站位",
+            "相机原点"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.boundary",
         "source": "skills/verdantflare-crew-videoedit/references/methods/01.source/02.boundary.md",
         "title": "出点归属｜切点本帧交给哪一段",
         "text": "状态：专业知识单练，实际效果待验证\n触发：极短动作在拆段后丢了一帧。\n判断：切点本帧交给哪一段？\n做法：统一包含入点、排除出点，标出最后采用帧。\n代价与例外：叠化另记共同使用的区间。\n交给：交后期源版本、帧区间和可重建的序列落点。\n复核：无意图重叠时交界原帧只采用一次。",
-        "sha256": "9d7c425443b12eaec0323b8ef5de4795a2dea71df7bcbba429d5cedee95c1e35"
+        "sha256": "9d7c425443b12eaec0323b8ef5de4795a2dea71df7bcbba429d5cedee95c1e35",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "两段接缝",
+            "重帧",
+            "少一格",
+            "出点算不算",
+            "前后段重叠"
+          ],
+          "exclude": [
+            "演员重复动作",
+            "重新选剪点"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.sample",
         "source": "skills/verdantflare-crew-videoedit/references/methods/01.source/03.sample.md",
         "title": "采样存活｜变速取样是否越过必要事件",
         "text": "状态：专业知识单练，实际效果待验证\n触发：源区间里有动作，导出却看不到。\n判断：变速取样是否越过必要事件？\n做法：用输出帧对应的源时点检查实际落入事件窗口的帧。\n代价与例外：插帧与速度曲线需看实际渲染。\n交给：交后期源版本、帧区间和可重建的序列落点。\n复核：至少命中约定可见帧数，另核原速可读性。",
-        "sha256": "91559e543b3627b951aaeda3195bcbe70ace29d214898b0ec0269b3ce3d786e7"
+        "sha256": "91559e543b3627b951aaeda3195bcbe70ace29d214898b0ec0269b3ce3d786e7",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "变速漏帧",
+            "导出动作消失",
+            "一闪而过没了"
+          ],
+          "exclude": [
+            "源片没有动作",
+            "有意删减"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.relink",
         "source": "skills/verdantflare-crew-videoedit/references/methods/01.source/04.relink.md",
         "title": "替代素材回套｜两版是否共用同一源区间",
         "text": "状态：专业知识单练，实际效果待验证\n触发：代理片换回原片后动作错位。\n判断：两版是否共用同一源区间？\n做法：用来源标识和首中末三个事件核对代理到原片的对应。\n代价与例外：同名文件可能有不同预卷。\n交给：交后期源版本、帧区间和可重建的序列落点。\n复核：三处落点都能回查原动作。",
-        "sha256": "4ae4faa0679377865b1585be2703742960a24b1dd5224f5c9885b276f52e7ed7"
+        "sha256": "4ae4faa0679377865b1585be2703742960a24b1dd5224f5c9885b276f52e7ed7",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "代理换原片",
+            "高清回套",
+            "替换代理",
+            "素材重新链接"
+          ],
+          "exclude": [
+            "另选表演",
+            "换画面文字"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.track",
         "source": "skills/verdantflare-crew-videoedit/references/methods/02.composite/01.track.md",
         "title": "贴补追踪｜贴补应跟住哪个稳定表面",
         "text": "状态：专业知识单练，实际效果待验证\n触发：替换图案在移动物表上游走。\n判断：贴补应跟住哪个稳定表面？\n做法：以同一平面真实参照点核平移、旋转和形变。\n代价与例外：软布不同折面不能共用平面假设。\n交给：交合成岗需修的图层、时间区间与同码对照点。\n复核：最大转角处图案与实物边界不滑动。",
-        "sha256": "4c73aed852d4f6073892308884740c95f84d2e000d1eb340f9036e4ebefd164a"
+        "sha256": "4c73aed852d4f6073892308884740c95f84d2e000d1eb340f9036e4ebefd164a",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "图案打滑",
+            "贴图跟不住",
+            "物面跟踪"
+          ],
+          "exclude": [
+            "画外箭头",
+            "固定字幕"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.matte",
         "source": "skills/verdantflare-crew-videoedit/references/methods/02.composite/02.matte.md",
         "title": "遮罩穿插｜哪一帧应换前后层次",
         "text": "状态：专业知识单练，实际效果待验证\n触发：手从贴片前经过却被盖住。\n判断：哪一帧应换前后层次？\n做法：按遮挡物接触和离开边界分段控制可见区。\n代价与例外：半透明区域需要保留透射。\n交给：交合成岗需修的图层、时间区间与同码对照点。\n复核：经过前、中、后都能找回正确指缘。",
-        "sha256": "f56bb475b2609a171a3e041b9efb4eebffcf49e7a4651cf02b2acbcf7d00f673"
+        "sha256": "f56bb475b2609a171a3e041b9efb4eebffcf49e7a4651cf02b2acbcf7d00f673",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "前景挡不住",
+            "遮挡关系反了",
+            "人手被盖住"
+          ],
+          "exclude": [
+            "贴图滑动",
+            "跟错目标"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.edge",
         "source": "skills/verdantflare-crew-videoedit/references/methods/02.composite/03.edge.md",
         "title": "边缘融合｜贴片边沿与相邻原像为何分离",
         "text": "状态：专业知识单练，实际效果待验证\n触发：局部替换处像贴纸。\n判断：贴片边沿与相邻原像为何分离？\n做法：在同景深位置匹配边缘清晰程度和运动拖尾。\n代价与例外：原有锐边不能统一抹软。\n交给：交合成岗需修的图层、时间区间与同码对照点。\n复核：原速回放不见硬边跳变或残影。",
-        "sha256": "ced6d00ce938c54b291f115f97a78bcf43cb283fb9ad68c419ce4ec7f8711a93"
+        "sha256": "ced6d00ce938c54b291f115f97a78bcf43cb283fb9ad68c419ce4ec7f8711a93",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "像贴纸",
+            "合成白边",
+            "接缝露馅",
+            "边缘不融合"
+          ],
+          "exclude": [
+            "原物阴影",
+            "贴片位置错误"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.shadow",
         "source": "skills/verdantflare-crew-videoedit/references/methods/02.composite/04.shadow.md",
         "title": "旧影残留｜哪一层仍在重复投下旧影",
         "text": "状态：专业知识单练，实际效果待验证\n触发：替换物已移动，底片上却留着原物的影子。\n判断：哪一层仍在重复投下旧影？\n做法：逐层关闭替换画面与补影，分清底片残影和新层重复。\n代价与例外：原有多光源先对照未合成帧。\n交给：交合成岗需修的图层、时间区间与同码对照点。\n复核：原物移出后无第二道影，邻物原影未被擦除。",
-        "sha256": "68edc89adb7b2e8b60d8a122d1ba714010b66b7d799a83a14bc6149fc1151735"
+        "sha256": "68edc89adb7b2e8b60d8a122d1ba714010b66b7d799a83a14bc6149fc1151735",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "旧影子",
+            "残影没擦掉",
+            "替换后留影",
+            "原物投影"
+          ],
+          "exclude": [
+            "前景遮挡",
+            "现场打光"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.pointer",
         "source": "skills/verdantflare-crew-videoedit/references/methods/02.composite/05.pointer.md",
         "title": "移动标注｜画面变动时引线还指着原来的对象吗",
         "text": "状态：专业知识单练，实际效果待验证\n触发：镜头绕行、对象交错或被挡后，说明文字读得清，引线却跟错目标。\n判断：标注解释哪个实例的哪个部位？该处何时仍可辨认？\n做法：保留目标身份与端点在该部位的对应关系，文字单独让位。\n代价与例外：暂隐会损失读字时间。固定状态栏不跟物，实物印字用贴补追踪。\n交给：时间线标注层、目标特征、入遮前最后可信帧、隐去段、重现后首个确认帧及端点落点。\n复核：隐去文字只追引线末端，再开字按交付尺寸连看。字框移动不应带偏端点。",
-        "sha256": "382694e67feb5b90075a7744b68618fe275342f3d3d405fc98cd9a2bfd8205e7"
+        "sha256": "382694e67feb5b90075a7744b68618fe275342f3d3d405fc98cd9a2bfd8205e7",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "箭头指错",
+            "标签跟错",
+            "标注跟到别人身上",
+            "箭头指向",
+            "标记跟随对象",
+            "引线跑偏",
+            "标注换人"
+          ],
+          "exclude": [
+            "固定字幕",
+            "实物贴图"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.stem",
         "source": "skills/verdantflare-crew-videoedit/references/methods/03.delivery/01.stem.md",
         "title": "分轨重组｜哪些声音被遗漏或路由两次",
         "text": "状态：专业知识单练，实际效果待验证\n触发：单轨都有声，合起来却漏字或重响。\n判断：哪些声音被遗漏或路由两次？\n做法：以同起点单听对白、音乐、效果，再按交付规则重组比母版。\n代价与例外：母线处理可能使重组与母版音色不同。\n交给：交剪辑负责人版本依赖、核验位置和仍缺的证据。\n复核：指定声响出现一次且在正确位置。",
-        "sha256": "2c4a7016a41e5c8e2a6047d11f095258079e75f7e10b3c7c4cbc776b42a8d77b"
+        "sha256": "2c4a7016a41e5c8e2a6047d11f095258079e75f7e10b3c7c4cbc776b42a8d77b",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "分轨交付",
+            "音轨分开导出",
+            "垫乐与人声分离",
+            "重新混合",
+            "分轨叠加"
+          ],
+          "exclude": [
+            "只调演员音量",
+            "只导出成片"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.rebuild",
         "source": "skills/verdantflare-crew-videoedit/references/methods/03.delivery/02.rebuild.md",
         "title": "工程重开｜成片依赖哪些未归档资源",
         "text": "状态：专业知识单练，实际效果待验证\n触发：导出的片能播，工程却无法重现。\n判断：成片依赖哪些未归档资源？\n做法：逐层追查嵌套序列、外链文件和可用替代呈现。\n代价与例外：缺授权的源文件只记录受控引用。\n交给：交剪辑负责人版本依赖、核验位置和仍缺的证据。\n复核：重开后同一剪点可定位同源画声。",
-        "sha256": "1fb709c1f9182db4ae53d9a9b4bab1f673349ac4ad22480d9822b5164c4af58c"
+        "sha256": "1fb709c1f9182db4ae53d9a9b4bab1f673349ac4ad22480d9822b5164c4af58c",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "工程打不开",
+            "换电脑重现",
+            "缺依赖",
+            "重新导出不一致"
+          ],
+          "exclude": [
+            "成片播放失败",
+            "代理回套"
+          ]
+        }
       },
       {
         "id": "crew.videoedit.promo",
         "source": "skills/verdantflare-crew-videoedit/references/methods/03.delivery/03.promo.md",
         "title": "宣发选段｜剪短后是否还保留必要限定",
         "text": "状态：专业知识单练，实际效果待验证\n触发：预告的短剪改变了原陈述。\n判断：剪短后是否还保留必要限定？\n做法：把宣传句和选段对回原材料及授权区间。\n代价与例外：未获许可的画面不因成片采用而自动可宣发。\n交给：交剪辑负责人版本依赖、核验位置和仍缺的证据。\n复核：单看片段不会把条件剪成保证。",
-        "sha256": "a526f5be31e068f396f7e003013909f5ef148aeac2df3ab2366cb4afd6f98f25"
+        "sha256": "a526f5be31e068f396f7e003013909f5ef148aeac2df3ab2366cb4afd6f98f25",
+        "retrieval": {
+          "entry": "01.timeline.entrypoint.md",
+          "stage": "review",
+          "aliases": [
+            "预告断章取义",
+            "宣传短剪",
+            "原意被改了"
+          ],
+          "exclude": [
+            "新写宣传词",
+            "普通重剪"
+          ]
+        }
       }
     ],
     "director-commercial": [
@@ -12421,180 +14597,188 @@
     ]
   },
   "handoffs": {
-    "crew-acting": "人物反应不明时交分镜、单镜起势和收势。只改机位不重排表演。按第 2 节选入口，单练直取原方法。",
-    "crew-camera": "出图前需定主景和环境关系，给分镜、运镜与单镜交逐拍取景。只改跟拍节奏转运镜。按第 2 节选入口，单练直取原方法。",
-    "crew-character": "首图前身份或角度依据不足，给分镜和单镜交人物版与对应视图。只改动作沿用原身份。身份依据看第 2 节入口 07，补角度看 04。",
-    "crew-choreography": "有乐句与舞者调度要求，给分镜和动作制作岗交分人舞谱。一般走位不拆成舞步。按第 2 节选入口，单练直取原方法。",
-    "crew-continuity": "跨拍衔接有疑点时，给导演和原岗交首个断点及证据。只列场记事实不替导演选片。按第 2 节选入口，单练直取原方法。",
-    "crew-costume": "造型随剧情变化时，给分镜和场记交装束版及前后状态。仅受光显色不同先查光影。按第 2 节选入口，单练直取原方法。",
-    "crew-dialogue": "台词已定、发声和听答难辨时，给演员和单镜交说听关系与停连。要改词先退编剧。按第 2 节选入口，单练直取原方法。",
-    "crew-directing": "导演已定视点、还缺覆盖时，给分镜和剪辑交必要角度与保留项。拍序已定只缺机位，转摄影。按第 2 节选入口，单练直取原方法。",
-    "crew-editing": "需要判断留哪段、何时切时，交导演与装配岗选段和接法。只按锁定剪点组片转视频剪辑。按第 2 节选入口，单练直取原方法。",
-    "crew-happywanmotion": "仅指定本实验时，给试验负责人交动作源、白模与真人接段对照。普通舞谱不启动迁移。按第 2 节选入口，单练直取原方法。",
-    "crew-lighting": "出图前按第 2 节交场景、分镜、关键帧、单镜与执行导演光位、逐拍变化和对照图。换位交摄影。",
-    "crew-magimotion": "仅指定本实验时，向试验负责人分开交白模验证和真人输入核对。普通单镜不走此线。按第 2 节选入口，单练直取原方法。",
-    "crew-movement": "取景已定、路径未明时，给分镜和单镜交相机起止。演员独自换位、机位已锁时不添运动。按第 2 节选入口，单练直取原方法。",
-    "crew-props": "道具参与动作或传递信息时，给分镜和场记交版本、持用关系与状态。只调焦点转摄影。按第 2 节选入口，单练直取原方法。",
-    "crew-screenwriting": "台词、行动或说话人未定，给导演和分镜交可排演的定稿。定稿只改重音，交台词指导。按第 2 节选入口，单练直取原方法。",
-    "crew-set": "反打或走位缺空间依据时，给摄影和分镜交同版片场位置与可见面。只换镜头焦距不重建。按第 2 节选入口，单练直取原方法。",
-    "crew-shot": "受派核单镜时，出图前查起势，拍前向签发方报实际能传什么。仅问分场不投送。核稿查逐拍映射，单练直取原方法。",
-    "crew-sound": "需要定位听觉线索时，给单镜和剪辑交底声与同步点。只问演员语气转台词指导。按第 2 节选入口，单练直取原方法。",
-    "crew-story": "人物所知与揭示先后有疑问，给导演和分镜交因果与触发。只调景别不改叙事，不接。按第 2 节选入口，单练直取原方法。",
-    "crew-storyboard": "场次要拆拍时先交拍序给摄影、运镜和单镜。需要视频输入图时单核起幅。仅找角色侧脸，转角色岗。按第 2 节选入口，单练直取原方法。",
-    "crew-style": "跨镜观感需统一时，给分镜与光影交可对照的材质、色彩和反差。只换角度转摄影。按第 2 节选入口，单练直取原方法。",
-    "crew-videoedit": "已选素材需要装配时，给导演交可回读的时间线与片源映射。取舍未定先交剪辑判断。按第 2 节选入口，单练直取原方法。"
+    "crew-acting": "人物反应不明时交分镜与单镜可见或可听的演法。只改机位不重排表演。单练直取方法。交镜加读本岗入口第 1 节，按第 4、5 节复核。",
+    "crew-camera": "出图前需定主景和环境关系，给分镜、运镜与单镜交逐拍取景。只改跟拍节奏转运镜。单练直取方法。交镜加读本岗入口第 1 节，按第 4、5 节复核。",
+    "crew-character": "首图前身份或角度依据不足，给分镜和单镜交同版人物与视图。只改动作沿用身份。定脸看 07，补视角看 04。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-choreography": "有乐句与舞者调度要求，给分镜和动作制作岗交分人舞谱。一般走位不拆成舞步。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-continuity": "按条次登记出入态看 02，跨镜查断点看 01。把实见证据交导演和原岗，不替导演选片。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-costume": "造型随剧情变化时，给分镜和场记交装束版及前后状态。仅受光显色不同先查光影。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-dialogue": "台词已定、发声和听答难辨时，给演员和单镜交说听关系与停连。要改词先退编剧。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-directing": "导演已定视点、还缺覆盖时，给分镜和剪辑交必要角度与保留项。拍序已定只缺机位，转摄影。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-editing": "需要判断留哪段、何时切时，交导演与装配岗选段和接法。只按锁定剪点组片转视频剪辑。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-happywanmotion": "仅指定本实验时，给试验负责人交动作源、白模与真人接段对照。普通舞谱不启动迁移。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-lighting": "首图前交场景、分镜、单镜与执行导演光位和变化图。换位交摄影。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-magimotion": "仅指定本实验时，向试验负责人分开交白模验证和真人输入核对。白模看 01，真人看 02。普通单镜不走此线。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-movement": "取景已定、路径未明时，给分镜和单镜交相机起止。演员独自换位、机位已锁时不添运动。单练直取方法。交镜加读本岗入口第 1 节，按第 4、5 节复核。",
+    "crew-props": "道具参与动作或传递信息时，给分镜和场记交版本、持用关系与状态。只调焦点转摄影。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-screenwriting": "台词、行动或说话人未定，给导演和分镜交可排演的定稿。定稿只改重音，交台词指导。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-set": "确定片场布局和通路看 01，反打新露面看 02。给摄影与分镜交同版位置依据，只换焦距不重建。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-shot": "受派核单镜时，出图前查起势，拍前向签发方报实际能传什么。仅问分场不投送。核稿查逐拍映射。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-sound": "需要定位听觉线索时，给单镜和剪辑交底声与同步点。只问演员语气转台词指导。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-story": "人物所知与揭示先后有疑问，给导演和分镜交因果与触发。只调景别不改叙事，不接。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-storyboard": "分场拆拍看 01，交摄影、运镜与单镜拍序。核首图用途看 02。仅找侧脸转角色岗。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-style": "跨镜观感需统一时，给分镜与光影交可对照的材质、色彩和反差。只换角度转摄影。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。",
+    "crew-videoedit": "已选素材需要装配时，给导演交可回读的时间线与片源映射。取舍未定先交剪辑判断。单练直取方法。交镜读对应入口第 1 节，按第 4、5 节复核。"
   },
   "entries": {
     "crew-acting": [
       {
         "source": "skills/verdantflare-crew-acting/references/01.performance.entrypoint.md",
-        "text": "手势、目光和呼吸可自然并存，不限次数。交镜沿用镜号、拍号与区间，给起势、触发 cue、动作 action、所需表情 expression 与收势，接原姿态。静态不补起落，单练不编镜号。"
+        "text": "按同版镜号、拍号和角色，在 performance.<actor> 下按需交感受 emotion、内心强度 felt、外露程度 shown、触发 cue、镜内帧段 frames、起势 start、演法 action、表情与目光 expression、收势 end。整拍沿用拍界，静态不补起落。只改外露时保留感受。给分镜与单镜交该角色可见或可听的变化，不改主动作。"
       }
     ],
     "crew-camera": [
       {
         "source": "skills/verdantflare-crew-camera/references/01.coverage.entrypoint.md",
-        "text": "从同版拍号、空间图和起势读主体、环境参照与禁露区。首图前交 camera.framing 与 angle。"
+        "text": "按同版镜号、拍号和空间图，首图前定 camera.framing 的起落景别、位置与必见关系，定 camera.angle 的方位、高度与视轴变化。画边裁切先调取景，不擅改角度。若只在移动途中被挡，交运镜核路径。保留原运动，把改动项的完整新句交分镜、运镜与单镜。"
       }
     ],
     "crew-character": [
       {
         "source": "skills/verdantflare-crew-character/references/04.multi-angle-lib.entrypoint.md",
-        "text": "按拍号和头部转动范围查同一身份版。交所需角度、引用及可见特征，不替换人物母版。"
+        "text": "补角度，按同版角色与头部转动范围，交分镜和单镜 cast.<actor>.views[] 所需视角、anchors[] 可核特征和缺面。只补缺面，不重定脸。"
       },
       {
         "source": "skills/verdantflare-crew-character/references/07.identity-anchor.entrypoint.md",
-        "text": "首图前按角色标识、身份版与本拍角度，交 subject 对应的 references 和未能确认的特征。"
+        "text": "定脸，首图前按角色与获选身份版本交分镜和单镜 cast.<actor>.ref 以及 director.subject 对应的身份图标识。缺确证时报缺，不用服装猜人。"
       }
     ],
     "crew-choreography": [
       {
         "source": "skills/verdantflare-crew-choreography/references/01.choreography.entrypoint.md",
-        "text": "取同版多镜舞谱、乐句拍点和成员编号，按镜与人交 beats[].dance、支撑脚、队形和接续依据。"
+        "text": "依原舞谱、成员和乐句交分镜与单镜 dance 的 performers、formation、support、accent、handoff。逐人保留 events[]，曲拍与镜内帧分记。"
       }
     ],
     "crew-continuity": [
       {
         "source": "skills/verdantflare-crew-continuity/references/01.review.entrypoint.md",
-        "text": "取同版预览或实际 Take 与相邻镜，交首次可见断裂的位置、比较画格和影响范围。"
+        "text": "查断点，按两侧 take.source 和场记入出态，交原岗及导演 take.break_at 的首个可证错位源帧、参照格与受影响范围。没有可见证据不判跳变。"
       },
       {
         "source": "skills/verdantflare-crew-continuity/references/02.script-supervision.entrypoint.md",
-        "text": "据本次场记单、片源版本和时间基准，交计划拍与实际 Take 的对应关系、可见入态和出态。"
+        "text": "场记，按原条次交剪辑与复核岗 take.source 的片源版、时基与拍号，entry、exit 各记首末有效源帧和可见状态。不据计划填实见。"
       }
     ],
     "crew-costume": [
       {
         "source": "skills/verdantflare-crew-costume/references/01.design-costume.entrypoint.md",
-        "text": "凭故事时间、定妆版和上拍末态交 references 与 preserve，首图前给出本拍衣饰、妆发和湿损状态。"
+        "text": "按故事时序与同版定妆，首图前交分镜与场记 costume.<actor>.ref，逐拍交 entry、change 和 exit。区分角色左右、可见层次与湿损。"
       }
     ],
     "crew-dialogue": [
       {
         "source": "skills/verdantflare-crew-dialogue/references/01.dialogue-coaching.entrypoint.md",
-        "text": "按台词行号和拍号取原词、声音位置与说听关系。给单镜交 dialogue 原文及 sound 的声源和停连。"
+        "text": "据定稿原行交声音与单镜 delivery.<line> 的听者 listener、声源位置 position、重读 stress 与停连 pause。原词和说话人归编剧。"
       }
     ],
     "crew-directing": [
       {
         "source": "skills/verdantflare-crew-directing/references/01.shot-plan.entrypoint.md",
-        "text": "据定稿视点、已有可用镜和前后场站位交镜头清单，列明每镜的 preserve。"
+        "text": "按导演已定视点和现有覆盖，交分镜、摄影与剪辑 note.coverage.viewpoint、evidence 和建议保留的 preserve[]。只定必看的关系，不替导演改视点或签发。"
       }
     ],
     "crew-editing": [
       {
         "source": "skills/verdantflare-crew-editing/references/01.edit.entrypoint.md",
-        "text": "从导演要保留的反应和候选 Take 出发，交 transition 建议、可用源段与切出依据。"
+        "text": "按原片与邻镜交导演和装配岗 note.cut 的 source、range、cue、transition。说明选用哪段和为什么在这里切。已锁落位交装配。"
       }
     ],
     "crew-happywanmotion": [
       {
         "source": "skills/verdantflare-crew-happywanmotion/references/01.motiontransfer.entrypoint.md",
-        "text": "取已选舞段、动作源版本、可用区间及目标首尾姿态，交实验引用、派生设置和动作接点。"
+        "text": "仅点名 HappyWan 实验时，交实验负责人 trial.happywan 的动作源 source、白模版本与派生条件 proxy、真人段相位接点 join。普通舞谱不接。"
       }
     ],
     "crew-lighting": [
       {
         "source": "skills/verdantflare-crew-lighting/references/01.light-plan.entrypoint.md",
-        "text": "- **输入**：镜号与拍序、场景时段与天气、基调、灯窗位置、机位、走位、肤色和衣料、须读和须藏的对象。"
+        "text": "首图前按灯位与走位交分镜、单镜 lighting.source 光源色质、direction 场内来向和 change 受光变化。区分转身与调灯。"
       }
     ],
     "crew-magimotion": [
       {
         "source": "skills/verdantflare-crew-magimotion/references/01.motion.entrypoint.md",
-        "text": "以原舞版本、连续可用段和成员映射交白模对照，标镜号、源时码、支撑与首尾偏差。"
+        "text": "仅核 MagiMotion 白模，按原舞和源时基交实验负责人 trial.magi.members 逐人对应、support 换重与首错、interval 连续可用段和未知段。不能批准真人拍摄。"
       },
       {
         "source": "skills/verdantflare-crew-magimotion/references/02.live.entrypoint.md",
-        "text": "核白模通过区间、原舞、成员造型版和舞台引用，交真人输入对应表与获准的试拍范围。"
+        "text": "真人阶段，仅指定 MagiMotion 时按已核 trial.magi.members 和 interval 交负责人 inputs 的定装顺序、舞台及动作来源。映射不清就退白模核对。"
       }
     ],
     "crew-movement": [
       {
         "source": "skills/verdantflare-crew-movement/references/01.motion-path.entrypoint.md",
-        "text": "按拍号取已定取景、主体路径和允许移动区间，交 camera.movement 的起点、跟随对象、停点。"
+        "text": "按同版镜号、拍号、既定取景和允许区间，只交 camera.movement 的启动信号、跟随对象、路径、速度与停稳时点。起幅已裁掉必见目标，退摄影。未定不补固定，锁机不添位移。途中可见性和落幅交分镜与单镜。"
       }
     ],
     "crew-props": [
       {
         "source": "skills/verdantflare-crew-props/references/01.design-props.entrypoint.md",
-        "text": "按同版实物参考和动作先后，交道具引用、朝向、持用手和入拍出拍状态。"
+        "text": "据同版实例与前拍末态交分镜、表演和场记 props.<object>.ref 与逐拍 entry、contact、exit。标清接触面、持用手与实际结果，表演另定力度。"
       }
     ],
     "crew-screenwriting": [
       {
         "source": "skills/verdantflare-crew-screenwriting/references/01.screenplay.entrypoint.md",
-        "text": "凭已定人物关系、原文修订和事件次序，交场次、行号、说话人及对应 dialogue 与 action。"
+        "text": "按定稿交导演、分镜与台词岗 note.script 的场次修订 revision 与动作事实 event，以及 lines[] 中每句的 id、speaker、text。只调念法不改词。"
       }
     ],
     "crew-set": [
       {
         "source": "skills/verdantflare-crew-set/references/01.spatial-whitebox.entrypoint.md",
-        "text": "按场景版、尺度参照和走位图，交 environment 引用及 scene 中固定的门窗、桌面与行动区。"
+        "text": "搭景，按场景图与尺度参照交摄影、分镜 director.environment 的图标识、space.layout 的固定关系和 path 的通行边界。只改表面不移动门窗。"
       },
       {
         "source": "skills/verdantflare-crew-set/references/02.blindspot-and-look.entrypoint.md",
-        "text": "据已定白模、机位路径和缺面清单，交新露区域的场景引用和可见范围。"
+        "text": "反打，按同版白模和机位路径交摄影与分镜 space.reveal。指明在哪一拍看见哪一面、依据是哪张图、缺证时可避到哪里。保留布局。"
+      },
+      {
+        "source": "skills/verdantflare-crew-set/references/03.world-reconstruct.entrypoint.md",
+        "text": "场景与数字片场设计专员 · 3D 重建与片场包交付"
+      },
+      {
+        "source": "skills/verdantflare-crew-set/references/04.aaa-world-production.entrypoint.md",
+        "text": "场景与数字片场设计专员 · AAA 写实数字世界与神经渲染交付"
       }
     ],
     "crew-shot": [
       {
         "source": "skills/verdantflare-crew-shot/references/01.produce-shot.entrypoint.md",
-        "text": "出图前核起势，预检前按逐拍映射核实图与首拍、预览和缺项。"
+        "text": "按同版镜号、拍号向签发方交 references.images[] 的顺序、用途与绑定，另交 note.start_check 起势、preview 实际映射与 missing[] 缺项。首拍矛盾或必守项缺失就退。"
       }
     ],
     "crew-sound": [
       {
         "source": "skills/verdantflare-crew-sound/references/01.design-sound.entrypoint.md",
-        "text": "按同版拍序和可用声轨交全镜 director.sound、局部拍 sound 及需后期补的声音。"
+        "text": "按同版声轨和动作交单镜与剪辑 director.sound 的全镜底声与静默，逐个交 sound[] 的 source、sync、event。读法交台词岗。"
       }
     ],
     "crew-story": [
       {
         "source": "skills/verdantflare-crew-story/references/01.design-story.entrypoint.md",
-        "text": "据原场次和各人已知信息，交本场 intent 及触发变化的 cue。已有镜号时标到相关拍。"
+        "text": "按同版场次交导演与分镜 intent 的观众认知变化、note.knowledge 的人物所知与本拍 cue 的首个证据。调取景不改因果。"
       }
     ],
     "crew-storyboard": [
       {
         "source": "skills/verdantflare-crew-storyboard/references/01.storyboard.entrypoint.md",
-        "text": "据本镜修订、起幅、落幅与导演保留项，把同版拍序和区间交给本镜受派岗位。"
+        "text": "拆拍，按同版镜号与帧率交各受派岗 id、镜内 frames、entry、主动作 action 与 exit。给单镜拍界和接续，改演法不挪拍界。"
       },
       {
         "source": "skills/verdantflare-crew-storyboard/references/02.keyframe.entrypoint.md",
-        "text": "按已定拍序、机位和资产版本交首图 first_frame 的版本、用途与审核状态，另列定时图和仅供比对的画格。"
+        "text": "首图，按同版拍号、起势和机位交单镜 first_frame 的版本、用途与审核状态。拍首另用引导图才交 keyframe 引用。定脸图只证明身份，不能代签起幅。"
       }
     ],
     "crew-style": [
       {
         "source": "skills/verdantflare-crew-style/references/01.design-look.entrypoint.md",
-        "text": "从同版风格样图和必须读出的细节中，交 preserve 与 scene 可复核的材质、色彩和反差。"
+        "text": "按常态样张与同角度对照交分镜和光影 look.palette 主次色、contrast 明暗保留、surface 材质随视角的变化。局部受光交光影。"
       }
     ],
     "crew-videoedit": [
       {
         "source": "skills/verdantflare-crew-videoedit/references/01.timeline.entrypoint.md",
-        "text": "凭选用表、实际片源版本和序列时基，交 Timeline 上每段的源入出点、目标位置和速度。"
+        "text": "按已选剪点交导演与剪辑 timeline.clips[] 的 source、source_range、target_range 和 speed。标两种时基，另存序列，不重新选片。"
       }
     ]
   }

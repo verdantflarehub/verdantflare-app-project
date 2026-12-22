@@ -18,11 +18,20 @@ var filmSource []byte
 var filmSchemas []byte
 
 type filmMethod struct {
-	ID     string `json:"id,omitempty"`
-	Title  string `json:"title"`
-	Source string `json:"source"`
-	Text   string `json:"text"`
-	SHA    string `json:"sha256"`
+	ID        string         `json:"id,omitempty"`
+	Title     string         `json:"title"`
+	Source    string         `json:"source"`
+	Text      string         `json:"text"`
+	SHA       string         `json:"sha256"`
+	Retrieval *filmRetrieval `json:"retrieval,omitempty"`
+}
+
+// Internal index hints are never part of the selected method or its signed excerpt.
+type filmRetrieval struct {
+	Entry   string   `json:"entry"`
+	Stage   *string  `json:"stage"`
+	Aliases []string `json:"aliases"`
+	Exclude []string `json:"exclude"`
 }
 
 type filmEntry struct {
@@ -131,9 +140,31 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 	if !ok {
 		return map[string]any{"matched": false, "role": q.Role}, nil
 	}
-	out := map[string]any{"matched": true, "role": role, "method": m, "version": filmIndex.Version, "ref": filmMAC(key, p, q.Project, q.Revision, role, m.SHA)}
+	hints := m.Retrieval
+	m.Retrieval = nil
+	out := map[string]any{"matched": true, "role": role, "method": m, "version": filmIndex.Version}
+	if hints != nil {
+		source := "skills/verdantflare-" + role + "/references/" + hints.Entry
+		for _, entry := range filmIndex.Entries[role] {
+			if entry.Source == source {
+				out["entry"] = entry
+				break
+			}
+		}
+		if out["entry"] == nil {
+			return map[string]any{"matched": false, "role": role}, nil
+		}
+		if hints.Stage == nil {
+			out["dedicated"] = true
+			return out, nil
+		}
+	}
+	out["ref"] = filmMAC(key, p, q.Project, q.Revision, role, m.SHA)
 	if handoff := filmIndex.Handoffs[role]; handoff != "" {
 		out["handoff"] = handoff
+		if hints != nil {
+			return out, nil
+		}
 		for _, entry := range filmIndex.Entries[role] {
 			if role == "crew-storyboard" && (q.Stage == "frame") != strings.Contains(entry.Source, "keyframe") {
 				continue
@@ -198,6 +229,9 @@ func usageFor(key string, p Principal, r filmApply) ([]filmUsage, error) {
 		}
 		matched := false
 		for _, m := range filmIndex.Roles[d.Role] {
+			if m.Retrieval != nil && m.Retrieval.Stage == nil {
+				continue
+			}
 			if !hmac.Equal([]byte(d.Ref), []byte(filmMAC(key, p, r.Project, r.Expected, d.Role, m.SHA))) {
 				continue
 			}

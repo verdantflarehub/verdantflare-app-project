@@ -1,7 +1,7 @@
 [
   {
     "name": "project.skill_guide",
-    "description": "先用 stage=plan 和创意 problem 取派单建议。再按具体问题和阶段取一条方法及 ref，可带 locked 或指定 role、method_id。consult 仅用于具体争议。只读。",
+    "description": "只读。用 stage=plan 和 problem 取候选，routine=true 仅为例行检查。按原问题、locked 和所选 stage、role、method_id 取一条方法及 ref。无合适候选可不选。场景专用编号省略 stage，只定位入口，无 ref。consult 仅用于具体争议。",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -46,6 +46,7 @@ type filmSuggestion struct {
 	Field    string `json:"field"`
 	Question string `json:"question"`
 	Method   string `json:"method_id,omitempty"`
+	Routine  bool   `json:"routine,omitempty"`
 }
 
 var (
@@ -140,8 +141,9 @@ func stageForCrew(role string) string {
 	}
 }
 func filmPlanFor(q filmQuery) []filmSuggestion {
+	q.Problem = guideIntent(q.Problem)
 	s := filmPositive(q.Problem)
-	if hasAny(s, "只查进度", "查一下进度", "查看进度", "只看进度", "只找回", "只要播放链接") {
+	if s == "" || guideReadOnly(s) || guideOnlyConstraint(q) {
 		return []filmSuggestion{}
 	}
 	fixed := matchesChange(noMove, s) || noMove.MatchString(q.Locked)
@@ -157,7 +159,16 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 				continue
 			}
 
-			out = append(out, filmSuggestion{role, t.stage, t.field, t.question, t.id})
+			if filmPilot(role) {
+				if exact, ok := exactFilmLabel(q, role); ok && exact.ID != t.id {
+					continue
+				}
+				card, ok := filmCard(t.id)
+				if !ok || !filmPermitted(q, card) {
+					continue
+				}
+			}
+			out = append(out, filmSuggestion{Role: role, Stage: t.stage, Field: t.field, Question: t.question, Method: t.id})
 			seen[role] = true
 			if len(out) == 4 {
 				break
@@ -165,18 +176,30 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 		}
 		if matchesChange(consultCue, s) {
 			if expert, _ := issueExpert(s); expert != "" && len(filmIndex.Roles[expert]) > 0 {
-				out = append(out, filmSuggestion{expert, "consult", "", "比较冲突的两种做法，指出会丢掉什么及改选条件", ""})
+				out = append(out, filmSuggestion{Role: expert, Stage: "consult", Question: "比较冲突的两种做法，指出会丢掉什么及改选条件"})
 			}
 		}
 	}
-	if q.Stage == "plan" && len(out) == 0 && !reuseCue.MatchString(s) {
-		if m, r, ok := filmByText(q); ok {
-			out = append(out, filmSuggestion{r, stageForCrew(r), "", "按触发条件核对" + strings.Split(m.Title, "｜")[0], m.ID})
-			seen[r] = true
+	if q.Stage == "plan" && !reuseCue.MatchString(s) {
+		// Keep existing non-pilot matches ahead of weaker lexical guesses.
+		if len(out) == 0 {
+			if m, r, ok := filmByText(q); ok {
+				out = append(out, filmSuggestion{Role: r, Stage: stageForCrew(r), Question: "按触发条件核对" + strings.Split(m.Title, "｜")[0], Method: m.ID})
+				seen[r] = true
+			}
+		}
+		havePlan := len(out) > 0
+		for _, rank := range filmCandidates(q) {
+			m := rank.card
+			role := roleOf(m.ID)
+			if len(out) >= 4 || seen[role] || havePlan && rank.score < 14 {
+				continue
+			}
+			out = append(out, filmSuggestion{Role: role, Stage: *m.Retrieval.Stage, Question: "核对" + m.Title, Method: m.ID})
 		}
 	}
 	if q.Stage == "plan" && !seen["crew-shot"] {
-		out = append(out, filmSuggestion{"crew-shot", "shoot", "beats", "首尾能否从选定起势连续完成", "crew.shot.reach"})
+		out = append(out, filmSuggestion{Role: "crew-shot", Stage: "shoot", Field: "beats", Question: "首尾能否从选定起势连续完成", Method: "crew.shot.reach", Routine: true})
 	}
 	return out
 }
@@ -184,6 +207,10 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 // The professional method number is stable. For older examples, bind the
 // actual excerpt, never the ambiguous display title “岗位方法”.
 func filmLookup(q filmQuery) (filmMethod, string, bool) {
+	q.Problem = guideIntent(q.Problem)
+	if q.Problem == "" || guideReadOnly(q.Problem) || guideOnlyConstraint(q) {
+		return filmMethod{}, q.Role, false
+	}
 	if q.Method != "" {
 		if q.Stage == "consult" {
 			return filmMethod{}, "", false
@@ -195,16 +222,20 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		if q.Role != "" && role != q.Role {
 			return filmMethod{}, "", false
 		}
-		for _, m := range filmIndex.Roles[role] {
-			if m.ID == q.Method {
-				return m, role, true
-			}
+		m, ok := filmCard(q.Method)
+		if !ok || !filmPilot(role) {
+			return m, role, ok
 		}
-		return filmMethod{}, role, false
+		return m, role, filmPermitted(q, m)
 	}
 	if q.Role != "" {
 		if q.Stage == "consult" && (!strings.HasPrefix(q.Role, "craft-") || !matchesChange(consultCue, q.Problem)) {
 			return filmMethod{}, q.Role, false
+		}
+		if filmPilot(q.Role) {
+			if exact, ok := exactFilmLabel(q, q.Role); ok {
+				return exact, q.Role, filmPermitted(q, exact)
+			}
 		}
 		if q.Stage != "consult" && strings.HasPrefix(q.Role, "crew-") {
 			for _, pick := range filmPlanFor(q) {
@@ -216,6 +247,9 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		}
 		if q.Role == "crew-movement" && blocksMotion(q) {
 			return filmMethod{}, q.Role, false
+		}
+		if filmPilot(q.Role) {
+			return filmBestCandidate(q)
 		}
 		m, ok := findMethod(q.Role, q.Problem)
 		return m, q.Role, ok
@@ -241,7 +275,10 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 			}
 		}
 	}
-	return filmByText(q)
+	if m, r, ok := filmByText(q); ok {
+		return m, r, true
+	}
+	return filmBestCandidate(q)
 }
 
 // Open vocabulary fallback across the numbered methods. A title/trigger match
@@ -280,7 +317,7 @@ func filmByText(q filmQuery) (filmMethod, string, bool) {
 			continue
 		}
 		for _, m := range rows {
-			if m.ID == "" {
+			if m.ID == "" || filmPilot(r) {
 				continue
 			}
 			name, _, _ := strings.Cut(m.Title, "｜")
