@@ -208,7 +208,19 @@ func (s *Service) saveFilm(ctx context.Context, p Principal, id, expected, op st
 			docID = file.ID
 		}
 	}
-	out, e := s.commitPrepared(ctx, p, req, original, false, func(m Manifest, r CommitRequest) (preparePlan, error) { return filmPlan(m, r, st, doc, docID) })
+	out, e := s.commitPrepared(ctx, p, req, original, false, func(m Manifest, r CommitRequest) (preparePlan, error) {
+		plan, err := filmPlan(m, r, st, doc, docID)
+		if err == nil && st.Phase == "preview" {
+			// Only a verified draft reaches this point. Store the prior
+			// commitment separately from the public shot and preview.
+			draft, ok := original.(filmApply)
+			if !ok || draft.Action != "draft" || receiptHash(draft.Receipt) == "" {
+				return preparePlan{}, ErrNotReady
+			}
+			plan.FilmRehearsal = receiptHash(draft.Receipt)
+		}
+		return plan, err
+	})
 	if e != nil {
 		return nil, e
 	}
@@ -239,8 +251,13 @@ func (s *Service) resolveFilm(ctx context.Context, p Principal, r filmResolve) (
 	if err != nil || c.Actor != p.SubjectID || c.State != "committed" || c.Plan.Film == nil || c.Plan.Film.Digest != result.State.Digest {
 		return nil, ErrForbidden
 	}
-	if result.State.Phase == "approved" && result.State.Version != filmIndex.Version {
-		return nil, ErrConflict
+	if result.State.Phase == "approved" {
+		if result.State.Version != filmIndex.Version || c.Revision != result.Revision || c.Plan.Film.Phase != "approved" || c.Plan.Film.Attempt != r.Attempt {
+			return nil, ErrConflict
+		}
+		if err := s.verifyFilmDraft(ctx, p, r.Project, c.Expected, *result.State); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }

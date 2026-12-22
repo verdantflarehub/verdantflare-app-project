@@ -75,7 +75,7 @@
   },
   {
     "name": "project.production_apply",
-    "description": "自然单镜 24fps，建议显式 duration_seconds=15。rehearse 仅返回文字排演，不传 frame。draft 须有真实 frame 和首图核对 start_check，再按预览摘要 approve。均不生成。",
+    "description": "自然单镜 24fps，建议显式 duration_seconds=15。rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。均不生成。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -307,6 +307,11 @@
           "maxLength": 800
         },
         "input_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "rehearsal_receipt": {
           "type": "string",
           "minLength": 1,
           "maxLength": 800

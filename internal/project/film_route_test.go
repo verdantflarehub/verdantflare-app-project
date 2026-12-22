@@ -86,6 +86,7 @@ func TestFilmDurationExecutionAndRehearsal(t *testing.T) {
 	s.Duration = 15
 	s.Beats[1].End = 360
 	s.Decisions = s.Decisions[1:2]
+	r.Receipt = testFilmReceipt(t, p, r)
 	st, e := makeFilm(p, "test", r, nil)
 	if e != nil || st.Request["duration_seconds"] != 15 || len(st.Used) != 1 {
 		t.Fatal("valid single-role draft", e)
@@ -98,6 +99,7 @@ func TestFilmDurationExecutionAndRehearsal(t *testing.T) {
 	d2 := s.Decisions[0]
 	d2.Beat = "B2"
 	s.Decisions = append(s.Decisions, d2)
+	r.Receipt = testFilmReceipt(t, p, r)
 	if _, e = makeFilm(p, "test", r, nil); e != nil {
 		t.Fatal("same role, different beats", e)
 	}
@@ -124,11 +126,13 @@ func TestFilmDurationExecutionAndRehearsal(t *testing.T) {
 		}
 	}
 	_, all, _ := filmExample(t)
+	all.Receipt = testFilmReceipt(t, p, all)
 	all.Shot.Check.Compatible = false
 	if _, e = makeFilm(p, "test", all, nil); !errors.Is(e, ErrNotReady) {
 		t.Fatal("all roles cannot waive the start check")
 	}
 	r.Action = "rehearse"
+	r.Receipt = ""
 	if _, e = rehearseFilm(p, "test", r); e == nil {
 		t.Fatal("accepted live frame in a rehearsal")
 	}

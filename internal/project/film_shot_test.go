@@ -25,6 +25,7 @@ func filmExample(t *testing.T) (Principal, filmApply, Manifest) {
 }
 func TestFilmGuards(t *testing.T) {
 	p, r, _ := filmExample(t)
+	r.Receipt = testFilmReceipt(t, p, r)
 	st, e := makeFilm(p, "test", r, nil)
 	if e != nil {
 		t.Fatal(e)
@@ -43,12 +44,14 @@ func TestFilmGuards(t *testing.T) {
 		func(p *Principal, r *filmApply) { r.Shot.Decisions = r.Shot.Decisions[2:] },
 	} {
 		p, r, _ := filmExample(t)
+		r.Receipt = testFilmReceipt(t, p, r)
 		fn(&p, &r)
 		if _, e = makeFilm(p, "test", r, nil); e == nil {
 			t.Fatal("unsafe draft")
 		}
 	}
 	r.Action = "approve"
+	r.Receipt = ""
 	r.Shot = nil
 	if _, e = makeFilm(p, "test", r, &st); e == nil {
 		t.Fatal("missing digest")
@@ -64,6 +67,7 @@ func TestFilmArchiveRevision(t *testing.T) {
 	var prior *filmState
 	var docID string
 	for i := 0; i < 2; i++ {
+		r.Receipt = testFilmReceipt(t, p, r)
 		st, e := makeFilm(p, "test", r, prior)
 		if e != nil {
 			t.Fatal(e)

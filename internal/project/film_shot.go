@@ -49,6 +49,7 @@ type filmApply struct {
 	Shot      *filmShot `json:"shot,omitempty"`
 	Reason    string    `json:"reason"`
 	Hash      string    `json:"input_digest,omitempty"`
+	Receipt   string    `json:"rehearsal_receipt,omitempty"`
 }
 type filmRead struct {
 	Project string `json:"project_id"`
@@ -145,13 +146,17 @@ func makeFilm(p Principal, key string, r filmApply, prior *filmState) (filmState
 		if err != nil {
 			return filmState{}, err
 		}
+		baseline, err := matchRehearsal(key, p, r, usage)
+		if err != nil {
+			return filmState{}, err
+		}
 		shot := *r.Shot
 		shot.Decisions = nil
 		state := filmState{Draft: r.Operation, Parent: r.Parent, Version: filmIndex.Version, Phase: "preview", Shot: shot, Used: usage, Request: request, Reason: r.Reason}
-		state.Digest, err = digest(state)
+		state.Digest, err = previewDigest(state, baseline)
 		return state, err
 	case "approve":
-		if prior == nil || prior.Phase != "preview" || prior.Digest != r.Hash || r.Shot != nil || r.Parent != "" || prior.Version != filmIndex.Version {
+		if r.Receipt != "" || prior == nil || prior.Phase != "preview" || prior.Digest != r.Hash || r.Shot != nil || r.Parent != "" || prior.Version != filmIndex.Version {
 			return filmState{}, ErrConflict
 		}
 		st := *prior
@@ -200,7 +205,7 @@ func (s *Service) currentFilm(ctx context.Context, p Principal, id string) (film
 
 // A paper rehearsal never has a bound image, approval, digest or a submission path.
 func rehearseFilm(p Principal, key string, op filmApply) (any, error) {
-	if op.Shot == nil || op.Hash != "" || op.Parent != "" || op.Shot.Frame != (filmFrame{}) || op.Shot.Check != nil || !validText(op.Reason) {
+	if op.Shot == nil || op.Receipt != "" || op.Hash != "" || op.Parent != "" || op.Shot.Frame != (filmFrame{}) || op.Shot.Check != nil || !validText(op.Reason) {
 		return nil, ErrInvalid
 	}
 	shot := *op.Shot
@@ -213,7 +218,11 @@ func rehearseFilm(p Principal, key string, op filmApply) (any, error) {
 		return nil, e
 	}
 	shot.Decisions = nil
-	return map[string]any{"phase": "rehearsal", "shot": shot, "used": used, "skill_version": filmIndex.Version, "prompt_preview": prompt, "planned_frames": shot.seconds() * 24}, nil
+	baseline, e := filmBaseline(p, op.Project, op.Expected, filmIndex.Version, shot, used)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"phase": "rehearsal", "rehearsal_receipt": filmReceipt(key, p, op, baseline), "shot": shot, "used": used, "skill_version": filmIndex.Version, "prompt_preview": prompt, "planned_frames": shot.seconds() * 24}, nil
 }
 
 func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, key string) (any, error) {
@@ -249,6 +258,11 @@ func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, k
 	st, e := makeFilm(p, key, op, cur.State)
 	if e != nil {
 		return nil, e
+	}
+	if op.Action == "approve" {
+		if e = s.verifyFilmDraft(ctx, p, op.Project, cur.Revision, *cur.State); e != nil {
+			return nil, e
+		}
 	}
 	if op.Action == "draft" {
 		f := st.Shot.Frame

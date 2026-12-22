@@ -235,6 +235,7 @@ type WorldReceipt struct {
 	Result  *WorldResult `json:"result,omitempty"`
 }
 type preparePlan struct {
+	FilmRehearsal   string                  `json:"film_rehearsal,omitempty"`
 	Film            *filmState              `json:"film,omitempty"`
 	DirectorTrace   *directorBatch          `json:"director_trace,omitempty"`
 	Manifest        Manifest                `json:"manifest"`
