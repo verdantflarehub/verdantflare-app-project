@@ -14645,6 +14645,18 @@
       {
         "source": "skills/verdantflare-crew-character/references/07.identity-anchor.entrypoint.md",
         "text": "定脸，首图前按角色与获选身份版本交分镜和单镜 cast.<actor>.ref 以及 director.subject 对应的身份图标识。缺确证时报缺，不用服装猜人。"
+      },
+      {
+        "source": "skills/verdantflare-crew-character/references/01.five-views.entrypoint.md",
+        "text": "verdantflare-crew-character：人物五视图（01.five-views）"
+      },
+      {
+        "source": "skills/verdantflare-crew-character/references/05.local-repair.entrypoint.md",
+        "text": "角色设计专员：局部补图与表情肤质修复（05.local-repair）"
+      },
+      {
+        "source": "skills/verdantflare-crew-character/references/06.expression-lib.entrypoint.md",
+        "text": "角色设计专员 · 表情资产库（Expression Sheet 切图放大与单向补图）"
       }
     ],
     "crew-choreography": [
@@ -18988,5 +19000,57 @@
       "workflow": "连看前后原句，复查封面和片内表述。",
       "rule": "不得用调序伪造人物回答。"
     }
+  },
+  "method_entries": {
+    "crew.character.anchor": "07.identity-anchor.entrypoint.md",
+    "crew.character.feature": "07.identity-anchor.entrypoint.md",
+    "crew.character.age": "07.identity-anchor.entrypoint.md",
+    "crew.character.style": "07.identity-anchor.entrypoint.md",
+    "crew.character.height": "01.five-views.entrypoint.md",
+    "crew.character.ratio": "01.five-views.entrypoint.md",
+    "crew.character.build": "01.five-views.entrypoint.md",
+    "crew.character.stance": "01.five-views.entrypoint.md",
+    "crew.character.view": "04.multi-angle-lib.entrypoint.md",
+    "crew.character.turn": "04.multi-angle-lib.entrypoint.md",
+    "crew.character.side": "04.multi-angle-lib.entrypoint.md",
+    "crew.character.pitch": "04.multi-angle-lib.entrypoint.md",
+    "crew.character.neutral": "06.expression-lib.entrypoint.md",
+    "crew.character.range": "06.expression-lib.entrypoint.md",
+    "crew.character.hidden": "06.expression-lib.entrypoint.md",
+    "crew.character.mask": "05.local-repair.entrypoint.md",
+    "crew.character.blend": "05.local-repair.entrypoint.md",
+    "crew.character.drift": "05.local-repair.entrypoint.md",
+    "crew.magimotion.cuts": "01.motion.entrypoint.md",
+    "crew.magimotion.insert": "01.motion.entrypoint.md",
+    "crew.magimotion.duration": "01.motion.entrypoint.md",
+    "crew.magimotion.level": "01.motion.entrypoint.md",
+    "crew.magimotion.interval": "01.motion.entrypoint.md",
+    "crew.magimotion.inherit": "01.motion.entrypoint.md",
+    "crew.magimotion.binding": "02.live.entrypoint.md",
+    "crew.magimotion.wardrobe": "02.live.entrypoint.md",
+    "crew.magimotion.acting": "02.live.entrypoint.md",
+    "crew.storyboard.establish": "01.storyboard.entrypoint.md",
+    "crew.storyboard.reveal": "01.storyboard.entrypoint.md",
+    "crew.storyboard.listener": "01.storyboard.entrypoint.md",
+    "crew.storyboard.evidence": "01.storyboard.entrypoint.md",
+    "crew.storyboard.result": "01.storyboard.entrypoint.md",
+    "crew.storyboard.axis": "01.storyboard.entrypoint.md",
+    "crew.storyboard.pov": "01.storyboard.entrypoint.md",
+    "crew.storyboard.look": "01.storyboard.entrypoint.md",
+    "crew.storyboard.entry": "01.storyboard.entrypoint.md",
+    "crew.storyboard.crop": "01.storyboard.entrypoint.md",
+    "crew.storyboard.phase": "01.storyboard.entrypoint.md",
+    "crew.storyboard.handover": "01.storyboard.entrypoint.md",
+    "crew.storyboard.duration": "01.storyboard.entrypoint.md",
+    "crew.storyboard.bridge": "01.storyboard.entrypoint.md",
+    "crew.storyboard.opening": "02.keyframe.entrypoint.md",
+    "crew.storyboard.endpose": "02.keyframe.entrypoint.md",
+    "crew.storyboard.identity": "02.keyframe.entrypoint.md",
+    "crew.storyboard.scale": "02.keyframe.entrypoint.md",
+    "crew.storyboard.joint": "02.keyframe.entrypoint.md",
+    "crew.storyboard.frameuse": "02.keyframe.entrypoint.md",
+    "crew.storyboard.anglefit": "02.keyframe.entrypoint.md",
+    "crew.storyboard.repair": "02.keyframe.entrypoint.md",
+    "crew.storyboard.canvas": "02.keyframe.entrypoint.md"
   }
 }

@@ -94,6 +94,29 @@ func guideOnlyConstraint(q filmQuery) bool {
 	return false
 }
 
+// A copied line may itself contain quoted dialogue. Mask the outer range
+// before splitting on punctuation, keeping independent instructions intact.
+func maskCopiedQuotes(s string) string {
+	var out strings.Builder
+	var closing []rune
+	pairs := map[rune]rune{'“': '”', '「': '」', '"': '"', '‘': '’', '『': '』'}
+	for _, r := range s {
+		if n := len(closing); n > 0 && r == closing[n-1] {
+			closing = closing[:n-1]
+			continue
+		}
+		if end, open := pairs[r]; open {
+			if len(closing) == 0 {
+				out.WriteByte(0)
+			}
+			closing = append(closing, end)
+		} else if len(closing) == 0 {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
 // A phrase to copy is data, including for the legacy topic and text paths.
 // Keep independent instructions outside the quotation and the copying clause.
 func guideIntent(s string) string {
@@ -102,7 +125,7 @@ func guideIntent(s string) string {
 	}
 	// Mask quoted punctuation before splitting. A speech attribution does
 	// not become a separate request when its quoted content is removed.
-	masked := guideQuote.ReplaceAllString(s, "\x00")
+	masked := maskCopiedQuotes(s)
 	if !guideCopy.MatchString(masked) {
 		return s
 	}

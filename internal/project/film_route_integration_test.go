@@ -130,6 +130,37 @@ func TestFilmPaperMCP(t *testing.T) {
 	if len(result.Used) != 2 || result.Used[1].Source != excerpt.Method.Source || result.Used[1].Method != "" {
 		t.Fatal("lost excerpt source during rehearsal")
 	}
+	// Ask without a role or number and follow the returned stages and
+	// references. A keyframe decision uses the second board entrypoint.
+	for _, tc := range [][3]string{
+		{"草图仅供验收，哪张可以当作首帧？", "crew.storyboard.frameuse", "/02.keyframe.entrypoint.md"},
+		{"选用 MagiMotion 真人阶段，换位后怎么对应服装？", "crew.magimotion.binding", "/02.live.entrypoint.md"},
+	} {
+		q := filmQuery{Project: c.ProjectID, Revision: c.RevisionID, Stage: "plan", Problem: tc[0]}
+		plan.Tasks = nil
+		call("skill_guide", q, &plan)
+		if len(plan.Tasks) == 0 || plan.Tasks[0].Routine {
+			t.Fatal("missing assignment", tc[1])
+		}
+		pick := plan.Tasks[0]
+		q.Role, q.Stage, q.Method = pick.Role, pick.Stage, pick.Method
+		var selected struct {
+			Ref    string
+			Method filmMethod
+			Entry  filmEntry
+		}
+		call("skill_guide", q, &selected)
+		if selected.Ref == "" || selected.Method.ID != tc[1] || !strings.HasSuffix(selected.Entry.Source, tc[2]) {
+			t.Fatalf("wrong assigned card %s %s", selected.Method.ID, selected.Entry.Source)
+		}
+		shot.Decisions[1] = filmDecision{Role: q.Role, Ref: selected.Ref, Field: pick.Field, Reason: "确认排演可引用该项判断"}
+		result.Used = nil
+		op.Operation = newID()
+		call("production_apply", op, &result)
+		if len(result.Used) != 2 || result.Used[1].Method != tc[1] || result.Used[1].Source != selected.Method.Source || result.Used[1].Position != pick.Field {
+			t.Fatal("plan did not reach the selected rehearsal position", tc[1])
+		}
+	}
 	var state filmResult
 	call("production_read", filmRead{Project: c.ProjectID}, &state)
 	if state.State != nil || c.RevisionID != state.Revision || writes != content.writeCount() {

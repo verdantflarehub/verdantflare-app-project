@@ -143,16 +143,18 @@ func stageForCrew(role string) string {
 func filmPlanFor(q filmQuery) []filmSuggestion {
 	q.Problem = guideIntent(q.Problem)
 	s := filmPositive(q.Problem)
-	if s == "" || guideReadOnly(s) || guideOnlyConstraint(q) {
+	if s == "" || guideReadOnly(s) || guideOnlyConstraint(q) || guideNotRequest.MatchString(s) {
 		return []filmSuggestion{}
 	}
+	request := assignmentText(s)
+	assignments, recognized := assignmentsFor(q, request)
 	fixed := matchesChange(noMove, s) || noMove.MatchString(q.Locked)
 	seen := map[string]bool{}
 	var out []filmSuggestion
 	if !reuseCue.MatchString(s) {
 		for _, t := range filmTopics {
 			role := roleOf(t.id)
-			if seen[role] || !matchesChange(t.when, s) || len(filmIndex.Roles[role]) == 0 {
+			if seen[role] || !matchesChange(t.when, s) || len(filmIndex.Roles[role]) == 0 || hasAny(q.Locked, role, t.id) {
 				continue
 			}
 			if role == "crew-movement" && (fixed || (strings.Contains(q.Locked, "推近") && t.id == "crew.movement.push") || (strings.Contains(q.Locked, "拉远") && t.id == "crew.movement.pull")) {
@@ -174,6 +176,15 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 				break
 			}
 		}
+		for _, pick := range assignments {
+			if len(out) >= 4 {
+				break
+			}
+			if !seen[pick.Role] {
+				seen[pick.Role] = true
+				out = append(out, pick)
+			}
+		}
 		if matchesChange(consultCue, s) {
 			if expert, _ := issueExpert(s); expert != "" && len(filmIndex.Roles[expert]) > 0 {
 				out = append(out, filmSuggestion{Role: expert, Stage: "consult", Question: "比较冲突的两种做法，指出会丢掉什么及改选条件"})
@@ -182,9 +193,9 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 	}
 	if q.Stage == "plan" && !reuseCue.MatchString(s) {
 		// Keep existing non-pilot matches ahead of weaker lexical guesses.
-		if len(out) == 0 {
+		if len(out) == 0 && !recognized {
 			if m, r, ok := filmByText(q); ok {
-				out = append(out, filmSuggestion{Role: r, Stage: stageForCrew(r), Question: "按触发条件核对" + strings.Split(m.Title, "｜")[0], Method: m.ID})
+				out = append(out, filmSuggestion{Role: r, Stage: methodStage(m.ID), Question: "按触发条件核对" + strings.Split(m.Title, "｜")[0], Method: m.ID})
 				seen[r] = true
 			}
 		}
@@ -198,7 +209,12 @@ func filmPlanFor(q filmQuery) []filmSuggestion {
 			out = append(out, filmSuggestion{Role: role, Stage: *m.Retrieval.Stage, Question: "核对" + m.Title, Method: m.ID})
 		}
 	}
-	if q.Stage == "plan" && !seen["crew-shot"] {
+	if q.Stage == "plan" && !hasAny(q.Locked, "crew-shot", "crew.shot.reach") {
+		for _, pick := range out {
+			if shotExecution(pick.Method) {
+				return out
+			}
+		}
 		out = append(out, filmSuggestion{Role: "crew-shot", Stage: "shoot", Field: "beats", Question: "首尾能否从选定起势连续完成", Method: "crew.shot.reach", Routine: true})
 	}
 	return out
@@ -219,7 +235,7 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		if role == "crew-movement" && q.Method != "crew.movement.locked" && blockedMethod(q) {
 			return filmMethod{}, role, false
 		}
-		if q.Locked != "" && hasAny(q.Locked, q.Method, role) || guideDone.MatchString(q.Problem) && !filmPilot(role) {
+		if q.Locked != "" && hasAny(q.Locked, q.Method, role) {
 			return filmMethod{}, role, false
 		}
 		if q.Role != "" && role != q.Role {
@@ -227,7 +243,7 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		}
 		m, ok := filmCard(q.Method)
 		if !ok || !filmPilot(role) {
-			return m, role, ok
+			return m, role, ok && !declinedAssignment(q, m)
 		}
 		return m, role, filmPermitted(q, m)
 	}
@@ -276,7 +292,13 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 		if filmPilot(q.Role) {
 			return filmBestCandidate(q)
 		}
+		if _, recognized := assignmentsFor(q, assignmentText(q.Problem)); recognized {
+			return filmMethod{}, q.Role, false
+		}
 		m, ok := findMethod(q.Role, q.Problem)
+		if ok && m.ID != "" && declinedAssignment(q, m) {
+			return filmMethod{}, q.Role, false
+		}
 		return m, q.Role, ok
 	}
 	if q.Stage == "consult" {
@@ -307,6 +329,9 @@ func filmLookup(q filmQuery) (filmMethod, string, bool) {
 			}
 		}
 	}
+	if _, recognized := assignmentsFor(q, assignmentText(q.Problem)); recognized {
+		return filmMethod{}, "", false
+	}
 	if m, r, ok := filmByText(q); ok {
 		return m, r, true
 	}
@@ -332,7 +357,10 @@ func blocksMotion(q filmQuery) bool {
 	return matchesChange(noMove, s) || hasAny(s, "不推", "不要推", "别推", "不要拉", "不要移", "禁止运镜", "不用推", "不许推", "不需要推", "不要再推", "不要缓慢推")
 }
 func filmByText(q filmQuery) (filmMethod, string, bool) {
-	s := filmPositive(q.Problem)
+	s := assignmentText(q.Problem)
+	if s == "" {
+		return filmMethod{}, "", false
+	}
 	var best filmMethod
 	var role string
 	top := 0
@@ -342,14 +370,14 @@ func filmByText(q filmQuery) (filmMethod, string, bool) {
 		terms[string(runes[i-2:i+1])] = true
 	}
 	for r, rows := range filmIndex.Roles {
-		if q.Stage != "" && q.Stage != "plan" && q.Stage != stageForCrew(r) {
+		if filmPilot(r) || !experimentAllowed(r, s) {
 			continue
 		}
 		if r == "crew-movement" && blocksMotion(q) {
 			continue
 		}
 		for _, m := range rows {
-			if m.ID == "" || filmPilot(r) {
+			if m.ID == "" || q.Stage != "" && q.Stage != "plan" && q.Stage != methodStage(m.ID) || lockedPick(q, m) {
 				continue
 			}
 			name, _, _ := strings.Cut(m.Title, "｜")

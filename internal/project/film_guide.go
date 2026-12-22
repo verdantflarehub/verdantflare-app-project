@@ -42,12 +42,13 @@ type filmEntry struct {
 }
 
 var filmIndex struct {
-	Guidance []filmGuidance          `json:"guidance"`
-	Details  map[string]filmSections `json:"details"`
-	Entries  map[string][]filmEntry  `json:"entries"`
-	Handoffs map[string]string       `json:"handoffs"`
-	Version  string                  `json:"version"`
-	Roles    map[string][]filmMethod `json:"roles"`
+	MethodEntries map[string]string       `json:"method_entries"`
+	Guidance      []filmGuidance          `json:"guidance"`
+	Details       map[string]filmSections `json:"details"`
+	Entries       map[string][]filmEntry  `json:"entries"`
+	Handoffs      map[string]string       `json:"handoffs"`
+	Version       string                  `json:"version"`
+	Roles         map[string][]filmMethod `json:"roles"`
 }
 
 func init() {
@@ -168,8 +169,18 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 	hints := m.Retrieval
 	m.Retrieval = nil
 	out := map[string]any{"matched": true, "role": role, "method": m, "version": filmIndex.Version}
+	// Numbered cards with multiple possible handoffs use the original
+	// method link. An explicit frame review may apply a board decision
+	// to a keyframe, preserving the existing frame-specific handoff.
+	entryName := filmIndex.MethodEntries[m.ID]
+	if role == "crew-storyboard" && q.Stage == "frame" {
+		entryName = ""
+	}
 	if hints != nil {
-		source := "skills/verdantflare-" + role + "/references/" + hints.Entry
+		entryName = hints.Entry
+	}
+	if entryName != "" {
+		source := "skills/verdantflare-" + role + "/references/" + entryName
 		for _, entry := range filmIndex.Entries[role] {
 			if entry.Source == source {
 				out["entry"] = entry
@@ -179,7 +190,7 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 		if out["entry"] == nil {
 			return map[string]any{"matched": false, "role": role}, nil
 		}
-		if hints.Stage == nil {
+		if hints != nil && hints.Stage == nil {
 			out["dedicated"] = true
 			return out, nil
 		}
@@ -197,7 +208,7 @@ func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 	}
 	if handoff := filmIndex.Handoffs[role]; handoff != "" {
 		out["handoff"] = handoff
-		if hints != nil {
+		if entryName != "" {
 			return out, nil
 		}
 		for _, entry := range filmIndex.Entries[role] {
@@ -258,6 +269,16 @@ func referencedMethod(key string, p Principal, r filmApply, d filmDecision) (fil
 	return filmMethod{}, false
 }
 
+// A reference audit can be delegated to Shot, but it cannot satisfy
+// rehearsal's requirement for an executable action.
+func shotExecution(id string) bool {
+	switch id {
+	case "crew.shot.first", "crew.shot.reach", "crew.shot.interval", "crew.shot.visible", "crew.shot.stop", "crew.shot.order", "crew.shot.priority":
+		return true
+	}
+	return false
+}
+
 func usageFor(key string, p Principal, r filmApply) ([]filmUsage, error) {
 	if n := len(r.Shot.Decisions); n < 1 || n > 10 {
 		return nil, ErrInvalid
@@ -300,13 +321,8 @@ func usageFor(key string, p Principal, r filmApply) ([]filmUsage, error) {
 		}
 		seen[property] = true
 		if d.Role == "crew-shot" && (d.Field == "beats" || d.Field == "movement") {
-			switch m.ID {
-			case "crew.shot.first", "crew.shot.reach", "crew.shot.interval", "crew.shot.visible", "crew.shot.stop", "crew.shot.order", "crew.shot.priority":
+			if shotExecution(m.ID) || strings.HasSuffix(m.Source, "/scene-examples.md") && m.Title == "一个镜头只写当下能发生的变化" {
 				execution = true
-			default:
-				if strings.HasSuffix(m.Source, "/scene-examples.md") && m.Title == "一个镜头只写当下能发生的变化" {
-					execution = true
-				}
 			}
 		}
 		out = append(out, filmUsage{Method: m.ID, Beat: d.Beat, Role: d.Role, Source: m.Source, Title: m.Title, Hash: m.SHA, Position: d.Field, Reason: d.Reason})
