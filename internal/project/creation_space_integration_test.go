@@ -36,8 +36,8 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	}
 	wire := newEntryWire(t, svc)
 	p := Principal{OrganizationID: newID(), SubjectID: newID(), RequestID: newID()}
-	lookup := creationSpaceRequest{"lookup"}
-	ensure := creationSpaceRequest{"ensure"}
+	lookup := creationSpaceRequest{Action: "lookup"}
+	ensure := creationSpaceRequest{Action: "ensure"}
 	if _, err := svc.creationSpace(ctx, p, ensure); !errors.Is(err, ErrNotReady) {
 		t.Fatal("disabled write", err)
 	}

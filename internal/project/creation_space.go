@@ -14,7 +14,8 @@ func (s *Service) EnableCreationSpace(enabled bool) {
 }
 
 type creationSpaceRequest struct {
-	Action string `json:"action"`
+	Action string         `json:"action"`
+	Audio  *personalAudio `json:"audio,omitempty"`
 }
 
 type creationSpaceResult struct {
@@ -64,7 +65,10 @@ func (s *Service) creationSpace(ctx context.Context, p Principal, req creationSp
 	if !p.Valid() {
 		return creationSpaceResult{}, ErrForbidden
 	}
-	if req.Action != "lookup" && req.Action != "ensure" {
+	if req.Action == "register_audio" && req.Audio != nil {
+		return s.registerPersonalAudio(ctx, p, *req.Audio)
+	}
+	if req.Audio != nil || (req.Action != "lookup" && req.Action != "ensure") {
 		return creationSpaceResult{}, ErrInvalid
 	}
 	record, err := findCreationSpace(ctx, s.db, p)
