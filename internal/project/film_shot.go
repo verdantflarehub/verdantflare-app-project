@@ -41,20 +41,26 @@ type filmShot struct {
 	Decisions   []filmDecision  `json:"decisions,omitempty"`
 }
 type filmApply struct {
-	Project   string    `json:"project_id"`
-	Expected  string    `json:"expected_revision_id"`
-	Operation string    `json:"operation_id"`
-	Action    string    `json:"action"`
-	Parent    string    `json:"parent,omitempty"`
-	Shot      *filmShot `json:"shot,omitempty"`
-	Reason    string    `json:"reason"`
-	Hash      string    `json:"input_digest,omitempty"`
-	Receipt   string    `json:"rehearsal_receipt,omitempty"`
+	Sequence  *filmSequence `json:"sequence,omitempty"`
+	Clips     []filmClip    `json:"clips,omitempty"`
+	Edit      *filmDecision `json:"edit_decision,omitempty"`
+	Project   string        `json:"project_id"`
+	Expected  string        `json:"expected_revision_id"`
+	Operation string        `json:"operation_id"`
+	Action    string        `json:"action"`
+	Parent    string        `json:"parent,omitempty"`
+	Shot      *filmShot     `json:"shot,omitempty"`
+	Reason    string        `json:"reason"`
+	Hash      string        `json:"input_digest,omitempty"`
+	Receipt   string        `json:"rehearsal_receipt,omitempty"`
 }
 type filmRead struct {
 	Project string `json:"project_id"`
 }
 type filmState struct {
+	Sequence *filmSequence  `json:"sequence,omitempty"`
+	Takes    []filmTake     `json:"takes,omitempty"`
+	Cut      *filmCut       `json:"cut,omitempty"`
 	Draft    string         `json:"draft_id"`
 	Parent   string         `json:"parent,omitempty"`
 	Version  string         `json:"skill_version"`
@@ -127,16 +133,23 @@ func compileNature(project, draft string, s filmShot) (map[string]any, error) {
 	return map[string]any{"project_id": project, "idempotency_key": "film-" + draft, "route": "h3-singularity", "quality_profile": "du-0", "mode": "reference_to_video", "model": "minimax-h3-ref2va", "aspect_ratio": "16:9", "image_guidance": "first_frame", "duration_seconds": s.seconds(), "prompt": "<Picture 1> " + prompt, "references": map[string]any{"images": []any{map[string]string{"artifact_id": f.Artifact, "purpose": "first frame"}}}}, nil
 }
 func makeFilm(p Principal, key string, r filmApply, prior *filmState) (filmState, error) {
-	if !validText(r.Reason) || !ValidID(r.Operation) || !ValidID(r.Expected) || !ValidID(r.Project) {
+	if !r.validPayload() || !validText(r.Reason) || !ValidID(r.Operation) || !ValidID(r.Expected) || !ValidID(r.Project) {
 		return filmState{}, ErrInvalid
 	}
 	switch r.Action {
+	case "sequence":
+		if prior != nil {
+			return filmState{}, ErrConflict
+		}
+		return filmState{Sequence: r.Sequence, Phase: "planned", Version: filmIndex.Version, Reason: r.Reason}, nil
+	case "cut":
+		return prior.selectCut(p, key, r)
 	case "draft":
-		if r.Shot == nil || r.Hash != "" || (prior == nil && r.Parent != "") {
+		if r.Shot == nil || r.Hash != "" {
 			return filmState{}, ErrInvalid
 		}
-		if prior != nil && (r.Parent != prior.Draft || prior.Phase == "approved" || prior.Phase == "submitted" || prior.Shot.ShotID != r.Shot.ShotID || prior.Shot.Frame != r.Shot.Frame) {
-			return filmState{}, ErrConflict
+		if err := prior.checkNextShot(r); err != nil {
+			return filmState{}, err
 		}
 		request, err := compileNature(r.Project, r.Operation, *r.Shot)
 		if err != nil {
@@ -153,6 +166,9 @@ func makeFilm(p Principal, key string, r filmApply, prior *filmState) (filmState
 		shot := *r.Shot
 		shot.Decisions = nil
 		state := filmState{Draft: r.Operation, Parent: r.Parent, Version: filmIndex.Version, Phase: "preview", Shot: shot, Used: usage, Request: request, Reason: r.Reason}
+		if prior != nil && prior.Sequence != nil {
+			state.Sequence, state.Takes = prior.Sequence, prior.Takes
+		}
 		state.Digest, err = previewDigest(state, baseline)
 		return state, err
 	case "approve":
@@ -226,7 +242,7 @@ func rehearseFilm(p Principal, key string, op filmApply) (any, error) {
 }
 
 func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, key string) (any, error) {
-	if !ValidID(op.Operation) || !ValidID(op.Expected) || !ValidID(op.Project) {
+	if !op.validPayload() || !ValidID(op.Operation) || !ValidID(op.Expected) || !ValidID(op.Project) {
 		return nil, ErrInvalid
 	}
 	if e := writable(ctx, s.db, p, op.Project); e != nil {

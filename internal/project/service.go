@@ -471,6 +471,12 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 	if head != c.Expected {
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
 	}
+	if e = s.executeFilmCut(ctx, p, &c); e != nil {
+		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
+			return s.terminal(ctx, p, c, "failed", e)
+		}
+		return Result{}, e
+	}
 	if e = s.executeCharacterImport(ctx, p, &c); e != nil {
 		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
 			return s.terminal(ctx, p, c, "failed", e)

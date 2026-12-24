@@ -57,7 +57,7 @@
   },
   {
     "name": "project.production_read",
-    "description": "Read current VF single-shot draft, immutable input and take. Never generates. Start or resume here.",
+    "description": "读取当前逐镜进度和原片。多镜以 production.sequence、takes 和 cut 核对计划、选段和候审成片。只读。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -75,7 +75,7 @@
   },
   {
     "name": "project.production_apply",
-    "description": "自然单镜 24fps，建议显式 duration_seconds=15。rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。均不生成。",
+    "description": "自然景物 24fps。导演多镜先 sequence 登记 2–3 镜共 360 帧，逐镜收齐再 cut 选段硬切。每镜 rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。cut 会在服务端导出候审片。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -94,11 +94,125 @@
           "minLength": 1,
           "maxLength": 800
         },
+        "sequence": {
+          "type": "object",
+          "properties": {
+            "script": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "preparation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "shots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "shot_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 800
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "frames": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 359
+                  }
+                },
+                "required": [
+                  "shot_id",
+                  "description",
+                  "frames"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "script",
+            "preparation",
+            "shots"
+          ],
+          "additionalProperties": false
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "take_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 800
+              },
+              "source_in_frame": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "source_out_frame": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "take_key",
+              "source_in_frame",
+              "source_out_frame"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 2,
+          "maxItems": 3
+        },
+        "edit_decision": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "enum": [
+                "crew-editing",
+                "crew-videoedit"
+              ]
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 800
+            },
+            "field": {
+              "const": "clips"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "role",
+            "ref",
+            "field",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
         "action": {
           "enum": [
             "rehearse",
             "draft",
-            "approve"
+            "approve",
+            "sequence",
+            "cut"
           ]
         },
         "parent": {

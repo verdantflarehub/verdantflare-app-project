@@ -117,6 +117,10 @@ func filmPlan(old Manifest, req CommitRequest, st filmState, document contentObj
 		files = append(files, FileUpdate{Path: root + name, Role: role, Text: &data, MIME: mime})
 	}
 	switch st.Phase {
+	case "planned":
+		files = st.Sequence.files()
+	case "cut":
+		return planFilmCut(old, req, st, document, docID)
 	case "preview":
 		text("Shot.yaml", "script", st.Shot, "text/plain")
 		text("preview.json", "review", st, "application/json")
@@ -137,7 +141,7 @@ func filmPlan(old Manifest, req CommitRequest, st filmState, document contentObj
 		return preparePlan{}, e
 	}
 	if document == nil {
-		if st.Phase != "preview" || len(old.DomainDocuments) != 0 {
+		if (st.Phase != "preview" && st.Phase != "planned") || len(old.DomainDocuments) != 0 {
 			return preparePlan{}, ErrConflict
 		}
 		document = newFilmDocument(st, old)
@@ -146,20 +150,29 @@ func filmPlan(old Manifest, req CommitRequest, st filmState, document contentObj
 		plan.Manifest.DomainDocuments = []DomainDocument{{Type: "project-content", FileID: docID}}
 	}
 	creative := objectOf(document["creative_video"])
-	shots := listOf(creative["shots"])
-	if len(shots) != 1 || str(objectOf(shots[0])["key"]) != st.Shot.ShotID {
+	if st.Phase == "planned" {
+		st.Sequence.populate(creative, plan.Manifest.Files)
+	}
+	shots, err := indexObjects(creative["shots"], "shots")
+	if err != nil || (st.Sequence == nil && len(shots) != 1) || (st.Sequence != nil && len(shots) != len(st.Sequence.Shots)) {
 		return preparePlan{}, ErrConflict
 	}
-	shot := objectOf(shots[0])
-	if st.Phase == "preview" {
+	shot := shots[st.Shot.ShotID]
+	if shot == nil && st.Phase != "planned" {
+		return preparePlan{}, ErrConflict
+	}
+	if st.Phase == "preview" && st.Sequence == nil {
 		shot["planned_frames"] = st.Shot.seconds() * 24
 	}
 	for _, f := range plan.Manifest.Files {
 		if f.Path == root+"take.mp4" {
 			st.File = f.ID
 		}
-		if f.Path == root+"start.png" {
+		if f.Path == root+"start.png" && st.Phase == "preview" {
 			shot["storyboard_file_id"] = f.ID
+			if st.Sequence != nil && st.Parent == "" {
+				creative["rights"] = append(listOf(creative["rights"]), contentObject{"key": st.Draft, "subject_kind": "file", "subject_key": f.ID, "status": "unverified", "evidence_file_id": nil})
+			}
 		}
 	}
 	if st.Phase == "archived" {
@@ -171,8 +184,14 @@ func filmPlan(old Manifest, req CommitRequest, st filmState, document contentObj
 		take := contentObject{"key": st.Draft, "shot_key": st.Shot.ShotID, "file_id": st.File, "status": "candidate", "run_ref": contentObject{"service_id": run.ServiceID, "run_id": run.RunID}, "input_file_ids": []any{shot["storyboard_file_id"]}}
 		shot["take_keys"] = append(listOf(shot["take_keys"]), st.Draft)
 		creative["takes"] = append(listOf(creative["takes"]), take)
+		if st.Sequence != nil {
+			if st.Media == nil || !st.Media.Valid() {
+				return preparePlan{}, ErrInvalid
+			}
+			st.Takes = append(st.Takes, filmTake{Shot: st.Shot.ShotID, Key: st.Draft, File: st.File, Task: st.Task, Ref: *st.Media})
+		}
 	}
-	if st.Phase == "preview" || st.Phase == "archived" {
+	if st.Phase == "planned" || st.Phase == "preview" || st.Phase == "archived" {
 		data := filmJSON(document)
 		if _, e = creativeShape([]byte(data), plan.Manifest); e != nil {
 			return preparePlan{}, fmt.Errorf("film document: %w", e)
