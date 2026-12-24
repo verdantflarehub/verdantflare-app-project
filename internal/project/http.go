@@ -148,6 +148,16 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				return
 			}
 			result, err = s.resolveFilm(r.Context(), p, q)
+		case "/internal/v1/project/video_candidate":
+			if !primaryOK {
+				reject("identity", ErrForbidden)
+				return
+			}
+			var q videoCandidate
+			if !decode(&q) {
+				return
+			}
+			result, err = s.collectVideoCandidate(r.Context(), p, q)
 		case "/internal/v1/project/production_event":
 			if !primaryOK {
 				reject("identity", ErrForbidden)
