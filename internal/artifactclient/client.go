@@ -64,6 +64,10 @@ func NewWithCA(base, token, caFile string) (*Client, error) {
 	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (c *Client) request(ctx context.Context, p project.Principal, method, path string, body []byte) (*http.Response, error) {
+	return c.scopedRequest(ctx, p, method, path, body, "")
+}
+
+func (c *Client) scopedRequest(ctx context.Context, p project.Principal, method, path string, body []byte, pid string) (*http.Response, error) {
 	if !p.Valid() {
 		return nil, project.ErrForbidden
 	}
@@ -76,6 +80,9 @@ func (c *Client) request(ctx context.Context, p project.Principal, method, path 
 	r.Header.Set("X-Organization-Id", p.OrganizationID)
 	r.Header.Set("X-Request-Id", p.RequestID)
 	r.Header.Set("Content-Type", "application/json")
+	if pid != "" {
+		r.Header.Set("X-Project-Id", pid)
+	}
 	response, e := c.http.Do(r)
 	if e != nil {
 		return nil, project.ErrDependency
@@ -310,4 +317,23 @@ func (c *Client) Retain(ctx context.Context, p project.Principal, o project.Rete
 		return project.ErrDependency
 	}
 	return nil
+}
+
+// ResolveDeliveryMedia receives a project checked by the delivery operation.
+func (c *Client) ResolveDeliveryMedia(ctx context.Context, p project.Principal, pid, id string) (project.ContentVersion, error) {
+	var v project.ContentVersion
+	version, ok := strings.CutPrefix(id, "vfa1_")
+	if !ok || !project.ValidID(version) || !project.ValidID(pid) {
+		return v, project.ErrInvalid
+	}
+	data, _ := json.Marshal(map[string]string{"project_id": pid, "artifact_id": id})
+	resp, err := c.scopedRequest(ctx, p, "POST", "/v2/artifacts/media/resolve", data, pid)
+	if err != nil {
+		return v, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("X-Request-Id") != p.RequestID || strictjson.Decode(resp.Body, 16<<10, &v) != nil || !validVersion(v, p) || v.VersionID != version || v.Source.ProjectID != pid {
+		return project.ContentVersion{}, project.ErrDependency
+	}
+	return v, nil
 }

@@ -3,8 +3,10 @@
 package project
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -312,5 +314,104 @@ func TestDashboardLookSaveAndRecovery(t *testing.T) {
 		len(listOf(uniqueDramaObject(person["states"], "young")["marks"])) != 0 ||
 		uniqueDramaObject(adult["marks"], "look_note")["description"] != "长发" {
 		t.Fatal("look save touched another object")
+	}
+}
+
+func (a *integrationArtifact) ResolveDeliveryMedia(_ context.Context, p Principal, pid, id string) (ContentVersion, error) {
+	for ref, v := range a.versions {
+		if "vfa1_"+ref.VersionID == id && v.Source.ProjectID == pid && v.OrganizationID == p.OrganizationID {
+			return v, nil
+		}
+	}
+	return ContentVersion{}, ErrNotFound
+}
+func TestDeliveryImportFixedMedia(t *testing.T) {
+	ctx := t.Context()
+	f, content, _, restart := setupPublicationIntegration(t)
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+	r := deliveryImport{ProjectID: f.source.ProjectID, Revision: f.source.RevisionID, Commit: newID(), Filename: "frame.png", Kind: "other", SHA256: strings.Repeat("a", 64), MediaID: "vfa1_" + ref.VersionID}
+	v := ContentVersion{SchemaVersion: 2, ContentRef: ref, Size: 12, MIME: "image/png", OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, SHA256: r.SHA256, Source: Source{ProjectID: r.ProjectID, Kind: "user_import"}}
+	svc := restart()
+	raw := publicationJSON(t, map[string]string{"project_id": r.ProjectID, "commit_id": r.Commit, "expected_revision_id": r.Revision, "artifact_id": r.MediaID, "kind": r.Kind, "filename": r.Filename, "sha256": r.SHA256})
+	token := strings.Repeat("p", 32)
+	handler, err := svc.HTTPHandler(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(origin string, body []byte, want int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/internal/v1/project/delivery_import", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Organization-Id", p.OrganizationID)
+		req.Header.Set("X-User-Id", p.SubjectID)
+		req.Header.Set("X-Request-Id", p.RequestID)
+		req.Header.Set("X-Review-Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != want {
+			t.Fatal("fixed request", resp.Code, want)
+		}
+	}
+	post("agent", raw, 403)
+	bad := r
+	bad.Ref = ref
+	post("human_interactive", publicationJSON(t, bad), 400)
+	if _, err := svc.importDelivery(ctx, p, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatal("mixed", err)
+	}
+	other := v
+	other.CreatedBy = newID()
+	content.versions[ref] = other
+	if _, err := svc.importDelivery(ctx, p, r); !errors.Is(err, ErrForbidden) {
+		t.Fatal("owner", err)
+	}
+	content.versions[ref] = v
+	post("human_interactive", raw, 200)
+	first, err := svc.importDelivery(ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, e := restart().importDelivery(ctx, p, r); e != nil || again.RevisionID != first.RevisionID {
+		t.Fatal("recovery", e)
+	}
+	r.Filename = "renamed.png"
+	r.Commit = newID()
+	if _, err = svc.importDelivery(ctx, p, r); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale revision")
+	}
+	r.Revision = first.RevisionID
+	r.Commit = newID()
+	second, err := svc.importDelivery(ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := svc.publicationDocument(ctx, p, r.ProjectID, second.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := 0
+	for _, file := range doc.Opened.Manifest.Files {
+		if file.Content == ref {
+			matches++
+		}
+	}
+	if matches != 2 || content.versions[ref] != v {
+		t.Fatal("original changed", matches)
+	}
+	restored, err := svc.Commit(ctx, p, CommitRequest{ProjectID: r.ProjectID, CommitID: newID(), ExpectedRevisionID: second.RevisionID, Manifest: &f.source.Manifest})
+	if err != nil {
+		t.Fatal("detach", err)
+	}
+	for _, file := range restored.Manifest.Files {
+		if file.Content == ref {
+			t.Fatal("still attached")
+		}
+	}
+	history, err := svc.publicationDocument(ctx, p, r.ProjectID, first.RevisionID)
+	if err != nil || content.versions[ref] != v || history.Opened.Manifest.Files[len(history.Opened.Manifest.Files)-1].Content != ref {
+		t.Fatal("history unavailable", err)
 	}
 }

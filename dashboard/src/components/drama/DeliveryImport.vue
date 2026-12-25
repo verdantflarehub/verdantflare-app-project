@@ -30,11 +30,11 @@ function forget(){
 }
 async function run(selected?:File){
  if(!alive||revoked.value||busy.value||!ready.value||!client||!project.can_write||project.head_revision_id!==project.revision_id)return
- if(!selected&&!draft.value?.content_ref)return
+ if(!selected&&!draft.value?.content_ref&&!draft.value?.artifact_id)return
  busy.value=true;dashboardHost.setDirty(true)
  try{
   message.value='正在核对原件…'
-  const record=selected?await client.transfer(selected,project.revision_id,kind.value,episode.value):draft.value!
+  const record=selected?await client.transfer(selected,project.revision_id,kind.value,episode.value):client.resume(draft.value!,project.revision_id)
   if(!alive)return
   message.value='正在登记项目成果…'
   const revision=await client.register(record)
@@ -74,7 +74,7 @@ onBeforeUnmount(()=>{
 <template>
 <section class="import-output" aria-label="上传项目成果" :aria-busy="busy">
  <div v-if="!revoked" class="summary"><strong>{{draft?.filename||'上传本地成果'}}</strong>
-  <small>{{draft?.content_ref?'原件已上传，继续核对项目登记。':draft?'请重新选择同一份本地原件。':'按用途归档，保留同名原件。单个文件最多 64 MiB。'}}</small>
+  <small>{{(draft?.content_ref||draft?.artifact_id)?'原件已上传，继续核对项目登记。':draft?'请重新选择同一份本地原件。':'按用途归档，保留同名原件。单个文件最多 64 MiB。'}}</small>
  </div>
  <div v-if="!revoked" class="controls">
   <select v-if="episodes.length" aria-label="成果所属范围" v-model="episode" :disabled="busy||!!draft">
@@ -84,7 +84,7 @@ onBeforeUnmount(()=>{
    <option v-for="(label,key) in outputKinds" :key="key" :value="key">{{label}}</option>
   </select>
   <input ref="file" hidden type="file" @change="onFile">
-  <button v-if="draft?.content_ref" data-testid="resume-delivery" class="btn primary" :disabled="busy||!ready" @click="run()">继续核对</button>
+  <button v-if="(draft?.content_ref||draft?.artifact_id)" data-testid="resume-delivery" class="btn primary" :disabled="busy||!ready" @click="run()">继续核对</button>
   <button v-else class="btn primary" :disabled="busy||!ready" @click="file?.click()">
    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
    {{draft?'重选原件':'选择文件上传'}}
