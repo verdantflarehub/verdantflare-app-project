@@ -17,7 +17,8 @@ import (
 	"time"
 )
 
-func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
+func newCrewTestService(t *testing.T) *Service {
+	t.Helper()
 	ctx := context.Background()
 	db := testdb.New(t)
 	if err := migrations.ApplyFresh(ctx, db, 1, 1); err != nil {
@@ -37,6 +38,13 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return svc
+}
+
+func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
+	ctx := context.Background()
+	svc := newCrewTestService(t)
+	db := svc.db
 	owner := Principal{OrganizationID: id(30), SubjectID: id(31), RequestID: newID()}
 	created, err := svc.Create(ctx, owner, CreateRequest{CommitID: newID(), Name: "Crew test", Category: "image", EntryPath: "brief.md", EntryText: "# Brief"})
 	if err != nil {
