@@ -120,6 +120,15 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		}
 		var result any
 		switch r.URL.Path {
+		case tryonPhotoPath:
+			var req struct {
+				ProjectID string `json:"project_id"`
+			}
+			if !decode(&req) {
+				return
+			}
+			err = s.authorizeTryOnPhoto(r.Context(), p, req.ProjectID)
+			result = map[string]bool{"allowed": err == nil}
 		case "/internal/v1/project/skill_guide":
 			var q filmQuery
 			if !decode(&q) {

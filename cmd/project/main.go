@@ -132,6 +132,11 @@ func run() error {
 	} else if wmCaller != nil {
 		scopedCallers = append(scopedCallers, *wmCaller)
 	}
+	if caller, e := project.ParseTryOnCallerFromEnv(os.Getenv, serviceToken, time.Now().UTC()); e != nil {
+		return e
+	} else if caller != nil {
+		scopedCallers = append(scopedCallers, *caller)
+	}
 	internal, err := svc.HTTPHandlerWithCallers(serviceToken, scopedCallers)
 	if err != nil {
 		return err
