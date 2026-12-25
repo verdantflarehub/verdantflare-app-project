@@ -119,6 +119,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err = svc.ConfigureCrewReview(os.Getenv("PROJECT_CREW_REVIEW_PUBLIC_KEY")); err != nil {
+		return err
+	}
 	svc.EnableCreationSpace(os.Getenv("PROJECT_CREATION_SPACE_ENABLED") == "true")
 	if err = svc.ConfigureRewriter(os.Getenv, serviceToken, ownCoord, peerCoord, os.Getenv("WORLD_SERVICE_TOKEN"), os.Getenv("ARTIFACT_SERVICE_TOKEN")); err != nil {
 		return err

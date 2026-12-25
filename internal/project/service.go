@@ -18,6 +18,7 @@ import (
 )
 
 type Service struct {
+	crewReviewKey   []byte
 	creationEnabled bool
 	rewriter        *textRewriter
 	cacheOnce       sync.Once

@@ -49,15 +49,17 @@ type CrewRequest struct {
 	Submission       *CrewSubmission `json:"submission,omitempty"`
 }
 type CrewSubmission struct {
-	Kind      string     `json:"kind"`
-	Note      string     `json:"note,omitempty"`
-	File      *CrewFile  `json:"file,omitempty"`
-	Inputs    []CrewFile `json:"inputs,omitempty"`
-	Candidate string     `json:"candidate_event_id,omitempty"`
-	Service   string     `json:"service_id,omitempty"`
-	Run       string     `json:"run_id,omitempty"`
-	Timeout   int64      `json:"timeout_seconds,omitempty"`
-	Verdict   string     `json:"verdict,omitempty"`
+	Previous    string     `json:"previous_selection_event_id,omitempty"`
+	ReviewProof string     `json:"review_proof,omitempty"`
+	Kind        string     `json:"kind"`
+	Note        string     `json:"note,omitempty"`
+	File        *CrewFile  `json:"file,omitempty"`
+	Inputs      []CrewFile `json:"inputs,omitempty"`
+	Candidate   string     `json:"candidate_event_id,omitempty"`
+	Service     string     `json:"service_id,omitempty"`
+	Run         string     `json:"run_id,omitempty"`
+	Timeout     int64      `json:"timeout_seconds,omitempty"`
+	Verdict     string     `json:"verdict,omitempty"`
 }
 type crewExternalWait struct {
 	Service  string    `json:"service_id,omitempty"`
@@ -66,6 +68,8 @@ type crewExternalWait struct {
 	Deadline time.Time `json:"deadline"`
 }
 type CrewState struct {
+	SelectionEvent       string            `json:"selection_event_id,omitempty"`
+	Selection            *CrewSelection    `json:"selection,omitempty"`
 	Wait                 *crewExternalWait `json:"external_wait,omitempty"`
 	WaitAtCheckpointMS   int64             `json:"external_wait_ms_at_checkpoint,omitempty"`
 	Assignment           CrewAssignment    `json:"assignment"`
@@ -83,11 +87,12 @@ type crewRun struct {
 	Deadline  time.Time `json:"deadline"`
 }
 type crewReceipt struct {
-	OutputRevision string   `json:"output_revision_id,omitempty"`
-	Generation     string   `json:"generation"`
-	Event          string   `json:"event_id,omitempty"`
-	Phase          string   `json:"phase"`
-	Run            *crewRun `json:"run,omitempty"`
+	Selection      *CrewSelection `json:"selection,omitempty"`
+	OutputRevision string         `json:"output_revision_id,omitempty"`
+	Generation     string         `json:"generation"`
+	Event          string         `json:"event_id,omitempty"`
+	Phase          string         `json:"phase"`
+	Run            *crewRun       `json:"run,omitempty"`
 }
 
 func (st CrewState) remaining(now time.Time) int64 {
@@ -256,15 +261,24 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			return nil, err
 		}
 	}
+	if (r.Action == "status" || r.Action == "select") && st.Phase == "selected" && st.SelectionEvent == "" {
+		if err = tx.QueryRow(ctx, "SELECT event_id::text FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND action='select' AND payload#>>'{submission,candidate_event_id}'=$5 ORDER BY created_at DESC,event_id DESC LIMIT 1", append(key, st.Generation, st.Selected)...).Scan(&st.SelectionEvent); err != nil {
+			return nil, err
+		}
+	}
 	if r.Action == "status" {
 		if fresh || !crewDirector(role) && (role != "reader" || p.SubjectID != st.Assignment.Worker) {
 			return nil, ErrForbidden
+		}
+		if !crewDirector(role) {
+			// Reply references and the human decision maker are director-only audit data.
+			st.Selection = nil
 		}
 		events := []json.RawMessage{}
 		// Dispatch events keep the input snapshot even after reassignment replaces state.
 		rows, e := tx.Query(ctx, `SELECT jsonb_build_object(
 			'event_id',event_id,'generation',generation,'action',action,
-			'submission',payload->'submission','receipt',receipt,'created_at',created_at)
+			'submission',payload->'submission','receipt',CASE WHEN $4 THEN receipt ELSE receipt - 'selection' END,'created_at',created_at)
 			|| CASE WHEN $4 AND action IN ('dispatch','reassign') THEN jsonb_build_object(
 				'input_revision_id',payload#>'{assignment,input_revision_id}',
 				'inputs',payload#>'{assignment,inputs}',
@@ -289,7 +303,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		}
 		return map[string]any{"state": st, "active_ms": st.activeMS(now), "external_wait_ms": st.externalWaitMS(now), "remaining_ms": st.remaining(now), "timed_out": (st.Phase == "working" || st.Phase == "assigned" || st.Phase == "waiting_human") && st.remaining(now) == 0, "events": events}, nil
 	}
-	if r.ExpectedRevision != "" && !crewDirector(role) {
+	if (r.ExpectedRevision != "" || r.Action == "select") && !crewDirector(role) {
 		return nil, ErrForbidden
 	}
 	hash := coordination.Fingerprint(r)
@@ -369,6 +383,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			st.Candidate = ""
 			st.QC = ""
 			st.Selected = ""
+			st.SelectionEvent, st.Selection = "", nil
 		case "resume":
 			if st.Phase != "waiting_human" || st.RemainingMS == 0 {
 				return nil, ErrConflict
@@ -379,25 +394,24 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			if r.ExpectedRevision != "" && (st.Assignment.Kind != "crew" || st.Assignment.TargetKind != "shot" || st.remaining(now) == 0) {
 				return nil, ErrConflict
 			}
-			if (st.Phase != "working" && st.Phase != "waiting_human") || st.QC == "" || r.Submission == nil || r.Submission.Candidate != st.Candidate {
+			if r.Action == "revise" && (st.Candidate != r.Submission.Candidate || st.QC == "") {
 				return nil, ErrConflict
 			}
-			if st.Assignment.Human && p.ReviewOrigin != "human_interactive" {
+			if st.Phase != "working" && st.Phase != "waiting_human" && !(r.Action == "select" && st.Phase == "selected") {
+				return nil, ErrConflict
+			}
+			if r.Submission.Previous != st.SelectionEvent {
+				return nil, ErrConflict
+			}
+			if st.Candidate == r.Submission.Candidate && st.QC == "" {
+				return nil, ErrConflict
+			}
+			if st.Assignment.Human && p.ReviewOrigin != "human_interactive" && r.Submission.ReviewProof == "" {
 				return nil, ErrForbidden
 			}
-			var source CrewRequest
-			if err = tx.QueryRow(ctx, "SELECT payload FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND event_id=$5", append(key, st.Generation, st.Candidate)...).Scan(&source); err != nil {
-				return nil, err
-			}
-			m, _, e := revision(ctx, tx, p.OrganizationID, r.ProjectID, head)
+			selection, e := s.crewSelection(ctx, tx, p, r, st, head, now)
 			if e != nil {
 				return nil, e
-			}
-			if r.ExpectedRevision != "" && !st.Assignment.matchesProductionHead(head, crewFileVersions(m)) {
-				return nil, ErrConflict
-			}
-			if source.Submission == nil || source.Submission.File == nil || !crewRefs([]CrewFile{*source.Submission.File}, m) {
-				return nil, ErrConflict
 			}
 			if r.Action == "revise" {
 				st.checkpoint(now)
@@ -405,7 +419,14 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				st.Phase, st.Started = "working", now
 				break
 			}
-			st.Selected = st.Candidate
+			// Keep the legacy candidate fields aligned with the selected file.
+			st.Candidate, st.Selected, st.QC = selection.Candidate, selection.Candidate, selection.QC
+			st.SelectionEvent, st.Selection = r.Event, selection
+			result.Selection = selection
+			// Only the request fingerprint and verified references survive the transaction.
+			submission := *r.Submission
+			submission.ReviewProof = ""
+			r.Submission = &submission
 			st.checkpoint(now)
 			st.Phase = "selected"
 		}
@@ -619,7 +640,8 @@ func (x CrewSubmission) valid(action string) bool {
 		}
 		y.Candidate, y.Note = "", ""
 	case "select":
-		if x.Kind != "selection" {
+		y.Previous, y.ReviewProof = "", ""
+		if x.Kind != "selection" || !ValidID(x.Candidate) || (x.Previous != "" && !ValidID(x.Previous)) || len(x.ReviewProof) > 8192 || x.ReviewProof != "" && x.Note != "" {
 			return false
 		}
 		y.Candidate = ""
@@ -650,7 +672,7 @@ func (x CrewSubmission) valid(action string) bool {
 	default:
 		return false
 	}
-	return y.Note == "" && y.File == nil && len(y.Inputs) == 0 && y.Candidate == "" && y.Service == "" && y.Run == "" && y.Timeout == 0 && y.Verdict == ""
+	return y.Previous == "" && y.ReviewProof == "" && y.Note == "" && y.File == nil && len(y.Inputs) == 0 && y.Candidate == "" && y.Service == "" && y.Run == "" && y.Timeout == 0 && y.Verdict == ""
 }
 
 func validCrewDigest(s string) bool {

@@ -184,6 +184,10 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	if !ValidID(originalTake.VersionID) || !ValidID(replacementTake.VersionID) || originalTake.VersionID == replacementTake.VersionID {
 		t.Fatal("two distinct project file versions required")
 	}
+	var staleSelection CrewRequest
+	t.Run("select older take and replace it", func(t *testing.T) {
+		staleSelection = testCrewChoices(t, svc, owner, worker, collector, projectID, delivered.RevisionID, originalTake, replacementTake, file)
+	})
 	assignment.Revision = delivered.RevisionID
 	assignment.Worker = replacement.SubjectID
 	assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(nextToken)))
@@ -524,6 +528,10 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 		revised, err := svc.Commit(ctx, owner, CommitRequest{ProjectID: projectID, ExpectedRevisionID: delivered.RevisionID, CommitID: newID(), Changes: &Changes{UpsertFiles: &updates}})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if staleSelection.Event != "" {
+			// The older candidate passed QC, but this commit replaced its exact file version.
+			call(owner, staleSelection, ErrConflict)
 		}
 		call(replacement, req("pause"), nil)
 		status := func() map[string]any {

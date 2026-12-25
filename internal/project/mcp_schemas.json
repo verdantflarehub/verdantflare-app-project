@@ -1379,7 +1379,7 @@
   },
   {
     "name": "project.crew_task",
-    "description": "Dispatch, claim and review generation-bound crew work. Registering a run keeps active work open. Submit kind wait_external with its run reference to suspend active time; claim resumes the same assignment. Status includes external_wait_ms. All writes require stable event_id; all except dispatch require generation.",
+    "description": "Dispatch, claim and review generation-bound crew work. Registering a run keeps active work open. Submit kind wait_external with its run reference to suspend active time; claim resumes the same assignment. Status includes external_wait_ms. Select a current-generation candidate with passing QC. To replace it, pass the current selection_event_id as submission.previous_selection_event_id. Agent-recorded human decisions require a trusted host review_proof. All writes require stable event_id; all except dispatch require generation.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1556,6 +1556,15 @@
                 "additionalProperties": false
               },
               "maxItems": 128
+            },
+            "previous_selection_event_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "review_proof": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
             },
             "candidate_event_id": {
               "type": "string",
