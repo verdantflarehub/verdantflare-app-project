@@ -415,3 +415,58 @@ func TestDeliveryImportFixedMedia(t *testing.T) {
 		t.Fatal("history unavailable", err)
 	}
 }
+
+// The public request stays fixed-ID only, including replay after a restart.
+func TestImageUpdate(t *testing.T) {
+	f, content, _, restart := setupPublicationIntegration(t)
+	p := f.principal
+	ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+	v := ContentVersion{SchemaVersion: 2, ContentRef: ref, OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID,
+		Size: 10, MIME: "image/png", SHA256: strings.Repeat("a", 64), Source: Source{ProjectID: f.source.ProjectID, Kind: "task_output", ServiceID: "image", RunID: "face-test"}}
+	content.versions[ref] = v
+	provenance := `{"kind":"tryon-result-source"}`
+	files := []FileUpdate{{Path: "tryon/results/test/image.png", Role: "image", MediaID: "vfa1_" + ref.VersionID, SHA256: v.SHA256},
+		{Path: "tryon/results/test/source.json", Role: "provenance", Text: &provenance, MIME: "application/json"}}
+	r := CommitRequest{ProjectID: f.source.ProjectID, ExpectedRevisionID: f.source.RevisionID, CommitID: newID(), Changes: &Changes{UpsertFiles: &files}}
+	svc := restart()
+	ctx := t.Context()
+	files[0].Content = &ref
+	if _, err := svc.Commit(ctx, p, r); !errors.Is(err, ErrInvalid) {
+		t.Fatal("mixed identity", err)
+	}
+	files[0].Content = nil
+	for _, change := range []func(*ContentVersion){
+		func(v *ContentVersion) { v.CreatedBy = newID() }, func(v *ContentVersion) { v.SHA256 = strings.Repeat("b", 64) },
+		func(v *ContentVersion) { v.Source.ServiceID = "video" }, func(v *ContentVersion) { v.Source.ProjectID = newID() },
+		func(v *ContentVersion) { v.MIME = "application/json" }, func(v *ContentVersion) { v.Source.Kind = "user_import" },
+	} {
+		bad := v
+		change(&bad)
+		content.versions[ref] = bad
+		if _, err := svc.Commit(ctx, p, r); err == nil {
+			t.Fatal("wrong receipt accepted")
+		}
+	}
+	content.versions[ref] = v
+	decoded, err := decodeCommit(publicationJSON(t, r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := svc.Commit(ctx, p, decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (*decoded.Changes.UpsertFiles)[0].Content != nil {
+		t.Fatal("incoming request changed")
+	}
+	second, err := restart().Commit(ctx, p, r)
+	if err != nil || first.RevisionID != second.RevisionID {
+		t.Fatal("replay", err)
+	}
+	for _, file := range second.Manifest.Files {
+		if file.Path == files[0].Path && file.Content == ref {
+			return
+		}
+	}
+	t.Fatal("missing fixed version")
+}

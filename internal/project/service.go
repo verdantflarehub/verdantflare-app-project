@@ -291,6 +291,10 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 	if e != nil {
 		return Result{}, ErrInvalid
 	}
+	r, e = s.resolveImageUpdates(ctx, p, r)
+	if e != nil {
+		return Result{}, e
+	}
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
 		return Result{}, e

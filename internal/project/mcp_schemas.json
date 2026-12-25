@@ -246,6 +246,14 @@
                     "minLength": 3,
                     "maxLength": 256,
                     "pattern": "^[^\\s;/]+/[^\\s;]+(?:;[^\\r\\n]+)?$"
+                  },
+                  "artifact_id": {
+                    "type": "string",
+                    "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                   }
                 },
                 "oneOf": [
@@ -264,6 +272,16 @@
                           "required": [
                             "mime"
                           ]
+                        },
+                        {
+                          "required": [
+                            "artifact_id"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "sha256"
+                          ]
                         }
                       ]
                     }
@@ -274,8 +292,52 @@
                       "mime"
                     ],
                     "not": {
-                      "required": [
-                        "content_ref"
+                      "anyOf": [
+                        {
+                          "required": [
+                            "content_ref"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "artifact_id"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "sha256"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "artifact_id",
+                      "sha256"
+                    ],
+                    "properties": {
+                      "role": {
+                        "const": "image"
+                      }
+                    },
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "content_ref"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "text"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "mime"
+                          ]
+                        }
                       ]
                     }
                   }

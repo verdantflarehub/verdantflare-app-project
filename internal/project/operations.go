@@ -67,6 +67,8 @@ type MetadataChange struct {
 	EntryDocumentID *string `json:"entry_document_id,omitempty"`
 }
 type FileUpdate struct {
+	MediaID string      `json:"artifact_id,omitempty"`
+	SHA256  string      `json:"sha256,omitempty"`
 	ID      string      `json:"file_id,omitempty"`
 	Path    string      `json:"path"`
 	Role    string      `json:"role"`
