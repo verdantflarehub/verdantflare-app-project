@@ -1,0 +1,235 @@
+package project
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"errors"
+	"github.com/dlclark/regexp2"
+	"github.com/jackc/pgx/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
+	"github.com/verdantflarehub/verdantflare-app-project/internal/mcprpc"
+)
+
+// Compile from the startup catalog, leaving execution schemas untouched.
+func compileQuoteSchemas(tools []MCPTool) (map[string]*jsonschema.Schema, error) {
+	out := map[string]*jsonschema.Schema{}
+	for _, op := range tools {
+		if op.Name == "project.budget" {
+			continue
+		}
+		schema := map[string]any{}
+		for k, v := range op.InputSchema {
+			schema[k] = v
+		}
+		required := []any{}
+		for _, v := range schemaRequired(schema) {
+			if v == "commit_id" && op.Name != "project.commit_status" && op.Name != "project.review_status" || v == "operation_id" || v == "change_id" && op.Name != "project.lifecycle_status" {
+				continue
+			}
+			required = append(required, v)
+		}
+		schema["required"] = required
+		c := jsonschema.NewCompiler()
+		c.AssertFormat()
+		c.UseRegexpEngine(func(pattern string) (jsonschema.Regexp, error) {
+			re, err := regexp2.Compile(pattern, regexp2.ECMAScript)
+			if err != nil {
+				return nil, err
+			}
+			re.MatchTimeout = 100 * time.Millisecond
+			return schemaRegexp{re}, nil
+		})
+		url := "urn:project:quote:" + op.Name
+		if err := c.AddResource(url, schema); err != nil {
+			return nil, err
+		}
+		compiled, err := c.Compile(url)
+		if err != nil {
+			return nil, err
+		}
+		out[op.Name] = compiled
+	}
+	return out, nil
+}
+func schemaRequired(schema map[string]any) []any { keys, _ := schema["required"].([]any); return keys }
+
+func budgetControl(a map[string]any) string {
+	for k := range a {
+		switch strings.ToLower(strings.ReplaceAll(k, "_", "")) {
+		case "budget", "budgetlimit", "budgetunit", "priceceiling", "maxcost", "maxprice", "costlimit", "points", "platformpoints", "quoteid":
+			return k
+		}
+	}
+	return ""
+}
+func quoteFailure(w http.ResponseWriter, r mcprpc.Request, status int, code, field string) {
+	writeQuote(w, r, status, map[string]any{"code": code, "field": field})
+}
+func writeQuote(w http.ResponseWriter, r mcprpc.Request, status int, v map[string]any) {
+	b, _ := json.Marshal(v)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	mcprpc.Result(w, r, map[string]any{"structuredContent": v, "content": []map[string]string{{"type": "text", "text": string(b)}}, "isError": status >= 400})
+}
+func (s *Service) quoteProject(w http.ResponseWriter, r *http.Request, p Principal, req mcprpc.Request, schemas map[string]*jsonschema.Schema, envelope map[string]any) {
+	invalid := func(path string) { quoteFailure(w, req, 400, "INVALID_ARGUMENT", path) }
+	name, _ := envelope["tool"].(string)
+	if name == "" {
+		invalid("tool")
+		return
+	}
+	schema := schemas[name]
+	if schema == nil {
+		quoteFailure(w, req, 404, "tool_not_found", "tool")
+		return
+	}
+	a, _ := envelope["arguments"].(map[string]any)
+	if a == nil || len(envelope) != 2 {
+		invalid("arguments")
+		return
+	}
+	if k := budgetControl(a); k != "" {
+		quoteFailure(w, req, 400, "unsupported_parameter", "arguments."+k)
+		return
+	}
+	if err := schema.Validate(a); err != nil {
+		path := "arguments"
+		if v, ok := err.(*jsonschema.ValidationError); ok {
+			for len(v.Causes) > 0 {
+				v = v.Causes[0]
+			}
+			for _, key := range v.InstanceLocation {
+				path += "." + key
+			}
+			if req, ok := v.ErrorKind.(*kind.Required); ok && len(req.Missing) > 0 {
+				path += "." + req.Missing[0]
+			}
+		}
+		invalid(path)
+		return
+	}
+	id, _ := a["project_id"].(string)
+	if locator, ok := a["target_locator"].(map[string]any); ok {
+		id, _ = locator["project_id"].(string)
+	}
+	if hdr := r.Header.Get("X-Project-Id"); hdr != "" && hdr != id {
+		invalid("arguments.project_id")
+		return
+	}
+	if err := s.quoteAccess(r, p, name, id, a); err != nil {
+		status, code := httpFailure(err)
+		quoteFailure(w, req, status, code, "arguments")
+		return
+	}
+	writeQuote(w, req, 200, projectQuote(name, a))
+}
+func projectQuote(name string, a map[string]any) map[string]any {
+	basis := map[string]any{"count": 1, "operation": strings.TrimPrefix(name, "project.")}
+	for _, k := range []string{"source_file_ids", "changes"} {
+		if v, ok := a[k].([]any); ok {
+			basis[k+"_count"] = len(v)
+		}
+	}
+	if edge, ok := a["edge"]; ok {
+		basis["edge"] = edge
+	}
+	q := map[string]any{"tool": name, "estimated_at": time.Now().UTC().Format(time.RFC3339Nano), "basis": basis, "status": "free", "items": []any{}, "reason": nil, "points": nil}
+	if name == "project.drama_rewrite" {
+		q["status"] = "unknown"
+		q["items"] = []any{map[string]any{"source": "text_model", "unit": nil, "amount": nil}}
+		q["reason"] = "Model usage and native rates are unavailable before rewriting."
+	}
+	return q
+}
+func (s *Service) quoteAccess(r *http.Request, p Principal, name, id string, a map[string]any) error {
+	ctx := r.Context()
+	switch name {
+	case "project.create":
+		if group, ok := a["group_id"].(string); ok {
+			if !ValidID(group) {
+				return ErrInvalid
+			}
+			if s.db == nil {
+				return ErrDependency
+			}
+			var allowed bool
+			err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM studio.project_groups WHERE organization_id=$1 AND group_id=$2 AND members->>$3::text='creator')", p.OrganizationID, group, p.SubjectID).Scan(&allowed)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrForbidden
+			}
+		} else if !allowPersonalCreation(true, r.Header) {
+			return ErrForbidden
+		}
+		return nil
+	case "project.list", "project.creation_space":
+		return nil
+	}
+	if !ValidID(id) {
+		return ErrInvalid
+	}
+	if s.db == nil {
+		return ErrDependency
+	}
+	switch name {
+	case "project.delete", "project.restore", "project.lifecycle_status":
+		if allowPersonalCreation(true, r.Header) {
+			ctx = withLifecycleAdmin(ctx, p)
+		}
+		return authorizeLifecycle(ctx, s.db, p, id, false)
+	case "project.drama_rewrite":
+		if s.rewriter == nil || s.rewriter.org != p.OrganizationID {
+			return ErrNotReady
+		}
+		return writable(ctx, s.db, p, id)
+	case "project.character_import":
+		if err := writable(ctx, s.db, p, id); err != nil {
+			return err
+		}
+		source, _ := a["source_project_id"].(string)
+		_, err := role(ctx, s.db, p, source)
+		return err
+	case "project.crew_task":
+		member, err := role(ctx, s.db, p, id)
+		if err != nil {
+			return err
+		}
+		action, _ := a["action"].(string)
+		worker := action == "claim" || action == "submit" || action == "pause" || action == "status" && !crewDirector(member)
+		lease, _ := a["lease_token"].(string)
+		if !worker {
+			if !crewDirector(member) || action == "revise" {
+				return ErrForbidden
+			}
+			if lease != "" {
+				return ErrInvalid
+			}
+			return nil
+		}
+		if member != "reader" {
+			return ErrForbidden
+		}
+		var st CrewState
+		err = s.db.QueryRow(ctx, "SELECT state FROM studio.project_crew_tasks WHERE organization_id=$1 AND project_id=$2 AND task_id=$3", p.OrganizationID, id, a["task_id"]).Scan(&st)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if st.Assignment.Worker != p.SubjectID || !crewLeaseValid(lease, st.Assignment.LeaseSHA) {
+			return ErrForbidden
+		}
+		return nil
+	case "project.crew_task_list", "project.crew_task_opinions", "project.commit", "project.use_asset", "project.review_append", "project.production_apply":
+		return writable(ctx, s.db, p, id)
+	}
+	_, err := role(ctx, s.db, p, id)
+	return err
+}

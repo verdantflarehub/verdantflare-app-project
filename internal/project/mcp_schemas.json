@@ -1804,5 +1804,28 @@
         }
       }
     }
+  },
+  {
+    "name": "project.budget",
+    "description": "Estimate one enabled Project operation without writing or calling models.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "ProjectBudgetRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "properties": {
+        "tool": {
+          "type": "string",
+          "pattern": "^project\\.[a-z_]+$"
+        },
+        "arguments": {
+          "type": "object"
+        }
+      }
+    }
   }
 ]

@@ -58,6 +58,10 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 	}
 	wanted := sha256.Sum256([]byte("Bearer " + token))
 	tools := s.EnabledMCPTools()
+	quotes, err := compileQuoteSchemas(tools)
+	if err != nil {
+		return nil, err
+	}
 	routes := map[string]string{}
 	for _, tool := range tools {
 		routes[tool.Name] = "/internal/v1/" + strings.Replace(tool.Name, ".", "/", 1)
@@ -103,7 +107,7 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 			}
 			mcprpc.Result(w, request, map[string]any{"tools": tools})
 		case "tools/call":
-			name, _, args, e := request.Call()
+			name, values, args, e := request.Call()
 			if e != nil {
 				mcprpc.Reject(w, r, request, 400, -32602, "Invalid tool parameters")
 				return
@@ -111,6 +115,14 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 			path, ok := routes[name]
 			if !ok {
 				mcprpc.Reject(w, r, request, 404, -32601, "Unknown tool")
+				return
+			}
+			if field := budgetControl(values); field != "" {
+				quoteFailure(w, request, 400, "unsupported_parameter", field)
+				return
+			}
+			if name == "project.budget" {
+				s.quoteProject(w, r, p, request, quotes, values)
 				return
 			}
 			inner := r.Clone(r.Context())
