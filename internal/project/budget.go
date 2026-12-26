@@ -237,3 +237,67 @@ func (s *Service) quoteAccess(r *http.Request, p Principal, name, id string, a m
 	_, err := role(ctx, s.db, p, id)
 	return err
 }
+
+// budgetSource reads only the saved revision projection. Opening the manifest
+// through Artifact would populate caches and add a version.read event.
+type budgetSourceRequest struct {
+	ProjectID    string `json:"project_id"`
+	RevisionID   string `json:"revision_id"`
+	RequireWrite bool   `json:"require_write"`
+	ArtifactID   string `json:"artifact_id,omitempty"`
+}
+
+func (s *Service) budgetSource(r *http.Request, p Principal, in budgetSourceRequest) (any, error) {
+	if !ValidID(in.ProjectID) || !ValidID(in.RevisionID) || in.ArtifactID != "" && (!strings.HasPrefix(in.ArtifactID, "vfa1_") || !ValidID(in.ArtifactID[5:])) {
+		return nil, ErrInvalid
+	}
+	if hdr := r.Header.Get("X-Project-Id"); hdr != "" && hdr != in.ProjectID {
+		return nil, ErrInvalid
+	}
+	if s.db == nil {
+		return nil, ErrDependency
+	}
+	var member string
+	var raw []byte
+	err := s.db.QueryRow(r.Context(), `SELECT m.role,r.manifest_json
+ FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id)
+ LEFT JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=$4
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted AND p.head_revision_id IS NOT NULL`,
+		p.OrganizationID, in.ProjectID, p.SubjectID, in.RevisionID).Scan(&member, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrForbidden
+	}
+	if err != nil {
+		return nil, err
+	}
+	write := member == "owner" || member == "editor"
+	if in.RequireWrite && !write {
+		return nil, ErrForbidden
+	}
+	if len(raw) == 0 {
+		return nil, ErrNotFound
+	}
+	var manifest Manifest
+	if json.Unmarshal(raw, &manifest) != nil || manifest.ProjectID != in.ProjectID {
+		return nil, ErrNotReady
+	}
+	files := []map[string]ContentRef{}
+	if in.ArtifactID != "" {
+		var found ContentRef
+		for _, file := range manifest.Files {
+			ref := file.Content
+			if "vfa1_"+ref.VersionID != in.ArtifactID {
+				continue
+			}
+			if !ref.Valid() || found.Valid() && found != ref {
+				return nil, ErrNotFound
+			}
+			found = ref
+		}
+		if !found.Valid() {
+			return nil, ErrNotFound
+		}
+		files = append(files, map[string]ContentRef{"content_ref": found})
+	}
+	return map[string]any{"project_id": in.ProjectID, "revision_id": in.RevisionID, "can_write": write, "manifest": map[string]any{"files": files}}, nil
+}

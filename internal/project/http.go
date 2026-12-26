@@ -315,6 +315,12 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				list.CanCreatePersonal = &personal
 			}
 			result = list
+		case "/internal/v1/project/budget_source":
+			var req budgetSourceRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.budgetSource(r, p, req)
 		case "/internal/v1/project/open":
 			var req OpenRequest
 			if !decode(&req) {

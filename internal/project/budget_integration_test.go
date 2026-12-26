@@ -65,12 +65,55 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 	if _, err := db.Exec(ctx, "INSERT INTO studio.project_crew_tasks(organization_id,project_id,task_id,state) VALUES($1,$2,$3,$4)", org, pid, task, state); err != nil {
 		t.Fatal(err)
 	}
+	commit := newID()
+	if _, err := db.Exec(ctx, "INSERT INTO studio.project_commits(organization_id,project_id,commit_id,created_by,request_sha256,revision_id,state,plan,result) VALUES($1,$2,$3,$4,$5,$6,'committed','{}','{}')", org, pid, commit, owner, strings.Repeat("a", 64), rev); err != nil {
+		t.Fatal(err)
+	}
+	fixed := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+	manifest := Manifest{ProjectID: pid, Name: "PRIVATE", Files: []File{{Path: "PRIVATE", Content: fixed}, {Content: ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}}}}
+	if _, err := db.Exec(ctx, "INSERT INTO studio.project_revisions(revision_id,organization_id,project_id,manifest_ref,manifest_json,created_by,commit_id) VALUES($1,$2,$3,$4,$5,$6,$7)", rev, org, pid, ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}, manifest, owner, commit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE studio.projects SET head_revision_id=$1 WHERE project_id=$2", rev, pid); err != nil {
+		t.Fatal(err)
+	}
 	before := snapshot()
 	svc := &Service{db: db, rewriter: &textRewriter{org: org}}
 	h, err := svc.MCPHandler(entryToken)
 	if err != nil {
 		t.Fatal(err)
 	}
+	httpHandler, err := svc.HTTPHandler(entryToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(actor, revision, fid string, write bool, want int) {
+		t.Helper()
+		body, _ := json.Marshal(budgetSourceRequest{ProjectID: pid, RevisionID: revision, ArtifactID: fid, RequireWrite: write})
+		r := httptest.NewRequest("POST", "/internal/v1/project/budget_source", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+entryToken)
+		r.Header.Set("X-User-Id", actor)
+		r.Header.Set("X-Organization-Id", org)
+		r.Header.Set("X-Request-Id", newID())
+		w := httptest.NewRecorder()
+		httpHandler.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), "PRIVATE") || strings.Contains(w.Body.String(), manifest.Files[1].Content.VersionID) {
+			t.Fatalf("source status %d expected %d", w.Code, want)
+		}
+		if strings.Contains(w.Body.String(), fixed.VersionID) != (want == 200 && fid != "") {
+			t.Fatal("wrong source disclosure")
+		}
+	}
+	fid := "vfa1_" + fixed.VersionID
+	lookup(owner, rev, fid, true, 200)
+	lookup(reader, rev, fid, false, 200)
+	lookup(reader, rev, "", false, 200)
+	lookup(reader, rev, fid, true, 403)
+	lookup(other, rev, fid, false, 403)
+	lookup(owner, newID(), fid, true, 404)
+	lookup(owner, rev, "vfa1_"+newID(), true, 404)
+	lookup(owner, rev, fixed.VersionID, false, 400)
 	type args = map[string]any
 	call := func(t *testing.T, actor, name string, a args, want int) {
 		t.Helper()
