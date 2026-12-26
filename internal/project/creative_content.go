@@ -724,6 +724,20 @@ func creativeReviewTargetExists(review, prior contentObject) bool {
 }
 
 func (s *Service) checkCreativeMusicSource(ctx context.Context, p Principal, m Manifest, source contentObject, requireSelected bool) error {
+	// Check a new or changed brief against the original handoff. Historical
+	// edits keep their own immutable source and independent rights checks.
+	handoff := m.Extensions[sourceWorkKey]
+	track, err := importedTrack(m)
+	if err != nil {
+		return err
+	}
+	if !requireSelected && track.Version != "" && (str(source["kind"]) != "project_file" || str(source["project_id"]) != m.ProjectID ||
+		str(source["file_id"]) != track.Value || str(objectOf(source["content_ref"])["version_id"]) != track.FileVersion) {
+		return contentError("music_source", "use the fixed audio imported for this MV")
+	}
+	if !requireSelected && len(handoff) > 0 && str(source["kind"]) != "project_file" {
+		return contentError("music_source", "a handed-off MV must keep its fixed project audio")
+	}
 	if source == nil {
 		return nil
 	}
@@ -746,8 +760,19 @@ func (s *Service) checkCreativeMusicSource(ctx context.Context, p Principal, m M
 	if err != nil {
 		return err
 	}
-	if origin.Category != "music" {
+	if projectID == m.ProjectID {
+		original, e := importedTrack(origin)
+		if e != nil || track.Version == "" || original.Version != track.Version || original.Value != str(source["file_id"]) ||
+			original.FileVersion != str(objectOf(source["content_ref"])["version_id"]) {
+			return contentError("music_source", "local audio is not pinned in this MV revision")
+		}
+	} else if origin.Category != "music" {
 		return contentError("music_source", "source project is not music")
+	}
+	if !requireSelected && len(handoff) > 0 {
+		if err := matchHandoffAudio(handoff, source, origin); err != nil {
+			return err
+		}
 	}
 	if str(source["selection_purpose"]) != "" && !creativeMusicSelected(source, origin) {
 		return contentError("music_source", "source file is not selected in its fixed revision")

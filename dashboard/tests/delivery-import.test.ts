@@ -8,7 +8,8 @@ function fixture(){
  const user={appId:'project',userId:id(1),organizationId:id(2),stationId:id(3),contextRevision:'one',installationId:id(4)}
  const map=new Map<string,string>(),store={getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v),removeItem:(k:string)=>map.delete(k)}
  const writes:any[]=[],imports:any[]=[]
- const f={denial:'',puts:0,afterPrepare:()=>{},afterPut:()=>{},offsite:false,wrongUser:false,lostTransfer:false,lostSave:false,hidden:()=>{},active:()=>{},store,writes,imports,user}
+ const f={media:'prepared',conflict:false,denial:'',puts:0,afterPrepare:()=>{},afterPut:()=>{},offsite:false,wrongUser:false,lostTransfer:false,lostSave:false,hidden:()=>{},active:()=>{},store,writes,imports,user}
+ const hit=(v:any)=>({status:'hit',artifact_id:'vfa1_'+id(6),size:v.size,mime:v.mime,sha256:v.sha256})
  const sdk={
   context:{get:()=>({...user}),subscribe:()=>()=>{}},
   lifecycle:{subscribe:cb=>{f.hidden=()=>cb('hidden');f.active=()=>cb('active');return ()=>{}}},
@@ -17,10 +18,16 @@ function fixture(){
    writes.push(intent)
    f.afterPrepare()
    if(f.denial==='prepare')throw Object.assign(Error(),{code:'CONTENT_DENIED'})
+   if(intent.mode==='prepare_media'){
+    if(f.media==='hit')return hit(intent)
+    if(f.media!=='prepared')return {status:f.media}
+    return {status:'prepared',content_path:'/studio/dashboards/01900000-0000-4000-8000-000000000000/uploads/'+intent.write_id}
+   }
    return {upload:{state:'prepared',upload_id:id(5),version_id:id(6),artifact_id:id(7),content_path:(f.offsite?'https://example.invalid':'')+'/studio/dashboards/01900000-0000-4000-8000-000000000000/uploads/'+intent.write_id}}
   }},
   app:{request:async req=>{
    imports.push(req)
+   if(f.conflict)return {status:409,data:{code:'REVISION_CONFLICT',details:{current_revision_id:id(12)}}}
    if(f.denial==='register')return {status:403,data:{code:'PERMISSION_DENIED'}}
    if(f.lostSave)throw Error('lost')
    return {status:200,data:{project_id:id(8),revision_id:id(11)}}
@@ -34,6 +41,7 @@ function fixture(){
   if(f.denial==='transfer')return new Response(null,{status:401})
   if(f.lostTransfer)throw Error('lost')
   const intent=writes.at(-1)
+  if(intent.mode==='prepare_media')return Response.json(hit(intent))
   return Response.json({version:{...intent,created_by:f.wrongUser?id(3):user.userId,schema_version:2,organization_id:user.organizationId,artifact_id:id(7),version_id:id(6),store_id:id(9)}})
  }
  return Object.assign(f,{client:()=>deliveryUploader(sdk,store,id(8),transfer)})
@@ -164,4 +172,76 @@ test('hidden project keeps its original receipt but cannot register until active
  f.active()
  assert.equal(await client.register(client.pending()!),id(11))
  assert.equal(f.writes.length,1)
+})
+
+const picture=(name='shot.png')=>new File(['same image'],name,{type:'image/png'})
+test('fixed receipt survives a lost PUT and rename without another transfer',async()=>{
+ const f=fixture(),c=f.client()
+ f.lostTransfer=true
+ await assert.rejects(c.transfer(picture(),id(10),'master',''),/lost/)
+ const original=c.pending()!
+ f.lostTransfer=false;f.media='hit'
+ const done=await c.transfer(picture(),id(10),'master','')
+ assert.equal(done.commit_id,original.commit_id)
+ assert.equal(done.write_id,original.write_id)
+ assert.equal(done.artifact_id,'vfa1_'+id(6))
+ assert.equal(done.content_ref,undefined)
+ await c.register(done)
+ assert.equal(f.imports[0].body.artifact_id,done.artifact_id)
+ assert.equal(Object.hasOwn(f.imports[0].body,'content_ref'),false)
+ c.clear(done)
+ const renamed=await c.transfer(picture('another.png'),id(11),'other','')
+ assert.notEqual(renamed.commit_id,done.commit_id)
+ assert.equal(renamed.artifact_id,done.artifact_id)
+ assert.equal(f.puts,1)
+})
+test('confirmed conflict retries only the association on the checked revision',async()=>{
+ const f=fixture(),c=f.client()
+ const saved=await c.transfer(picture(),id(10),'other','')
+ f.conflict=true
+ await assert.rejects(c.register(saved),/项目已更新/)
+ const conflict=c.pending()!
+ assert.throws(()=>c.resume(conflict,id(13)))
+ const retry=c.resume(conflict,id(12))
+ assert.equal(retry.artifact_id,saved.artifact_id)
+ assert.equal(retry.write_id,saved.write_id)
+ assert.notEqual(retry.commit_id,saved.commit_id)
+ assert.throws(()=>f.client().resume(conflict,id(12)),/其他页面/)
+ f.conflict=false
+ await c.register(retry)
+ assert.equal(f.imports[1].body.expected_revision_id,id(12))
+ assert.equal(f.writes.length,1);assert.equal(f.puts,1)
+ assert.deepEqual(c.pending(),retry)
+})
+test('no file transfer on unknown or unresolved media states',async()=>{
+ for(const state of ['pending','ambiguous','ready','miss']){
+  const f=fixture(),c=f.client()
+  f.media=state
+  await assert.rejects(c.transfer(picture(),id(10),'other',''))
+  assert.equal(f.puts,0);assert.equal(f.imports.length,0)
+  assert.equal(c.pending()?.artifact_id,undefined)
+ }
+})
+test('a stale tab cannot replace a fixed receipt',async()=>{
+ const f=fixture(),c=f.client()
+ let other
+ f.afterPut=()=>{
+  const key='project.delivery.'+JSON.stringify([id(1),id(2),id(3),'project',id(4),id(8)])
+  other={...c.pending(),artifact_id:'vfa1_'+id(14)}
+  f.store.setItem(key,JSON.stringify(other))
+ }
+ await assert.rejects(c.transfer(picture(),id(10),'other',''),/其他页面/)
+ assert.deepEqual(c.pending(),other)
+})
+
+test('another tab holding the recovery lock prevents a second prepare',async t=>{
+ const old=Object.getOwnPropertyDescriptor(globalThis.navigator,'locks')
+ Object.defineProperty(globalThis.navigator,'locks',{configurable:true,value:{request:async(_key,options,run)=>{
+  assert.equal(options.ifAvailable,true)
+  return run(null)
+ }}})
+ t.after(()=>{if(old)Object.defineProperty(globalThis.navigator,'locks',old);else Reflect.deleteProperty(globalThis.navigator,'locks')})
+ const f=fixture(),c=f.client()
+ await assert.rejects(c.transfer(picture(),id(10),'other',''),/其他页面/)
+ assert.equal(f.writes.length,0);assert.equal(f.puts,0)
 })

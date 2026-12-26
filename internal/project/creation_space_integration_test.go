@@ -3,7 +3,11 @@
 package project
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -11,6 +15,15 @@ import (
 	"github.com/verdantflarehub/verdantflare-app-project/internal/testdb"
 	"github.com/verdantflarehub/verdantflare-app-project/migrations"
 )
+
+func (a *entryArtifact) QuotePersonalAudio(_ context.Context, p Principal, pid, mediaID, sha string) error {
+	for ref, v := range a.versions {
+		if mediaID == "vfa1_"+ref.VersionID && v.CreatedBy == p.SubjectID && v.OrganizationID == p.OrganizationID && v.Source.ProjectID == pid && v.SHA256 == sha {
+			return nil
+		}
+	}
+	return ErrForbidden
+}
 
 func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
@@ -41,7 +54,26 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	if _, err := svc.creationSpace(ctx, p, ensure); !errors.Is(err, ErrNotReady) {
 		t.Fatal("disabled write", err)
 	}
+	quote := func(t *testing.T, actor Principal, req any, want int) {
+		t.Helper()
+		actor.RequestID = newID()
+		var q struct {
+			Tool, Status string
+			Basis        struct{ Action string }
+			Items        []any
+		}
+		code, err := wire.call(actor, "project.budget", map[string]any{"tool": "project.creation_space", "arguments": req}, true, &q)
+		if err != nil || code != want || want == 200 && (q.Tool != "project.creation_space" || q.Status != "free" || q.Basis.Action == "" || len(q.Items) != 0) {
+			t.Fatalf("quote %d want %d: %v", code, want, err)
+		}
+	}
+	quote(t, p, ensure, 409)
+	quote(t, p, lookup, 200)
 	svc.EnableCreationSpace(true)
+	quote(t, p, ensure, 200)
+	if content.writeCount() != 0 {
+		t.Fatal("budget initialized creation space")
+	}
 	if got, err := svc.creationSpace(ctx, p, lookup); err != nil || got.State != "absent" || got.ProjectID != "" {
 		t.Fatal(got, err)
 	}
@@ -68,6 +100,77 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	if writes := content.writeCount(); writes != 2 {
 		t.Fatalf("expected only one initial document + manifest, got %d writes", writes)
 	}
+	t.Run("fixed audio registration", func(t *testing.T) {
+		before, err := svc.Open(ctx, p, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+		raw := personalAudioSample()
+		hash := sha256.Sum256(raw)
+		digest := hex.EncodeToString(hash[:])
+		v := ContentVersion{SchemaVersion: 2, ContentRef: ref, Size: int64(len(raw)), MIME: "audio/wav", OrganizationID: p.OrganizationID, CreatedBy: newID(), SHA256: digest, Source: Source{ProjectID: id, Kind: "user_import"}}
+		content.bytes[ref] = raw
+		content.versions[ref] = v
+		audio := map[string]any{"kind": "emotion", "expected_revision_id": before.RevisionID, "commit_id": newID(), "sha256": digest, "artifact_id": "vfa1_" + ref.VersionID}
+		req := map[string]any{"action": "register_audio", "audio": audio}
+		call := func(want int) {
+			caller := p
+			caller.RequestID = newID()
+			var got creationSpaceResult
+			status, err := wire.call(caller, "project.creation_space", req, true, &got)
+			if status != want || status == 200 && (err != nil || got.ProjectID != id || got.State != "ready") {
+				t.Fatalf("registration got %d %v, expected %d", status, err, want)
+			}
+		}
+		quote(t, p, req, 403)
+		call(403)
+		v.CreatedBy = p.SubjectID
+		content.versions[ref] = v
+		writes := content.writeCount()
+		commit := audio["commit_id"]
+		delete(audio, "commit_id")
+		quote(t, p, req, 200)
+		quote(t, p, req, 200)
+		call(400)
+		audio["commit_id"] = commit
+		quote(t, p, req, 200)
+		audio["expected_revision_id"] = newID()
+		quote(t, p, req, 409)
+		audio["expected_revision_id"] = before.RevisionID
+		audio["sha256"] = strings.Repeat("a", 64)
+		quote(t, p, req, 403)
+		audio["sha256"] = digest
+		stranger := p
+		stranger.SubjectID = newID()
+		quote(t, stranger, req, 409)
+		audio["kind"] = "voice"
+		audio["label"] = "test"
+		audio["engine"] = "indextts2"
+		audio["model_manifest_sha256"] = strings.Repeat("1", 64)
+		quote(t, p, req, 200)
+		audio["kind"] = "emotion"
+		for _, key := range []string{"label", "engine", "model_manifest_sha256"} {
+			delete(audio, key)
+		}
+		if content.writeCount() != writes {
+			t.Fatal("audio quote wrote content")
+		}
+		current, err := svc.Open(ctx, p, id, "")
+		if err != nil || current.RevisionID != before.RevisionID {
+			t.Fatal("quote changed revision", err)
+		}
+		audio["content_ref"] = ref
+		quote(t, p, req, 400)
+		call(400)
+		delete(audio, "content_ref")
+		call(200)
+		call(200)
+		after, err := svc.Open(ctx, p, id, "")
+		if err != nil || after.RevisionID == before.RevisionID || after.ParentRevisionID != before.RevisionID {
+			t.Fatal("unexpected revision after retry", err)
+		}
+	})
 	if got, err := svc.creationSpace(ctx, p, lookup); err != nil || got != results[0] {
 		t.Fatal(got, err)
 	}

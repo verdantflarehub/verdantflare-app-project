@@ -3,10 +3,12 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch 
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useHost } from '../platform/host'
 import { useCreationDestination } from '../platform/creation-destination'
-import { formats, type ProductionFormat, createBodyLimit, createCategories, workCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
+import { formatsFor, formats, type ProductionFormat, createBodyLimit, createCategories, workCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
 import { projectTarget } from '../platform/route-links'
 
-const props = defineProps<{ modal?: boolean; initialCategory?: string; returnToCaller?: boolean }>()
+import MVSourcePicker from '../components/MVSourcePicker.vue'
+import type { SourceWork } from '../platform/project-content'
+const props = defineProps<{ sourceWork?:SourceWork; modal?: boolean; initialCategory?: string; returnToCaller?: boolean }>()
 const emit = defineEmits<{ close: []; created: [result: CreateResult]; busy: [busy: boolean] }>()
 const route = useRoute()
 const legacyVideo=props.returnToCaller && props.initialCategory==='video'
@@ -14,11 +16,24 @@ const choices = props.returnToCaller && props.initialCategory === 'character'
   ? createCategories.filter(c => c.key === 'character') : workCategories.filter(item=>item.key!==(legacyVideo?'creative_video':'video'))
 const requested = props.initialCategory || route.query.category
 const initialCategory = choices.find(c => c.key === (!props.returnToCaller && requested==='video'?'creative_video':requested))?.key || ''
-const productionFormat=ref<ProductionFormat>('short_drama')
-const formatFields=()=>category.value==='ai_short_drama' && productionFormat.value!=='short_drama'?{production_format:productionFormat.value}:{}
+function defaultFormat(category:string) {
+  if(props.sourceWork&&category==='creative_video')return 'mv'
+  const options = formatsFor(category)
+  return options.find(f=>f===route.query.format) || options[0]
+}
+const productionFormat=ref<ProductionFormat|undefined>(defaultFormat(initialCategory))
+const useSong = ref(false), pickedSong = shallowRef<SourceWork>()
+const canPickSong = computed(()=> !props.sourceWork && category.value==='creative_video' && productionFormat.value==='mv')
+const source = computed(()=>props.sourceWork || (canPickSong.value && useSong.value ? pickedSong.value : undefined))
+const missingSong = computed(()=>canPickSong.value && useSong.value && !source.value)
+const formatFields=()=>({...productionFormat.value?{production_format:productionFormat.value}:{},...source.value?{source_work:source.value}:{}})
+function clearSong(){useSong.value=false; pickedSong.value=undefined}
+watch(productionFormat,clearSong,{flush:'sync'})
+watch(useSong,()=>{pickedSong.value=undefined},{flush:'sync'})
 const router = useRouter(), { appSDK, dashboardHost } = useHost()
 const initialText = '# 制作审核记录\n\n## 目标\n'
 const name = ref(''), category = ref<string>(initialCategory), entryPath = ref('review.md'), entryText = ref(initialText)
+watch(category, value => { productionFormat.value=defaultFormat(value) }, {flush:'sync'})
 const editor = ref<HTMLTextAreaElement>(), client = shallowRef<ReturnType<typeof createProjectCreator>>()
 const pending = ref<CreateRecord>(), result = ref<CreateResult>(), state = ref<CreateState>('unknown')
 const busy = ref(false), hidden = ref(false), error = ref('')
@@ -28,7 +43,7 @@ const {destinations,destination,checking,groupWarning,groupID,permitted,refreshD
   useCreationDestination(appSDK,()=>alive && !!client.value && !hidden.value && scope()===initialScope,()=>busy.value)
 onMounted(()=>void refreshDestinations())
 const bodyBytes = computed(() => createRequestBytes({ commit_id: '01900000-0000-7000-8000-000000000000', name: name.value.trim(), category: category.value, entry_path: entryPath.value.trim(), entry_text: entryText.value, ...formatFields(), ...(groupID.value?{group_id:groupID.value}:{}) }))
-const draftChanged = computed(() => !pending.value && (name.value !== '' || productionFormat.value!=='short_drama' || category.value !== initialCategory || entryPath.value !== 'review.md' || entryText.value !== initialText))
+const draftChanged = computed(() => !pending.value && (useSong.value || name.value !== '' || productionFormat.value!==defaultFormat(initialCategory) || category.value !== initialCategory || entryPath.value !== 'review.md' || entryText.value !== initialText))
 const current = (c: NonNullable<typeof client.value>) => alive && client.value === c
 function sync() { pending.value = client.value?.pending(); state.value = client.value?.state() || 'unknown' }
 async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>) {
@@ -38,18 +53,18 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
   finally { if (alive && revision === generation) { sync(); busy.value = false } }
 }
 function create() {
-  if (category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
+  if (missingSong.value || category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
   void task(async c => {
-    const original=destination.value
+    const original=destination.value, chosen=source.value
     await refreshDestinations()
-    if (!current(c) || hidden.value || !permitted.value || original!==destination.value) return
+    if (!current(c) || hidden.value || !permitted.value || original!==destination.value || missingSong.value || chosen!==source.value) return
     await c.begin({ ...formatFields(), name: name.value, category: category.value, entry_path: entryPath.value, entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) })
     if (!current(c)) return
     sync(); const value = await c.submit(); if (current(c)) result.value = value.result
   })
 }
 function recover() { void task(async c => { const value = await c.submit(); if (current(c)) result.value = value.result }) }
-function resetDraft() { productionFormat.value='short_drama'; name.value = ''; category.value = initialCategory; entryPath.value = 'review.md'; entryText.value = initialText }
+function resetDraft() { clearSong(); productionFormat.value=defaultFormat(initialCategory); name.value = ''; category.value = initialCategory; entryPath.value = 'review.md'; entryText.value = initialText }
 function createAgain() { void task(async c => { await c.clearTerminal(); if (current(c)) { result.value = undefined; resetDraft(); sync() } }) }
 async function viewProject() {
   if (!client.value || !result.value || state.value !== 'committed' || busy.value || hidden.value) return
@@ -58,7 +73,13 @@ async function viewProject() {
     void task(async original => { const value = result.value!; await original.clearTerminal(); if (current(original)) emit('created', value) })
     return
   }
-  try { if (current(c)) await router.push(target.path); emit('close') } catch { if (current(c)) error.value = '项目已创建，暂时无法打开，请稍后重试。' }
+  try {
+    if (current(c)) {
+      if(c.pending()) await c.clearTerminal()
+      if(await router.push(target.path)) throw Error()
+      emit('close')
+    }
+  } catch { if (current(c)) error.value = '项目已创建，暂时无法打开，请稍后重试。' }
 }
 function mayLeave() { if (!busy.value) return true; error.value = '正在确认创建结果，请稍后再离开。'; return false }
 onBeforeRouteLeave(mayLeave); onBeforeRouteUpdate(mayLeave)
@@ -71,7 +92,7 @@ const initialScope = scope()
 function revoke() { resetDestination(); generation++; client.value?.dispose(); client.value = undefined; pending.value = undefined; result.value = undefined; resetDraft(); state.value = 'unknown'; busy.value = false; dashboardHost.setDirty(false) }
 const stopContext = appSDK.context.subscribe(() => { if (scope() !== initialScope) { revoke(); error.value = '会话已变化，请重新打开项目应用。原创建记录已保留。' } })
 const stopLifecycle = appSDK.lifecycle.subscribe(event => {
-  if (event === 'hidden') { resetDestination(false); scroll = dashboardHost.getScroll(); hidden.value = true }
+  if (event === 'hidden') { resetDestination(false); pickedSong.value=undefined; scroll = dashboardHost.getScroll(); hidden.value = true }
   if (event === 'active') { hidden.value = false; dashboardHost.restoreScroll(scroll); void refreshDestinations() }
   if (event === 'dispose') { alive = false; revoke() }
 })
@@ -98,6 +119,7 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
     <p v-else-if="returnToCaller && initialCategory === 'character'" role="status">没有待恢复的角色关联。</p>
     <form v-else-if="client" data-testid="submit-project" class="panel" @submit.prevent="create">
       <h2>项目信息</h2>
+      <p v-if="sourceWork">将固定引用本次选择的{{category==='creative_video'?'音频':'剧本定稿'}}，后续修改原作不会更换来源。</p>
       <label v-if="destinations.length">项目归属
         <select :value="destination" data-testid="creation-destination" :disabled="busy || checking || hidden"
           @change="selectDestination(($event.target as HTMLSelectElement).value)">
@@ -110,12 +132,19 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
         <button type="button" class="btn" data-testid="check-destinations" :disabled="busy || hidden" @click="refreshDestinations">重新读取</button>
       </p>
       <label>项目名称<input data-testid="project-name" v-model="name" :disabled="busy || hidden" required placeholder="填写项目名称"><span class="hint">最多 256 个字符</span></label>
-      <label>项目分类<select data-testid="create-category" v-model="category" required :disabled="busy || hidden || returnToCaller"><option v-if="!returnToCaller" value="" disabled>请选择作品类型</option><option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
-      <label v-if="category==='ai_short_drama'">作品形式<select v-model="productionFormat" data-testid="production-format" :disabled="busy || hidden"><option v-for="(label,key) in formats" :key="key" :value="key">{{ label }}</option></select></label>
+      <label>项目分类<select data-testid="create-category" v-model="category" required :disabled="busy || hidden || returnToCaller || !!sourceWork"><option v-if="!returnToCaller" value="" disabled>请选择作品类型</option><option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+      <label v-if="formatsFor(category).length">作品形式<select v-model="productionFormat" data-testid="production-format" :disabled="busy || hidden || (!!sourceWork&&category==='creative_video')"><option v-for="key in formatsFor(category)" :key="key" :value="key">{{ formats[key] }}</option></select></label>
+      <template v-if="canPickSong">
+        <label>本片音源<select v-model="useSong" data-testid="mv-source-mode" :disabled="busy || hidden">
+          <option :value="false">在工作台导入本片音频</option>
+          <option :value="true">从已有歌曲选择</option>
+        </select></label>
+        <MVSourcePicker v-if="useSong && !hidden" :disabled="busy" @pick="pickedSong=$event" />
+      </template>
       <details v-if="!modal"><summary>初始审核文档</summary><label>入口文档路径<input v-model="entryPath" :disabled="busy || hidden" required placeholder="review.md"><span class="hint">使用项目内的相对路径，以 .md 或 .txt 结尾。</span></label>
       <label>入口文档内容<textarea ref="editor" v-model="entryText" :disabled="busy || hidden" rows="8" spellcheck="false" /></label>
       <p class="hint" :class="{ error: bodyBytes > createBodyLimit }">保存大小 {{ (bodyBytes / 1024).toFixed(1) }} / 1024 KiB<span v-if="bodyBytes > createBodyLimit">，请缩短入口内容。</span></p></details>
-      <button class="btn primary" type="submit" :disabled="busy || hidden || !permitted || !category || !name.trim() || !entryPath.trim() || bodyBytes > createBodyLimit">创建项目</button>
+      <button class="btn primary" type="submit" :disabled="missingSong || busy || hidden || !permitted || !category || !name.trim() || !entryPath.trim() || bodyBytes > createBodyLimit">创建项目</button>
     </form>
   </main>
 </template>

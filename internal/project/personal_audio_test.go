@@ -26,7 +26,7 @@ func TestPersonalAudioFilePlan(t *testing.T) {
 	}
 }
 
-func TestPersonalAudioWAV(t *testing.T) {
+func personalAudioSample() []byte {
 	b := make([]byte, 44+3*16000*2)
 	copy(b, "RIFF")
 	copy(b[8:], "WAVEfmt ")
@@ -34,6 +34,11 @@ func TestPersonalAudioWAV(t *testing.T) {
 	for i, v := range map[int]int{4: len(b) - 8, 16: 16, 20: 65537, 24: 16000, 28: 32000, 32: 2 + 16*65536, 40: len(b) - 44} {
 		binary.LittleEndian.PutUint32(b[i:], uint32(v))
 	}
+	return b
+}
+
+func TestPersonalAudioWAV(t *testing.T) {
+	b := personalAudioSample()
 	if !validPersonalWAV(b) || validPersonalWAV(b[:44]) {
 		t.Fatal("duration or size validation")
 	}
@@ -43,5 +48,19 @@ func TestPersonalAudioWAV(t *testing.T) {
 			t.Fatalf("accepted modified field at %d", i)
 		}
 		b[i] ^= 255
+	}
+}
+
+func TestPersonalAudioRegistrationRequiresFixedVersion(t *testing.T) {
+	in := personalAudioInput{Commit: newID(), Revision: newID(), Kind: "emotion", SHA: strings.Repeat("b", 64)}
+	for _, value := range []string{"", newID(), "vfa1_bad", "https://example.invalid", "vfa1_" + newID() + "/content"} {
+		in.MediaID = value
+		if _, ok := in.audio(); ok {
+			t.Fatal("invalid audio handle", value)
+		}
+	}
+	in.MediaID = "vfa1_" + newID()
+	if a, ok := in.audio(); !ok || a.Ref != (ContentRef{}) || a.Commit != in.Commit || a.SHA != in.SHA {
+		t.Fatal("unexpected inbound reference")
 	}
 }

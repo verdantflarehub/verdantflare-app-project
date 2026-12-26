@@ -14,9 +14,9 @@ import (
 // A closed input error proves that the advertised tool reached the business
 // decoder; a 404 or an RPC error instead indicates an unbound name.
 func TestMCPProjectDirectoryRoutes(t *testing.T) {
-	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 22) })
+	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 23) })
 	t.Run("configured", func(t *testing.T) {
-		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 23)
+		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 24)
 	})
 }
 
@@ -61,6 +61,46 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 		}
 		return reply.Result
 	}
+	quote := func(name string, args map[string]any, status int, want string) {
+		t.Helper()
+		raw := rpc(t, "tools/call", map[string]any{"name": "project.budget", "arguments": map[string]any{"tool": name, "arguments": args}}, status)
+		if !strings.Contains(string(raw), want) {
+			t.Fatal(string(raw))
+		}
+	}
+	quote("project.create", map[string]any{"name": "a", "category": "film", "entry_path": "a.txt", "entry_text": "a"}, 403, "PERMISSION_DENIED")
+	quote("project.list", map[string]any{}, 200, `"status":"free"`)
+	quote("project.creation_space", map[string]any{"action": "ensure"}, 503, "DEPENDENCY")
+	audio := map[string]any{"kind": "emotion", "artifact_id": "vfa1_" + id(7), "expected_revision_id": id(6), "sha256": strings.Repeat("a", 64)}
+	registration := map[string]any{"action": "register_audio", "audio": audio}
+	quote("project.creation_space", registration, 503, "DEPENDENCY")
+	delete(audio, "artifact_id")
+	audio["content_ref"] = map[string]any{"store_id": id(7), "artifact_id": id(8), "version_id": id(9)}
+	quote("project.creation_space", registration, 400, "INVALID_ARGUMENT")
+	quote("project.open", map[string]any{}, 400, "arguments.project_id")
+	quote("project.open", map[string]any{"project_id": id(4)}, 503, "DEPENDENCY")
+	for _, field := range []string{"budget_limit", "budget_unit", "budget_per_call", "total_budget", "price_ceiling", "points", "platform_points"} {
+		for _, value := range []any{nil, 0} {
+			args := map[string]any{field: value}
+			for _, tc := range []struct {
+				name, path string
+				input      map[string]any
+			}{
+				{"project.list", field, args},
+				{"project.budget", field, map[string]any{"tool": "project.list", "arguments": map[string]any{}, field: value}},
+				{"project.budget", "arguments." + field, map[string]any{"tool": "project.list", "arguments": args}},
+			} {
+				raw := rpc(t, "tools/call", map[string]any{"name": tc.name, "arguments": tc.input}, 400)
+				var result struct {
+					IsError           bool
+					StructuredContent struct{ Code, Field, Message string }
+				}
+				if json.Unmarshal(raw, &result) != nil || !result.IsError || result.StructuredContent.Code != "unsupported_parameter" || result.StructuredContent.Field != tc.path || !strings.Contains(result.StructuredContent.Message, "project.budget") {
+					t.Errorf("%s %s: %s", tc.name, tc.path, raw)
+				}
+			}
+		}
+	}
 	var directory struct{ Tools []MCPTool }
 	if json.Unmarshal(rpc(t, "tools/list", map[string]any{}, 200), &directory) != nil || len(directory.Tools) != count || !reflect.DeepEqual(directory.Tools, svc.EnabledMCPTools()) {
 		t.Fatal("incomplete directory")
@@ -102,4 +142,28 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 	// Even an incoming interactive header must not let an agent return a shot.
 	args := map[string]any{"project_id": id(4), "expected_revision_id": id(5), "task_id": id(6), "event_id": id(7), "generation": id(8), "action": "revise", "submission": map[string]any{"kind": "revision", "candidate_event_id": id(9), "note": "sample"}}
 	rpc(t, "tools/call", map[string]any{"name": "project.crew_task", "arguments": args}, 403)
+}
+
+func TestProjectQuoteCatalog(t *testing.T) {
+	for _, svc := range []*Service{{}, {rewriter: &textRewriter{org: id(1)}}} {
+		defs := svc.EnabledMCPTools()
+		schemas, err := compileQuoteSchemas(defs)
+		if err != nil || len(schemas) != len(defs)-1 || schemas["project.budget"] != nil || (schemas["project.drama_rewrite"] == nil) != (svc.rewriter == nil) {
+			t.Fatal(err)
+		}
+		for name := range schemas {
+			q := projectQuote(name, map[string]any{"instruction": "private"})
+			raw, _ := json.Marshal(q)
+			if strings.Contains(string(raw), "private") || len(q) != 7 || q["points"] != nil {
+				t.Fatal(name)
+			}
+			if name == "project.drama_rewrite" {
+				if q["status"] != "unknown" || !strings.Contains(string(raw), `"amount":null`) {
+					t.Fatal(name)
+				}
+			} else if q["status"] != "free" {
+				t.Fatal(name)
+			}
+		}
+	}
 }

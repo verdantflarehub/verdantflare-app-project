@@ -4,7 +4,8 @@ import { useHost } from '../../platform/host'
 import { callTool } from '../../platform/mcp'
 import { createCreativeSaver } from '../../platform/creative-save'
 import type { CreativeMusicSource, ProjectItem, ProjectOpen } from '../../platform/project-content'
-import type { ProjectReader } from '../../platform/project-reader'
+import { ProjectReader, isProjectID, type SourceWork } from '../../platform/project-reader'
+import { importedTrack, selectedAudio, workbench } from '../../platform/workbench'
 
 const props = defineProps<{ reader: ProjectReader }>()
 const emit = defineEmits<{ saved: [revision: string] }>()
@@ -15,7 +16,10 @@ let saver: ReturnType<typeof createCreativeSaver> | null = null, hasPending = fa
 try { saver = createCreativeSaver(appSDK, project.project_id, window.localStorage); hasPending = !!saver.pending() }
 catch (reason) { storageError.value = reason instanceof Error ? reason.message : '无法读取保存恢复记录。' }
 const original = shallowRef<Record<string, unknown>>()
-const direction = ref('promo'), goal = ref(''), client = ref(''), audience = ref(''), message = ref(''), action = ref('')
+const isMV=project.manifest.extensions?.['studio.production_format']==='mv'
+const handoff=isMV ? project.manifest.extensions?.['studio.source_work'] as SourceWork|undefined : undefined
+const localTrack=importedTrack(project)
+const direction = ref(isMV?'music_video':'promo'), goal = ref(''), client = ref(''), audience = ref(''), message = ref(''), action = ref('')
 const source = shallowRef<CreativeMusicSource | null>(null)
 const pending = ref(hasPending), busy = ref(false), hidden = ref(false), error = ref(''), ready = ref(false)
 const musicProjects = ref<ProjectItem[]>([]), musicFiles = ref<{ file_id: string; path: string; source: CreativeMusicSource; selected: boolean }[]>([])
@@ -40,6 +44,41 @@ async function loadDocument() {
       client.value = text(brief.client); audience.value = text(brief.audience)
       message.value = text(brief.message); action.value = text(brief.action)
       source.value = (work.music_source || null) as CreativeMusicSource | null
+    }
+    if(localTrack){
+      const existing=source.value
+      if(existing && (existing.kind!=='project_file' || existing.project_id!==project.project_id ||
+         existing.file_id!==localTrack.file_id || existing.content_ref.version_id!==localTrack.content_ref.version_id)){
+         throw Error('请核对任务书和导入音频的固定版本。')
+      }
+      source.value=existing || {kind:'project_file',project_id:project.project_id,revision_id:project.revision_id,
+           file_id:localTrack.file_id,content_ref:localTrack.content_ref}
+      sourceName.value=localTrack.path
+    }
+    if (handoff) {
+      if(!isProjectID(handoff.project_id)||!isProjectID(handoff.revision_id)||!handoff.object) throw Error('歌曲来源不完整。')
+      const music=new ProjectReader(handoff.project_id,handoff.revision_id)
+      try {
+        await music.load()
+        if (!valid() || current!==generation) return
+        const originalSong=music.project!
+        const row=workbench(originalSong)[handoff.object]
+        const file=selectedAudio(originalSong,row)
+        if(!file) throw Error()
+        const fixed = music.file(file.file_id).content_ref
+        const existing = source.value
+        if (existing && (existing.kind !== 'project_file' || existing.project_id !== originalSong.project_id ||
+            existing.revision_id !== originalSong.revision_id || existing.file_id !== file.file_id ||
+            existing.content_ref.store_id !== fixed.store_id || existing.content_ref.artifact_id !== fixed.artifact_id ||
+            existing.content_ref.version_id !== fixed.version_id)) {
+          throw Error('原任务书使用的音源与交接版本不一致。')
+        }
+        source.value = existing || {kind:'project_file',project_id:originalSong.project_id,revision_id:originalSong.revision_id,
+          file_id:file.file_id,content_ref:fixed}
+        sourceName.value=[originalSong.manifest.name,row.title?.value,file.path].filter(Boolean).join(' · ')
+      } catch {
+        throw Error('无法核对 MV 所用的固定音频。请检查歌曲权限后重新打开。')
+      } finally { music.dispose() }
     }
     if (valid() && current === generation) ready.value = true
   } catch (reason) { if (valid() && current === generation) error.value = reason instanceof Error ? reason.message : '业务文档读取失败。' }
@@ -124,19 +163,19 @@ onBeforeUnmount(() => { alive = false; generation++; stopLifecycle(); dashboardH
     <p v-if="pending && !busy" class="notice">有一项保存结果待确认，请恢复原提交后再修改。</p>
     <div v-if="!ready && !error" class="notice" role="status">正在读取任务书…</div>
     <form v-if="ready" class="editor-fields" @submit.prevent="save()">
-      <label>创作方向<select v-model="direction" :disabled="busy || pending"><option v-for="item in directions" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
-      <label>传播目标<input v-model="goal" :disabled="busy || pending" maxlength="256" required></label>
+      <label>创作方向<select v-model="direction" :disabled="busy || pending || !!handoff || !!localTrack"><option v-for="item in directions" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+      <label>{{isMV?'画面与节奏要求':'传播目标'}}<input v-model="goal" :disabled="busy || pending" maxlength="256" required></label>
       <label>委托方<input v-model="client" :disabled="busy || pending" maxlength="2000"></label>
       <label>目标受众<input v-model="audience" :disabled="busy || pending" maxlength="2000"></label>
       <label>核心信息<input v-model="message" :disabled="busy || pending" maxlength="2000"></label>
       <label>期望行动<input v-model="action" :disabled="busy || pending" maxlength="2000"></label>
     </form>
     <div v-if="ready" class="music-source">
-      <h3>音乐项目来源</h3>
-      <p v-if="source?.kind === 'project_file'">已固定音乐项目修订 {{ source.revision_id }}{{ sourceName ? ` · ${sourceName}` : '' }}</p>
+      <h3>{{localTrack?'本片音源':'音乐项目来源'}}</h3>
+      <p v-if="source?.kind === 'project_file'">已固定{{localTrack?'本片':'音乐项目'}}修订 {{ source.revision_id }}{{ sourceName ? ` · ${sourceName}` : '' }}</p>
       <p v-else-if="source?.kind === 'world_asset'">已固定数字世界音乐版本</p>
       <p v-else class="muted">未登记音乐来源</p>
-      <div class="commands"><button class="btn" :disabled="busy || pending || loadingMusic" @click="loadMusicProjects()">选择音乐项目</button><button v-if="source" class="btn" :disabled="busy || pending" @click="source = null; dashboardHost.setDirty(true)">解除候选</button></div>
+      <div v-if="!handoff && !localTrack" class="commands"><button class="btn" :disabled="busy || pending || loadingMusic" @click="loadMusicProjects()">选择音乐项目</button><button v-if="source" class="btn" :disabled="busy || pending" @click="source = null; dashboardHost.setDirty(true)">解除候选</button></div>
       <div v-if="musicProjects.length || loadingMusic || musicError" class="picker">
         <p v-if="musicError" class="notice error" role="alert">{{ musicError }}</p>
         <label>来源项目<select :value="selectedProject" :disabled="loadingMusic || pending" @change="openMusicProject(($event.target as HTMLSelectElement).value)"><option value="">选择项目</option><option v-for="item in musicProjects" :key="item.project_id" :value="item.project_id">{{ item.name }}</option></select></label>
@@ -145,7 +184,7 @@ onBeforeUnmount(() => { alive = false; generation++; stopLifecycle(); dashboardH
         <p v-else-if="selectedProject && !musicFiles.length" class="muted">当前项目没有可读取的音频文件。</p>
         <div v-for="file in musicFiles" :key="file.file_id" class="source-row"><span>{{ file.path }} · {{ file.selected ? '来源已选用' : '来源未选用' }}</span><button class="btn" :disabled="pending || busy" @click="chooseMusic(file)">选作候选</button></div>
       </div>
-      <p v-if="source" class="muted">登记来源仅供策划；正式剪辑与交付须核对固定文件和本项目使用许可。来源注明选用目的时还须核对该选用。</p>
+      <p v-if="source" class="muted">正式剪辑与交付须核对固定文件和本项目的使用许可。歌曲更新不会自动更换本片音源。</p>
     </div>
   </section>
 </template>

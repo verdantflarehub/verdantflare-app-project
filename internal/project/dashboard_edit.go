@@ -8,6 +8,12 @@ import (
 // DashboardEdit narrows the existing commit protocol to project presentation data.
 // The normal commit path still owns CAS, request recovery, schema and authorization.
 func (s *Service) DashboardEdit(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
+	if r.Changes != nil && r.Changes.Workbench != nil {
+		if p.ReviewOrigin != "human_interactive" {
+			return Result{}, ErrForbidden
+		}
+		return s.dashboardWorkbench(ctx, p, r)
+	}
 	if err := dashboardEditShape(r); err != nil {
 		return Result{}, err
 	}

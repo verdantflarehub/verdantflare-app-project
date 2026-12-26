@@ -12,12 +12,21 @@ type deliveryImport struct {
 	Episode   string     `json:"episode_key,omitempty"`
 	Kind      string     `json:"kind"`
 	Filename  string     `json:"filename"`
-	Ref       ContentRef `json:"content_ref"`
+	Ref       ContentRef `json:"content_ref,omitzero"`
+	MediaID   string     `json:"artifact_id,omitempty"`
 	SHA256    string     `json:"sha256"`
 }
 
 func (r deliveryImport) valid() bool {
-	if !ValidID(r.ProjectID) || !ValidID(r.Revision) || !ValidID(r.Commit) || !r.Ref.Valid() || len(r.SHA256) != 64 || strings.Trim(r.SHA256, "0123456789abcdef") != "" {
+	if r.MediaID != "" {
+		version, ok := strings.CutPrefix(r.MediaID, "vfa1_")
+		if !ok || !ValidID(version) || r.Ref != (ContentRef{}) {
+			return false
+		}
+	} else if !r.Ref.Valid() {
+		return false
+	}
+	if !ValidID(r.ProjectID) || !ValidID(r.Revision) || !ValidID(r.Commit) || len(r.SHA256) != 64 || strings.Trim(r.SHA256, "0123456789abcdef") != "" {
 		return false
 	}
 	if !validText(r.Filename) || strings.Contains(r.Filename, "/") || PortablePath(r.Filename) != nil {
@@ -34,7 +43,7 @@ func (r deliveryImport) receipt(v ContentVersion, p Principal) bool {
 // selection or manufacture a review decision or customer delivery receipt.
 func (r deliveryImport) attach(doc publicationDocument) (CommitRequest, File, error) {
 	drama := objectOf(doc.Root["ai_short_drama"])
-	if !r.valid() || drama == nil || doc.Opened.ProjectID != r.ProjectID || doc.Opened.RevisionID != r.Revision ||
+	if !r.valid() || !r.Ref.Valid() || drama == nil || doc.Opened.ProjectID != r.ProjectID || doc.Opened.RevisionID != r.Revision ||
 		(r.Episode != "" && uniqueDramaObject(drama["episodes"], r.Episode) == nil) {
 		return CommitRequest{}, File{}, ErrInvalid
 	}
@@ -64,7 +73,25 @@ func (s *Service) importDelivery(ctx context.Context, p Principal, r deliveryImp
 	if err := writable(ctx, s.db, p, r.ProjectID); err != nil {
 		return Result{}, err
 	}
-	v, err := s.content.Metadata(ctx, p, r.Ref, Access{})
+	var v ContentVersion
+	var err error
+	if r.MediaID != "" {
+		resolver, ok := s.content.(interface {
+			ResolveDeliveryMedia(context.Context, Principal, string, string) (ContentVersion, error)
+		})
+		if !ok {
+			return Result{}, ErrDependency
+		}
+		v, err = resolver.ResolveDeliveryMedia(ctx, p, r.ProjectID, r.MediaID)
+		if err == nil && (!v.ContentRef.Valid() || "vfa1_"+v.VersionID != r.MediaID) {
+			return Result{}, ErrForbidden
+		}
+		// Canonicalize to the same immutable reference for the existing commit digest.
+		r.Ref = v.ContentRef
+		r.MediaID = ""
+	} else {
+		v, err = s.content.Metadata(ctx, p, r.Ref, Access{})
+	}
 	if err != nil {
 		return Result{}, err
 	}

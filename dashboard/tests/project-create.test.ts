@@ -58,7 +58,7 @@ test('Create digest matches the Go contract including HTML, Chinese and line sep
   assert.equal(await createRequestHash(request), '788489772901d511a56df66cbc4c46f8034ce17212d027640604ee43f4952303')
 })
 test('all six original categories persist exact input before creating and only terminal state opens a new intent', async () => {
-  assert.deepEqual(createCategories.map(c => c.key), ['character', 'music', 'video', 'ai_short_drama', 'creative_video', 'image', 'music-mv'])
+  assert.deepEqual(createCategories.map(c => c.key), ['script', 'character', 'music', 'video', 'ai_short_drama', 'creative_video', 'image', 'music-mv'])
   for (const category of createCategories) {
     const f = fixture(), c = createProjectCreator(f.sdk, f.storage)
     await c.begin({ ...input, category: category.key, name: ' 项目 ', entry_path: ' docs/review.txt ', entry_text: '  保留原文\n' })
@@ -271,4 +271,19 @@ test('lost creation receipt always keeps the original group and immutable reques
   assert.deepEqual(f.calls[1].body,f.calls[0].body)
   assert.equal(f.creates.size,1)
   reopened.dispose()
+})
+
+test('handoff keeps exact source including object and rejects a different source on readback',async()=>{
+ const source_work={project_id:id(30),revision_id:id(31),object:'song/first'}
+ const request={...input,category:'creative_video',production_format:'mv',source_work}
+ const f=fixture(),c=createProjectCreator(f.sdk,f.storage)
+ await assert.rejects(c.begin({...request,production_format:'talk'}))
+ await c.begin(request)
+ f.responseEdit(v=>{v.manifest.extensions={'studio.production_format':'mv','studio.source_work':{...source_work,object:'song/other'}};return v})
+ await assert.rejects(c.submit(),code('INVALID_RESPONSE'))
+ assert.deepEqual(c.pending()?.request.source_work,source_work)
+ f.responseEdit(v=>{v.manifest.extensions={'studio.production_format':'mv','studio.source_work':source_work};return v})
+ assert.equal((await c.submit()).state,'committed')
+ assert.equal(f.creates.size,1)
+ c.dispose()
 })

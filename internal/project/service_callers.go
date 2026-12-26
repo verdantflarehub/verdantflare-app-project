@@ -49,8 +49,16 @@ type compiledCallerToken struct {
 // credentials from environment variables. It enforces SHA-256 hex format,
 // distinctness from primaryServiceToken, and a <= 24h rotation window.
 func ParseWorldMCPCallerFromEnv(getenv func(string) string, primaryServiceToken string, now time.Time) (*ScopedCaller, error) {
-	primaryHex := strings.ToLower(strings.TrimSpace(getenv("PROJECT_WORLD_MCP_TOKEN_SHA256")))
-	prevHex := strings.ToLower(strings.TrimSpace(getenv("PROJECT_WORLD_MCP_PREVIOUS_TOKEN_SHA256")))
+	return parseScopedCaller(getenv, primaryServiceToken, now, "world-mcp", "PROJECT_WORLD_MCP_", WorldMCPAllowedProjectRoutes)
+}
+
+func ParseTryOnCallerFromEnv(getenv func(string) string, primary string, now time.Time) (*ScopedCaller, error) {
+	return parseScopedCaller(getenv, primary, now, "tryon", "PROJECT_TRYON_", []string{"POST " + tryonPhotoPath})
+}
+
+func parseScopedCaller(getenv func(string) string, primaryServiceToken string, now time.Time, name, prefix string, routes []string) (*ScopedCaller, error) {
+	primaryHex := strings.ToLower(strings.TrimSpace(getenv(prefix + "TOKEN_SHA256")))
+	prevHex := strings.ToLower(strings.TrimSpace(getenv(prefix + "PREVIOUS_TOKEN_SHA256")))
 	if primaryHex == "" && prevHex == "" {
 		return nil, nil
 	}
@@ -63,47 +71,48 @@ func ParseWorldMCPCallerFromEnv(getenv func(string) string, primaryServiceToken 
 			return nil
 		}
 		if len(hexStr) != 64 {
-			return errors.New("world-mcp token sha256 must be 64 lowercase hex chars")
+			return errors.New(name + " token sha256 must be 64 lowercase hex chars")
 		}
 		if _, err := hex.DecodeString(hexStr); err != nil {
-			return errors.New("world-mcp token sha256 invalid hex")
+			return errors.New(name + " token sha256 invalid hex")
 		}
 		if hexStr == primaryTokenHex {
-			return errors.New("world-mcp token must not share primary PROJECT_SERVICE_TOKEN")
+			return errors.New(name + " token must not share primary PROJECT_SERVICE_TOKEN")
 		}
 		var exp *time.Time
 		if rawExp := strings.TrimSpace(getenv(expEnv)); rawExp != "" {
 			parsed, err := time.Parse(time.RFC3339, rawExp)
 			if err != nil {
-				return errors.New("invalid world-mcp token expiry")
+				return errors.New("invalid " + name + " token expiry")
 			}
 			utc := parsed.UTC()
 			if isPrevious && utc.Sub(now.UTC()) > MaxTokenRotationWindow {
-				return errors.New("world-mcp previous token rotation window exceeds 24h")
+				return errors.New(name + " previous token rotation window exceeds 24h")
 			}
 			exp = &utc
 		}
 		tokens = append(tokens, ScopedCallerToken{SHA256: hexStr, ExpiresAt: exp})
 		return nil
 	}
-	if err := parseOne(primaryHex, "PROJECT_WORLD_MCP_TOKEN_EXPIRES_AT", false); err != nil {
+	if err := parseOne(primaryHex, prefix+"TOKEN_EXPIRES_AT", false); err != nil {
 		return nil, err
 	}
-	if err := parseOne(prevHex, "PROJECT_WORLD_MCP_PREVIOUS_TOKEN_EXPIRES_AT", true); err != nil {
+	if err := parseOne(prevHex, prefix+"PREVIOUS_TOKEN_EXPIRES_AT", true); err != nil {
 		return nil, err
 	}
 	if len(tokens) == 0 {
 		return nil, nil
 	}
 	return &ScopedCaller{
-		Name:          "world-mcp",
+		Name:          name,
 		Tokens:        tokens,
-		AllowedRoutes: slices.Clone(WorldMCPAllowedProjectRoutes),
+		AllowedRoutes: slices.Clone(routes),
 	}, nil
 }
 
 func compileScopedCallers(primaryServiceToken string, callers []ScopedCaller) ([]compiledCaller, error) {
 	primaryRawSum := sha256.Sum256([]byte(primaryServiceToken))
+	seen := map[[32]byte]bool{}
 	out := make([]compiledCaller, 0, len(callers))
 	for _, c := range callers {
 		if strings.TrimSpace(c.Name) == "" || len(c.Tokens) == 0 || len(c.Tokens) > 2 || len(c.AllowedRoutes) == 0 {
@@ -127,6 +136,10 @@ func compileScopedCallers(primaryServiceToken string, callers []ScopedCaller) ([
 			if subtle.ConstantTimeCompare(sum[:], primaryRawSum[:]) == 1 {
 				return nil, ErrInvalid
 			}
+			if seen[sum] {
+				return nil, ErrInvalid
+			}
+			seen[sum] = true
 			cc.tokens = append(cc.tokens, compiledCallerToken{digest: sum, expiresAt: tok.ExpiresAt})
 		}
 		out = append(out, cc)

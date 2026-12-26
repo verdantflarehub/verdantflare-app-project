@@ -17,7 +17,8 @@ import (
 	"time"
 )
 
-func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
+func newCrewTestService(t *testing.T) *Service {
+	t.Helper()
 	ctx := context.Background()
 	db := testdb.New(t)
 	if err := migrations.ApplyFresh(ctx, db, 1, 1); err != nil {
@@ -37,6 +38,13 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return svc
+}
+
+func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
+	ctx := context.Background()
+	svc := newCrewTestService(t)
+	db := svc.db
 	owner := Principal{OrganizationID: id(30), SubjectID: id(31), RequestID: newID()}
 	created, err := svc.Create(ctx, owner, CreateRequest{CommitID: newID(), Name: "Crew test", Category: "image", EntryPath: "brief.md", EntryText: "# Brief"})
 	if err != nil {
@@ -184,6 +192,10 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 	if !ValidID(originalTake.VersionID) || !ValidID(replacementTake.VersionID) || originalTake.VersionID == replacementTake.VersionID {
 		t.Fatal("two distinct project file versions required")
 	}
+	var staleSelection CrewRequest
+	t.Run("select older take and replace it", func(t *testing.T) {
+		staleSelection = testCrewChoices(t, svc, owner, worker, collector, projectID, delivered.RevisionID, originalTake, replacementTake, file)
+	})
 	assignment.Revision = delivered.RevisionID
 	assignment.Worker = replacement.SubjectID
 	assignment.LeaseSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(nextToken)))
@@ -524,6 +536,10 @@ func TestCrewGenerationRecoveryAndSelection(t *testing.T) {
 		revised, err := svc.Commit(ctx, owner, CommitRequest{ProjectID: projectID, ExpectedRevisionID: delivered.RevisionID, CommitID: newID(), Changes: &Changes{UpsertFiles: &updates}})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if staleSelection.Event != "" {
+			// The older candidate passed QC, but this commit replaced its exact file version.
+			call(owner, staleSelection, ErrConflict)
 		}
 		call(replacement, req("pause"), nil)
 		status := func() map[string]any {

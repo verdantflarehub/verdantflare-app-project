@@ -1,6 +1,7 @@
 import type { Category, ProjectItem } from './project-content.ts'
 
 export const projectCategories = [
+  { key: 'script', label: '剧本创作', description: '从故事大纲到剧本定稿，比较不同稿件并逐场精修。' },
   { key: 'character', label: '角色设计', description: '管理角色身份、设定图和形象扩展。' },
   { key: 'music', label: '音乐制作', description: '管理专辑中的人声、歌曲与 MV。' },
   { key: 'video', label: '创意视频', description: '管理故事板、片中角色和成片。' },
@@ -23,10 +24,11 @@ export function inDirectory(item:ProjectItem, category:string, scope:string, for
   if (!isWorkProject(item)) return false
   if (scope==='search') return true
   if (scope.startsWith('type-')) return item.category===scope.slice(5)
-  if (isVideoFamily(category)) return isVideoFamily(item.category)
-  return item.category===category && (category!=='ai_short_drama'||!format||(item.production_format||'short_drama')===format)
+  if (isVideoFamily(category) ? !isVideoFamily(item.category) : item.category!==category) return false
+  return !format || (item.production_format || (category==='ai_short_drama' ? 'short_drama' : ''))===format
 }
 const typeMenus: Record<Category, { key: string; label: string }[]> = {
+  script: [{ key: 'desk', label: '工作台' }],
   image: [{ key: 'works', label: '图像作品' }, { key: 'image_materials', label: '参考与制作' }],
   character: [{ key: 'setting', label: '角色设定' }, { key: 'extensions', label: '角色扩展' }],
   music: [{ key: 'voice', label: '人声训练' }, { key: 'songs', label: '歌曲创作' }, { key: 'mvs', label: 'MV创作' }],

@@ -120,6 +120,15 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 		}
 		var result any
 		switch r.URL.Path {
+		case tryonPhotoPath:
+			var req struct {
+				ProjectID string `json:"project_id"`
+			}
+			if !decode(&req) {
+				return
+			}
+			err = s.authorizeTryOnPhoto(r.Context(), p, req.ProjectID)
+			result = map[string]bool{"allowed": err == nil}
 		case "/internal/v1/project/skill_guide":
 			var q filmQuery
 			if !decode(&q) {
@@ -306,6 +315,26 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				list.CanCreatePersonal = &personal
 			}
 			result = list
+		case "/internal/v1/project/budget_access":
+			var req OpenRequest
+			if !decode(&req) {
+				return
+			}
+			if hdr := r.Header.Get("X-Project-Id"); hdr != "" && hdr != req.ProjectID || req.RevisionID != "" && !ValidID(req.RevisionID) {
+				err = ErrInvalid
+				break
+			}
+			args := map[string]any{"project_id": req.ProjectID, "revision_id": req.RevisionID, "require_write": req.RequireWrite}
+			err = s.quoteAccess(r, p, "project.open", req.ProjectID, args)
+			if err == nil {
+				result = projectQuote("project.open", args)
+			}
+		case "/internal/v1/project/budget_source":
+			var req budgetSourceRequest
+			if !decode(&req) {
+				return
+			}
+			result, err = s.budgetSource(r, p, req)
 		case "/internal/v1/project/open":
 			var req OpenRequest
 			if !decode(&req) {
