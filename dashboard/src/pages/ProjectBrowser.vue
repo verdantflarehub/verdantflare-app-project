@@ -132,6 +132,10 @@ const deskPage = computed(()=>{
   return ''
 })
 const focusObject=ref('')
+watch([projectID,()=>query('target')],([id,key])=>{
+  focusObject.value = id && query('tab')==='desk' && ['music','script'].includes(query('category')) &&
+    /^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(key) ? key : ''
+},{immediate:true})
 const desk = shallowRef<InstanceType<typeof ProjectWorkbench>>()
 let suspendedDraft: WorkbenchDraft | undefined
 function captureDraft() {
@@ -142,7 +146,7 @@ function captureDraft() {
   focusObject.value = draft.object
 }
 function forgetDraft() { suspendedDraft = undefined }
-watch(projectID,()=>{focusObject.value='';forgetDraft()})
+watch(projectID,forgetDraft)
 function acceptReader(next:ProjectReader){
   if(next.projectID!==projectID.value||hidden||signedOut||!alive){next.dispose();return}
   reader.value?.dispose()
@@ -292,7 +296,7 @@ function characterReviewed() {
 const value = (text?: string | null) => text?.trim() ? text : '未填写'
 const duration = (seconds?: number | null) => seconds == null ? '时长未填写' : `${seconds} 秒`
 function link(change: Record<string, string | undefined>) {
-  const clean = { ...change, revision: undefined, fixed: undefined }
+  const clean = { ...change, revision: undefined, fixed: undefined, ...(query('tab')==='desk' && ['script','music'].includes(query('category')) ? {target:undefined} : {}) }
   const drama = dramaBrowserTarget(route.fullPath, clean)
   if (drama) return drama
   return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...clean } }

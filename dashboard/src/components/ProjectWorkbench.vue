@@ -10,6 +10,8 @@ import { commitID } from '../platform/asset-import'
 import { createProjectEditor, verifyEditReadback } from '../platform/project-edit'
 import {
   generationPrompt,
+  importedTrack,
+  mvAudioObject,
   mediaKind,
   types,
   workbench,
@@ -66,6 +68,7 @@ const prompts: Record<string, string> = {
   art: '叙事瞬间、主体与画风',
   photo: '主体、镜头、光线与需要保留的细节',
 }
+const localTrack = computed(() => importedTrack(project.value))
 const placeholder = computed(() => prompts[String(form.value)] || '输入' + config.value.prompt)
 const video = computed(() => ['video', 'creative_video', 'ai_short_drama'].includes(category.value))
 const script = computed(() => category.value === 'script')
@@ -97,6 +100,17 @@ const needsReview = (field: string) =>
 const unresolved = computed(() => Object.keys(changes.value).some(needsReview))
 const dirty = computed(() => Object.keys(changes.value).length > 0)
 const media = computed(() => project.value.manifest.files.filter((f) => mediaKind(f.path) !== 'file'))
+const shotImagesOnly = computed(() => form.value === 'mv')
+const referenceTypes = computed(() =>
+  shotImagesOnly.value
+    ? 'image/jpeg,image/png,image/webp'
+    : 'image/jpeg,image/png,image/webp,audio/mpeg,audio/wav,video/mp4',
+)
+const references = computed(() =>
+  shotImagesOnly.value
+    ? media.value.filter((file) => /[.](jpe?g|png|webp)$/i.test(file.path) || file.file_id === read('reference'))
+    : media.value,
+)
 const fileName = (id: string) =>
   project.value.manifest.files.find((f) => f.file_id === id)?.path || '原版本已移出当前修订'
 const preview = ref(''),
@@ -205,6 +219,8 @@ const assetRows = computed(() =>
           ? [{ object: o.key, label: [o.name, ...roles].join(' · ') }]
           : []
       })
+      if (localTrack.value?.file_id === file.file_id)
+        uses.unshift({ object: current.value.key, label: 'MV 本片音源' })
       return { file, uses }
     })
     .filter(
@@ -466,18 +482,39 @@ function showValue(field: string, value: string) {
       : value
     : '（清空）'
 }
-async function upload(event: Event) {
+async function upload(event: Event, song = false) {
   const picker = event.target as HTMLInputElement,
     file = picker.files?.[0]
   picker.value = ''
-  if (!file || !writer.value || dirty.value || busy.value || generating.value) return
   if (
-    !['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'audio/wav', 'audio/mpeg'].includes(file.type)
-  ) {
-    note.value = '暂不支持该文件类型。'
+    !file ||
+    !writer.value ||
+    dirty.value ||
+    busy.value ||
+    generating.value ||
+    recovery.value ||
+    conflict.value
+  )
+    return
+  if (song) {
+    if (
+      localTrack.value ||
+      form.value !== 'mv' ||
+      formal.value ||
+      project.value.manifest.extensions?.['studio.source_work']
+    )
+      return
+    if (!['audio/wav', 'audio/mpeg'].includes(file.type) || file.size > 64 * 1024 * 1024 || file.size < 1) {
+      note.value = '请使用 64 MiB 以内的 WAV 或 MP3 音频。'
+      return
+    }
+    if (!window.confirm('将「' + file.name + '」固定为本片音源？不会改动各镜的参考图。')) return
+  }
+  if (!song && !referenceTypes.value.split(',').includes(file.type)) {
+    note.value = shotImagesOnly.value ? 'MV 镜头参考请使用 JPG、PNG 或 WebP 图片。' : '暂不支持该文件类型。'
     return
   }
-  const object = current.value.key
+  const object = song ? mvAudioObject : current.value.key
   const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, object)
   generating.value = true
   note.value = '正在核对原件…'
@@ -507,7 +544,7 @@ async function upload(event: Event) {
           object,
           field: 'reference',
           action: 'attach',
-          base: fields.value.reference?.version,
+          base: data.value[object]?.reference?.version,
           value: fileRef.artifact_id,
           sha256: fileRef.sha256,
         },
@@ -620,6 +657,35 @@ function exportText() {
       :disabled="!writer || busy || dirty || conflict || generating || recovery"
       @record="save($event)"
     />
+    <div
+      v-if="
+        form === 'mv' &&
+        !project.manifest.extensions?.['studio.source_work'] &&
+        (page === 'desk' || page === 'panorama')
+      "
+      class="row"
+    >
+      <template v-if="localTrack">
+        <strong>本片音源</strong>
+        <ProjectMedia
+          :reader="reader"
+          :file-id="localTrack.file_id"
+          kind="audio"
+          label="本片音源"
+          @denied="emit('denied')"
+        />
+      </template>
+      <label v-else-if="page === 'desk' && writer && !formal" class="btn"
+        >导入本片音频
+        <input
+          hidden
+          type="file"
+          accept="audio/mpeg,audio/wav"
+          :disabled="dirty || busy || generating || recovery || conflict"
+          @change="upload($event, true)"
+        />
+      </label>
+    </div>
     <template v-if="page === 'assets'">
       <div class="row">
         <h2>归档与引用</h2>
@@ -883,14 +949,14 @@ function exportText() {
               <label v-if="!script"
                 >参考资料<select :value="read('reference')" @change="input('reference', $event)">
                   <option value="">不使用参考</option>
-                  <option v-for="f in media" :key="f.file_id" :value="f.file_id">{{ f.path }}</option>
+                  <option v-for="f in references" :key="f.file_id" :value="f.file_id">{{ f.path }}</option>
                 </select></label
               >
               <label v-if="!script && writer" class="btn"
                 >＋ 本机参考<input
                   type="file"
                   hidden
-                  accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/wav,video/mp4"
+                  :accept="referenceTypes"
                   :disabled="dirty"
                   @change="upload"
               /></label>

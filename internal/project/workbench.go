@@ -45,7 +45,48 @@ func validateSourceWork(m Manifest, r CreateRequest) error {
 	return nil
 }
 
+// The normal source check also validates the entire ContentRef and audio
+// metadata against the same accessible revision, including the file ID.
+func matchHandoffAudio(raw json.RawMessage, source contentObject, origin Manifest) error {
+	var ref SourceWork
+	if json.Unmarshal(raw, &ref) != nil || ref.ProjectID != origin.ProjectID ||
+		ref.ProjectID != str(source["project_id"]) || ref.RevisionID != str(source["revision_id"]) ||
+		!ValidID(ref.RevisionID) || !workObject.MatchString(ref.Object) || origin.Category != "music" {
+		return contentError("music_source", "source project or revision differs from the MV handoff")
+	}
+	board, err := readWorkbench(origin)
+	if err != nil {
+		return err
+	}
+	selected := board[ref.Object]["selected"]
+	if !selected.Human || !ValidID(selected.Value) || !ValidID(selected.FileVersion) ||
+		selected.Value != str(source["file_id"]) || selected.FileVersion != str(objectOf(source["content_ref"])["version_id"]) {
+		return contentError("music_source", "use the selected audio of the handed-off song")
+	}
+	return nil
+}
+
 const workbenchKey = "studio.workbench"
+
+// A directly imported track belongs to the MV, independently of per-shot
+// image references. Use the normal fixed project file and rights workflow.
+const mvAudioObject = "mv/soundtrack"
+
+func importedTrack(m Manifest) (workField, error) {
+	board, err := readWorkbench(m)
+	if err != nil {
+		return workField{}, err
+	}
+	track := board[mvAudioObject]["reference"]
+	if track.Version == "" {
+		return workField{}, nil
+	}
+	if !track.Human || m.Category != "creative_video" || string(m.Extensions[productionFormatKey]) != `"mv"` ||
+		len(m.Extensions[sourceWorkKey]) != 0 || !ValidID(track.Value) || !ValidID(track.FileVersion) {
+		return workField{}, ErrConflict
+	}
+	return track, nil
+}
 
 var productionFormats = map[string][]string{
 	"ai_short_drama": {"film", "short_drama", "series", "short_film"},
@@ -102,6 +143,9 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 	data, err := readWorkbench(previous)
 	if err != nil {
 		return err
+	}
+	if _, ok := data[mvAudioObject]; ok && string(next.Extensions[productionFormatKey]) != `"mv"` {
+		return ErrConflict
 	}
 	files := map[string]string{}
 	for _, f := range next.Files {
@@ -249,6 +293,9 @@ func productionPhase(ctx context.Context, q queryer, org, id, revision string) (
 func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
 	ops := *r.Changes.Workbench
 	if len(ops) != 1 || ops[0].Action != "attach" {
+		if slices.ContainsFunc(ops, func(op WorkbenchChange) bool { return op.Object == mvAudioObject }) {
+			return Result{}, ErrForbidden
+		}
 		return s.commitWithPreparation(ctx, p, r, false, prepareWorkbench(true))
 	}
 	op := ops[0]
@@ -272,6 +319,9 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "audio/wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a", "video/mp4": "mp4", "video/webm": "webm"}[v.MIME]
 	if ext == "" || v.SchemaVersion != 2 || !v.ContentRef.Valid() || v.Size <= 0 || v.OrganizationID != p.OrganizationID || v.CreatedBy != p.SubjectID || v.Source.ProjectID != r.ProjectID || "vfa1_"+v.VersionID != *op.Value || v.SHA256 != op.SHA256 {
 		return Result{}, ErrForbidden
+	}
+	if op.Object == mvAudioObject && (op.Field != "reference" || v.Size > 64<<20 || (v.MIME != "audio/mpeg" && v.MIME != "audio/wav")) {
+		return Result{}, ErrInvalid
 	}
 	generated := op.Field != "reference"
 	if generated {
@@ -335,6 +385,13 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 				return preparePlan{}, ErrInvalid
 			}
 			seen[k] = true
+			if op.Object == mvAudioObject {
+				if !human || op.Field != "reference" || op.Action != "edit" || op.Value == nil || !ValidID(*op.Value) ||
+					m.Category != "creative_video" || string(m.Extensions[productionFormatKey]) != `"mv"` || len(m.Extensions[sourceWorkKey]) > 0 ||
+					w[mvAudioObject] != nil || slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" }) {
+					return preparePlan{}, ErrForbidden
+				}
+			}
 			if w[op.Object] == nil {
 				w[op.Object] = map[string]workField{}
 			}

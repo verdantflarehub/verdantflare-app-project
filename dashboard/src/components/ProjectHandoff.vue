@@ -9,7 +9,7 @@ import {
   type ProjectOpen,
   type SourceWork,
 } from '../platform/project-reader'
-import { mediaKind, workbench, type WorkField, type WorkbenchChange } from '../platform/workbench'
+import { selectedAudio, workbench, type WorkField, type WorkbenchChange } from '../platform/workbench'
 import CreateProjectPage from '../pages/CreateProjectPage.vue'
 import ProjectMedia from './ProjectMedia.vue'
 
@@ -22,30 +22,39 @@ const props = defineProps<{
 const emit = defineEmits<{ record: [ops: WorkbenchChange[]] }>()
 const script = computed(() => props.project.manifest.category === 'script')
 const target = computed(() => (script.value ? 'ai_short_drama' : 'creative_video'))
-const source = computed(() => props.project.manifest.extensions?.['studio.source_work'] as SourceWork | undefined)
-const ready = computed(() => (script.value ? finalized(props.fields) : !!audio(props.project, props.fields)))
+const source = computed(
+  () => props.project.manifest.extensions?.['studio.source_work'] as SourceWork | undefined,
+)
+const ready = computed(() =>
+  script.value ? finalized(props.fields) : !!selectedAudio(props.project, props.fields),
+)
 const dialog = ref<HTMLDialogElement>(),
   creating = ref(false),
   busy = ref(false),
   loading = ref(false),
   failed = ref(false)
 const destinations = ref<ProjectItem[]>([])
+const alreadyProduced = ref(false)
+const versionUnknown = ref(false)
+const latest = shallowRef<Record<string, WorkField>>()
+const checking = ref(false)
+const updated = ref(false)
+const differences = computed(() => {
+  if (!latest.value || !originalFields.value) return []
+  return [
+    ['characters', '人物小传'],
+    ['scenes', '分场'],
+    ['prompt', '正文'],
+  ].flatMap(([field, label]) => {
+    const before = originalFields.value?.[field]?.value || ''
+    const after = latest.value?.[field]?.value || ''
+    return before === after ? [] : [{ label, before, after }]
+  })
+})
 const original = shallowRef<ProjectReader>()
 const originalFields = shallowRef<Record<string, WorkField>>()
 function finalized(fields: Record<string, WorkField>) {
   return fields.final?.human && fields.prompt?.value.trim() && fields.final.value === fields.prompt.version
-}
-function audio(project: ProjectOpen, fields: Record<string, WorkField>) {
-  const selected = fields.selected
-  return (
-    selected?.human &&
-    project.manifest.files.find(
-      (f) =>
-        f.file_id === selected.value &&
-        f.content_ref.version_id === selected.file_version &&
-        mediaKind(f.path) === 'audio',
-    )
-  )
 }
 function confirmDraft() {
   if (
@@ -64,12 +73,35 @@ function confirmDraft() {
     },
   ])
 }
+let checkingReader: ProjectReader | undefined
+async function compareScript() {
+  const ref = source.value
+  if (!ref || checking.value || original.value?.project?.manifest.category !== 'script') return
+  const current = (checkingReader = new ProjectReader(ref.project_id))
+  checking.value = true
+  try {
+    await current.load()
+    if (current !== checkingReader) return
+    const row = workbench(current.project!)[ref.object]
+    if (current.project!.manifest.category !== 'script' || !row) throw Error()
+    latest.value = row
+  } catch {
+    if (current === checkingReader) denyOriginal()
+  } finally {
+    current.dispose()
+    if (current === checkingReader) {
+      checkingReader = undefined
+      checking.value = false
+    }
+  }
+}
 const retry = ref(0)
 watch(
   [
     () => props.project.project_id,
     () => props.object,
     () => props.fields.final?.version,
+    () => props.fields.prompt?.version,
     () => props.fields.selected?.version,
     retry,
   ],
@@ -79,10 +111,17 @@ watch(
     cleanup(() => {
       active = false
       reader?.dispose()
+      checkingReader?.dispose()
+      checkingReader = undefined
     })
     original.value = undefined
     originalFields.value = undefined
     destinations.value = []
+    alreadyProduced.value = false
+    versionUnknown.value = false
+    latest.value = undefined
+    checking.value = false
+    updated.value = false
     failed.value = false
     loading.value = true
     try {
@@ -102,22 +141,54 @@ watch(
               finalized(row)) ||
             (project.manifest.category === 'music' &&
               props.project.manifest.category === 'creative_video' &&
-              audio(project, row))
+              props.project.manifest.extensions?.['studio.production_format'] === 'mv' &&
+              selectedAudio(project, row))
           )
         )
           throw Error()
         original.value = reader
         originalFields.value = row
+        updated.value = !!project.head_revision_id && project.head_revision_id !== project.revision_id
       } else {
         const items = await collectProjects(
           target.value,
           (args) => callTool('project.list', args),
           () => active,
         )
-        if (active)
-          destinations.value = items.filter(
-            (p) => p.source_work?.project_id === props.project.project_id && p.source_work.object === props.object,
-          )
+        if (!active) return
+        destinations.value = items.filter(
+          (p) =>
+            p.source_work?.project_id === props.project.project_id && p.source_work.object === props.object,
+        )
+        // A change in a different draft advances the project revision without
+        // changing this script. Compare the fixed text's version, not just the project head.
+        if (script.value && ready.value) {
+          const revisions = new Set(destinations.value.map((item) => item.source_work!.revision_id))
+          if (revisions.has(props.project.revision_id)) {
+            alreadyProduced.value = true
+            return
+          }
+          for (const revision of revisions) {
+            if (!active) return
+            reader = new ProjectReader(props.project.project_id, revision)
+            try {
+              if (!isProjectID(revision)) throw Error()
+              await reader.load()
+              if (!active) return
+              const row = workbench(reader.project!)[props.object]
+              if (reader.project!.manifest.category !== 'script' || !row || !finalized(row)) throw Error()
+              if (row.prompt.version === props.fields.prompt.version) {
+                alreadyProduced.value = true
+                break
+              }
+            } catch {
+              if (active) versionUnknown.value = true
+            } finally {
+              reader.dispose()
+              reader = undefined
+            }
+          }
+        }
       }
     } catch {
       if (active) failed.value = true
@@ -128,13 +199,23 @@ watch(
   { immediate: true },
 )
 function denyOriginal() {
+  latest.value = undefined
   original.value?.dispose()
   original.value = undefined
   originalFields.value = undefined
   failed.value = true
 }
 function beginHandoff() {
-  if (props.disabled || !ready.value || loading.value || failed.value) return
+  if (
+    props.disabled ||
+    !ready.value ||
+    loading.value ||
+    failed.value ||
+    alreadyProduced.value ||
+    versionUnknown.value ||
+    creating.value
+  )
+    return
   creating.value = true
   dialog.value?.showModal()
 }
@@ -158,10 +239,40 @@ function close() {
       </button></span
     >
     <details v-else-if="original && originalFields">
-      <summary>制作来源 · {{ original.project?.manifest.name }} · 固定版本</summary>
+      <summary>
+        制作来源 · {{ original.project?.manifest.name
+        }}<template v-if="originalFields.title?.value"> · {{ originalFields.title.value }}</template> ·
+        固定版本
+      </summary>
       <template v-if="original.project?.manifest.category === 'script'">
         <p v-if="originalFields.characters?.value">人物小传　{{ originalFields.characters.value }}</p>
+        <p v-if="originalFields.scenes?.value">分场　{{ originalFields.scenes.value }}</p>
         <p>{{ originalFields.prompt.value }}</p>
+        <button
+          v-if="updated && !latest"
+          type="button"
+          class="btn"
+          data-testid="compare-script"
+          :disabled="checking"
+          @click="compareScript"
+        >
+          {{ checking ? '正在读取…' : '核对最新稿' }}
+        </button>
+        <template v-if="latest">
+          <p v-if="!differences.length">本稿正文、分场和人物没有变化。</p>
+          <template v-else>
+            <p>
+              {{
+                finalized(latest) ? '有新版定稿' : '当前稿尚未定稿'
+              }}。本片仍使用原版，请核对涉及的场次和镜头。
+            </p>
+            <details v-for="diff in differences" :key="diff.label">
+              <summary>{{ diff.label }}变化</summary>
+              <p>本片使用　{{ diff.before || '（空）' }}</p>
+              <p>最新稿　{{ diff.after || '（空）' }}</p>
+            </details>
+          </template>
+        </template>
       </template>
       <ProjectMedia
         v-else
@@ -171,6 +282,20 @@ function close() {
         label="选用音频"
         @denied="denyOriginal"
       />
+      <RouterLink
+        v-if="source"
+        :to="{
+          path: '/projects',
+          query: {
+            category: original.project?.manifest.category,
+            project: source.project_id,
+            tab: 'desk',
+            target: source.object,
+          },
+        }"
+      >
+        {{ original.project?.manifest.category === 'music' ? '返回歌曲工作台' : '打开剧本工作稿' }}
+      </RouterLink>
     </details>
     <template v-else-if="!source">
       <RouterLink
@@ -180,13 +305,25 @@ function close() {
         :to="{ path: '/projects', query: { category: target, project: item.project_id, tab: 'desk' } }"
         >打开{{ script ? '影视剧' : ' MV' }} · {{ item.name }}</RouterLink
       >
+      <span v-if="versionUnknown && !alreadyProduced"
+        >关联定稿暂时无法核对。<button class="btn" @click="retry++">重试</button></span
+      >
       <button
-        v-if="ready && (!script || !destinations.length)"
+        v-if="ready && !alreadyProduced && !versionUnknown"
+        data-testid="begin-handoff"
         class="btn"
         :disabled="disabled"
         @click="beginHandoff"
       >
-        {{ script ? '用定稿创建影视剧' : destinations.length ? '再制作一个 MV' : '用选中音频制作 MV' }}
+        {{
+          script
+            ? destinations.length
+              ? '用新版定稿创建影视剧'
+              : '用定稿创建影视剧'
+            : destinations.length
+              ? '再制作一个 MV'
+              : '用选中音频制作 MV'
+        }}
       </button>
     </template>
     <button

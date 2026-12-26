@@ -37,6 +37,41 @@ export type WorkField = {
   suggestions?: Proposal[]
 }
 export type Workbench = Record<string, Record<string, WorkField>>
+
+export const mvAudioObject = 'mv/soundtrack'
+export function importedTrack(project: ProjectOpen) {
+  if (
+    project.manifest.category !== 'creative_video' ||
+    project.manifest.extensions?.['studio.production_format'] !== 'mv'
+  )
+    return
+  const track = workbench(project)[mvAudioObject]?.reference
+  if (!track) return
+  const file = project.manifest.files.find(
+    (f) => f.file_id === track.value && f.content_ref.version_id === track.file_version,
+  )
+  if (
+    !track.human ||
+    !file ||
+    mediaKind(file.path) !== 'audio' ||
+    project.manifest.extensions?.['studio.source_work']
+  )
+    throw Error('本片音源与原件不一致。')
+  return file
+}
+
+// A preview or a filename alone is never sufficient to identify a song.
+export function selectedAudio(project: ProjectOpen, row?: Record<string, WorkField>) {
+  const selected = row?.selected
+  if (project.manifest.category !== 'music' || !selected?.human || !selected.value || !selected.file_version)
+    return
+  return project.manifest.files.find(
+    (f) =>
+      f.file_id === selected.value &&
+      f.content_ref.version_id === selected.file_version &&
+      mediaKind(f.path) === 'audio',
+  )
+}
 export type WorkObject = {
   key: string
   name: string
@@ -297,6 +332,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     ),
   )
   for (const [key, fields] of Object.entries(w)) {
+    if (key === mvAudioObject) continue
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))
     const item = items.get(key)!
     item.files = [

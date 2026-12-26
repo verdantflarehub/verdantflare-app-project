@@ -222,3 +222,85 @@ func TestWorkbenchKeepSuppressesOnlyTheSameAlternativeOnThisDraft(t *testing.T) 
 		t.Fatal(f)
 	}
 }
+
+func TestMVBriefKeepsFixedHandoff(t *testing.T) {
+	track := SourceWork{ProjectID: newID(), RevisionID: newID(), Object: "song/two"}
+	raw, err := json.Marshal(track)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := workField{Human: true, Version: newID(), workValue: workValue{Value: newID(), FileVersion: newID()}}
+	board := workbench{track.Object: {"selected": selected}}
+	payload, err := json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := Manifest{Category: "music", ProjectID: track.ProjectID, Extensions: map[string]json.RawMessage{workbenchKey: payload}}
+	source := contentObject{"kind": "project_file", "project_id": track.ProjectID, "revision_id": track.RevisionID,
+		"file_id": selected.Value, "content_ref": contentObject{"version_id": selected.FileVersion}}
+	if err := matchHandoffAudio(raw, source, origin); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range (contentObject{"project_id": newID(), "revision_id": newID(), "file_id": newID(), "content_ref": contentObject{"version_id": newID()}}) {
+		old := source[k]
+		source[k] = v
+		if err := matchHandoffAudio(raw, source, origin); err == nil {
+			t.Fatal("substituted", k)
+		}
+		source[k] = old
+	}
+	film := Manifest{Category: "creative_video", Extensions: map[string]json.RawMessage{sourceWorkKey: raw}}
+	for _, alt := range []contentObject{nil, {"kind": "world_asset"}} {
+		if err := new(Service).checkCreativeMusicSource(t.Context(), Principal{}, film, alt, false); err == nil {
+			t.Fatal("cleared or replaced handoff")
+		}
+	}
+}
+
+func TestImportedMVTrackIsIndependentFromImageReferences(t *testing.T) {
+	entry, track, picture := newID(), newID(), newID()
+	m := Manifest{Category: "creative_video", SchemaVersion: 1, Kind: "project", ProjectID: newID(), Name: "作品", Status: "draft", EntryDocumentID: entry, Selections: []Selection{}, DomainDocuments: []DomainDocument{}, AssetRefs: []AssetRef{}, RunRefs: []RunRef{}, Extensions: map[string]json.RawMessage{productionFormatKey: json.RawMessage(`"mv"`)}}
+	m.Files = []File{
+		{ID: entry, Path: "review.md", Role: "review", Content: ContentRef{newID(), newID(), newID()}},
+		{ID: track, Path: "master.wav", Role: "reference", Content: ContentRef{newID(), newID(), newID()}},
+		{ID: picture, Path: "frame.png", Role: "reference", Content: ContentRef{newID(), newID(), newID()}},
+	}
+	apply := func(human bool, object string, value string, action string) error {
+		ops := []WorkbenchChange{{Object: object, Field: "reference", Value: &value, Action: action}}
+		plan, err := prepareWorkbench(human)(m, CommitRequest{CommitID: newID(), Changes: &Changes{Workbench: &ops}})
+		if err == nil {
+			m = plan.Manifest
+		}
+		return err
+	}
+	if apply(false, mvAudioObject, track, "draft") != ErrForbidden {
+		t.Fatal("machine replaced MV music")
+	}
+	if err := apply(true, "main", picture, "edit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(true, mvAudioObject, track, "edit"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := importedTrack(m)
+	if err != nil || got.FileVersion != m.Files[1].Content.VersionID || got.Value != track {
+		t.Fatal(err, got)
+	}
+	w, _ := readWorkbench(m)
+	if w["main"]["reference"].Value != picture {
+		t.Fatal("loss of frame reference")
+	}
+	if apply(true, mvAudioObject, picture, "edit") != ErrForbidden {
+		t.Fatal("ordinary save overwrote audio")
+	}
+	if checkWorkbenchFiles(m, m, map[string]bool{track: true}) != ErrConflict {
+		t.Fatal("track changed")
+	}
+	if err := new(Service).checkCreativeMusicSource(t.Context(), Principal{}, m, nil, false); err == nil {
+		t.Fatal("brief cleared imported audio")
+	}
+	m.Extensions[sourceWorkKey] = json.RawMessage(`{}`)
+	if _, err := importedTrack(m); err != ErrConflict {
+		t.Fatal("two active MV sources")
+	}
+}

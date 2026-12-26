@@ -166,3 +166,47 @@ func TestWorkbenchFinalHandoffMCP(t *testing.T) {
 	}
 	t.Fatal("fixed source missing on list")
 }
+
+func TestImportedMVTrackAdmission(t *testing.T) {
+	f, content, _, restart := setupPublicationIntegration(t)
+	s := restart()
+	ctx, p := t.Context(), f.principal
+	p.ReviewOrigin = "human_interactive"
+	wire := newEntryWire(t, s)
+	var movie Result
+	if status, e := wire.call(p, "project.create", CreateRequest{CommitID: newID(), Name: "片", Category: "creative_video", ProductionFormat: "mv", EntryPath: "brief.md", EntryText: "片"}, true, &movie); e != nil || status != 200 {
+		t.Fatal(status, e)
+	}
+	ref := ContentRef{newID(), newID(), newID()}
+	media := "vfa1_" + ref.VersionID
+	v := ContentVersion{SchemaVersion: 2, ContentRef: ref, Size: 128, MIME: "image/png", OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, SHA256: strings.Repeat("b", 64), Source: Source{ProjectID: movie.ProjectID, Kind: "user_import"}}
+	ops := []WorkbenchChange{{Object: mvAudioObject, Field: "reference", Action: "attach", Value: &media, SHA256: v.SHA256}}
+	r := CommitRequest{ProjectID: movie.ProjectID, ExpectedRevisionID: movie.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}
+	content.versions[ref] = v
+	if _, err := s.DashboardEdit(ctx, p, r); !errors.Is(err, ErrInvalid) {
+		t.Fatal("image accepted as MV audio", err)
+	}
+	v.MIME = "audio/wav"
+	content.versions[ref] = v
+	r.CommitID = newID()
+	saved, err := s.DashboardEdit(ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	track, err := importedTrack(saved.Manifest)
+	if err != nil || track.FileVersion != ref.VersionID {
+		t.Fatal(err, track)
+	}
+	source := contentObject{"kind": "project_file", "project_id": movie.ProjectID, "revision_id": saved.RevisionID, "file_id": track.Value,
+		"content_ref": contentObject{"store_id": ref.StoreID, "artifact_id": ref.ArtifactID, "version_id": ref.VersionID}}
+	if err := s.checkCreativeMusicSource(ctx, p, saved.Manifest, source, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkCreativeMusicSource(ctx, p, saved.Manifest, source, true); err != nil {
+		t.Fatal(err)
+	}
+	source["revision_id"] = movie.RevisionID
+	if err := s.checkCreativeMusicSource(ctx, p, saved.Manifest, source, true); err == nil {
+		t.Fatal("source drift")
+	}
+}
