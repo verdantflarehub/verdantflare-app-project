@@ -2,6 +2,8 @@ package project
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"slices"
@@ -84,6 +86,7 @@ type workField struct {
 	Version     string           `json:"version"`
 	Human       bool             `json:"human"`
 	Suggestions []workSuggestion `json:"suggestions,omitempty"`
+	KeptAgainst []string         `json:"kept_against,omitempty"`
 }
 type workbench map[string]map[string]workField
 
@@ -134,6 +137,14 @@ func pinnedValue(m Manifest, field, value string) (workValue, error) {
 	return v, nil
 }
 
+// Remember declined alternatives only for this field's current value.
+// A new reason or a new task does not make the same replacement a new choice.
+func (v workValue) proposalKey() string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) error {
 	if !human && c.Action != "draft" && c.Action != "suggest" {
 		return ErrForbidden
@@ -163,7 +174,12 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 			if f.Version == "" || !validText(c.Reason) || !validText(c.Impact) || v == f.workValue {
 				return ErrInvalid
 			}
-			// Keep older proposals in history and expose the latest alternatives.
+			// A repeated suggestion does not invalidate other changes in this commit.
+			if slices.Contains(f.KeptAgainst, v.proposalKey()) || slices.ContainsFunc(f.Suggestions, func(s workSuggestion) bool {
+				return s.Base == f.Version && s.workValue == v
+			}) {
+				return nil
+			}
 			if len(f.Suggestions) >= 32 {
 				// Older alternatives remain in their original revisions.
 				f.Suggestions = slices.DeleteFunc(f.Suggestions, func(s workSuggestion) bool { return s.Base != f.Version })
@@ -175,6 +191,7 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 			return nil
 		}
 		f.workValue = v
+		f.KeptAgainst = nil
 		f.Human = c.Action == "edit"
 	case "keep", "adopt":
 		if c.Value != nil || !ValidID(c.Suggestion) {
@@ -187,12 +204,23 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 			if s.Base != f.Version && c.Action == "adopt" {
 				return ErrConflict
 			}
+			if c.Action == "keep" && s.Base == f.Version {
+				// Keeping this text leaves all other choices, finalized scripts
+				// and generated previews on their original input version.
+				f.Human = true
+				f.KeptAgainst = append(f.KeptAgainst, s.workValue.proposalKey())
+				f.Suggestions = slices.DeleteFunc(f.Suggestions, func(other workSuggestion) bool {
+					return other.Base == s.Base && other.workValue == s.workValue
+				})
+				return nil
+			}
 			if c.Action == "adopt" {
 				v, err := pinnedValue(m, c.Field, s.Value)
 				if err != nil || v != s.workValue {
 					return ErrConflict
 				}
 				f.workValue = v
+				f.KeptAgainst = nil
 			}
 			f.Suggestions = append(f.Suggestions[:i], f.Suggestions[i+1:]...)
 			if s.Base != f.Version {

@@ -7,7 +7,8 @@ import { isProjectID, ProjectReader, readerError, projectContentView, type Detai
 import { formatsFor, formats, creationDestinations } from '../platform/project-create'
 import { videoStages, isVideoFamily, inDirectory } from '../platform/project-management'
 import ProjectWorkbench from '../components/ProjectWorkbench.vue'
-import { types as workTypes } from '../platform/workbench'
+import { types as workTypes, type WorkbenchDraft } from '../platform/workbench'
+import { accessStatus } from '../platform/client'
 import DramaIcon from '../components/drama/DramaIcon.vue'
 import {emptyStage} from '../platform/work-structure'
 import VideoOverview from '../components/video/VideoOverview.vue'
@@ -131,7 +132,17 @@ const deskPage = computed(()=>{
   return ''
 })
 const focusObject=ref('')
-watch(projectID,()=>{focusObject.value=''})
+const desk = shallowRef<InstanceType<typeof ProjectWorkbench>>()
+let suspendedDraft: WorkbenchDraft | undefined
+function captureDraft() {
+  if (!desk.value || signedOut) return
+  const draft = desk.value.captureDraft()
+  if (draft?.project !== projectID.value) return
+  suspendedDraft = draft
+  focusObject.value = draft.object
+}
+function forgetDraft() { suspendedDraft = undefined }
+watch(projectID,()=>{focusObject.value='';forgetDraft()})
 function acceptReader(next:ProjectReader){
   if(next.projectID!==projectID.value||hidden||signedOut||!alive){next.dispose();return}
   reader.value?.dispose()
@@ -301,7 +312,8 @@ const listViews = new Map<string, { q?: string; sort?: string; shown?: string }>
 const businessViews = new Map<string, Record<string, string>>()
 const businessViewKeys = ['item', 'episode', 'scene', 'shot', 'material', 'state', 'setup', 'version', 'compare', 'deliverable', 'kind', 'find', 'fileType', 'status', 'view', 'purpose', 'segment', 'continuity', 'returnMaterial', 'file', 'fixed', 'run', 'reference', 'candidate', 'lighting', 'package', 'extFilter']
 function businessViewKey(project: string, tab: string) { return JSON.stringify([project, tab]) }
-function menuLink(tab: string) {
+function menuLink(tab: string, position?: Record<string, string>) {
+  if (position) return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab, ...position })
   if (dramaLocation.value) return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab })
   return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab, ...(businessViews.get(businessViewKey(projectID.value, tab)) || {}) })
 }
@@ -388,6 +400,7 @@ async function loadList() {
   finally { if (alive && current === listRequest) { listLoading.value = false; void restoreScroll() } }
 }
 async function loadProject() {
+  captureDraft()
   if (props.testReader) { reader.value = props.testReader; return }
   const current = ++request
   reader.value?.dispose(); reader.value = null; error.value = ''; loading.value = false; editRecovery.value = false
@@ -400,15 +413,17 @@ async function loadProject() {
   try {
     await next.load()
     if (!alive || current !== request) return
+    if (!next.project?.can_write || next.project.production_phase) forgetDraft()
     triggerRef(reader)
     editRecovery.value = pendingEdit(projectID.value)
     const pinnedCategory = dramaLocation.value?.projectId ? next.project!.manifest.category === 'ai_short_drama' : query('category') === next.project!.manifest.category
     const hasLegacyRevision = Boolean(query('revision') || dramaLocation.value?.query.revision)
     if (!pinnedCategory || hasLegacyRevision) await router.replace(link({ revision: undefined, category: next.project!.manifest.category }))
-  } catch (cause) { if (alive && current === request) { next.dispose(); reader.value = null; error.value = readerError(cause) } }
+  } catch (cause) { if (alive && current === request) { if (accessStatus(cause)) forgetDraft(); next.dispose(); reader.value = null; error.value = readerError(cause) } }
   finally { if (alive && current === request) { loading.value = false; void restoreScroll() } }
 }
 function logout() {
+  forgetDraft()
   signedOut = true; request++; listRequest++; reader.value?.dispose(); reader.value = null
   closeEdit(); items.value = []; listReady.value = false; loading.value = false; listLoading.value = false
   catalogMessage.value=''
@@ -429,7 +444,7 @@ const unsubscribe = appSDK.lifecycle.subscribe(event => {
     if (!signedOut) { positions.set(route.fullPath, dashboardHost.getScroll()); try { sessionStorage.setItem(scrollStorageKey, JSON.stringify([...positions])) } catch { /* Keep in memory. */ } }
   }
   if (event === 'dispose') logout()
-  if (event === 'hidden') { hidden = true; clearList(); editGeneration++; editingReader.value?.dispose(); editingReader.value = undefined; editLoading.value = false; request++; reader.value?.dispose(); reader.value = null; loading.value = false }
+  if (event === 'hidden') { captureDraft(); hidden = true; clearList(); editGeneration++; editingReader.value?.dispose(); editingReader.value = undefined; editLoading.value = false; request++; reader.value?.dispose(); reader.value = null; loading.value = false }
   if (event === 'active') { hidden = false; if (projectID.value) void loadProject(); else void loadList() }
 })
 const isImeComposing = ref(false), activeCardIndex = ref(0)
@@ -548,7 +563,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <nav v-if="hasDesk" class="business-tabs" aria-label="项目视图">
           <RouterLink v-for="t in deskTabs" :key="t.key" :to="menuLink(t.key)" :class="{active:deskPage===t.key}" :aria-current="deskPage===t.key?'page':undefined">{{t.label}}</RouterLink>
         </nav>
-        <ProjectWorkbench v-if="deskPage" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" v-model:focus="focusObject" @saved="acceptReader" @denied="logout" />
+        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" v-model:focus="focusObject" @saved="acceptReader" @denied="logout" />
         <template v-else>
         <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" />
         <nav v-else-if="family" class="business-tabs family-stages" aria-label="作品阶段">

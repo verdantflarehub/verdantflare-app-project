@@ -246,3 +246,201 @@ test('preview compares against the fixed selection, download stays on the chosen
     stale.unmount()
   }
 })
+
+test('suspended workbench restores the same unsaved retake, requires review on concurrent changes and drops it on lost access', async (t) => {
+  const prev = globalThis.window
+  const writes = []
+  const storage = { getItem: () => null, setItem: (k, v) => writes.push(v) }
+  globalThis.window = { localStorage: storage }
+  t.after(() => {
+    globalThis.window = prev
+  })
+  const field = (value, n) => ({ value, human: true, version: id(n) })
+  const main = { prompt: field('逆光', 3), retake: field('保留走位', 4) }
+  const project = {
+    project_id: id(1),
+    revision_id: id(2),
+    head_revision_id: id(2),
+    can_write: true,
+    manifest: {
+      category: 'creative_video',
+      name: '森林',
+      files: [],
+      domain_documents: [],
+      extensions: { 'studio.production_format': 'mv', 'studio.workbench': { main } },
+    },
+  }
+  const seen = []
+  const ui = renderer({
+    read: async (name, args) => {
+      seen.push(name)
+      if (name === 'project.open') return structuredClone(project)
+      throw Error(name)
+    },
+    capability: async () => [],
+  })
+  const view = await ui.mount(
+    'pages/ProjectBrowser.vue',
+    {},
+    '/projects?category=creative_video&project=' + id(1) + '&tab=desk',
+    { routerView: true },
+  )
+  t.after(() => view.unmount())
+  const back = async () => {
+    ui.lifecycle('hidden')
+    await view.settle()
+    assert.doesNotMatch(view.html(), /补拍只改收尾/)
+    ui.lifecycle('active')
+    await view.settle()
+  }
+  await view.fill('choose-skill', '补拍这一镜')
+  await view.input('workbench-input', '补拍只改收尾')
+  project.revision_id = project.head_revision_id = id(5)
+  main.prompt = field('另一端调整镜头', 6)
+  await back()
+  assert.match(view.html(), /value="补拍只改收尾"/)
+  assert.doesNotMatch(view.html(), /这一处已更新/)
+  main.retake = field('同事调整走位', 7)
+  project.revision_id = project.head_revision_id = id(8)
+  await back()
+  assert.match(view.html(), /同事调整走位/)
+  assert.match(view.html(), /这一处已更新/)
+  assert.match(view.html(), /save-workbench"[^>]*disabled/)
+  await view.click('keep-input-retake')
+  assert.doesNotMatch(view.html(), /这一处已更新/)
+  await back()
+  assert.match(view.html(), /value="补拍只改收尾"/)
+  assert.doesNotMatch(view.html(), /这一处已更新/)
+  main.retake = field('改成近景', 9)
+  project.revision_id = project.head_revision_id = id(10)
+  await back()
+  await view.click('use-current-retake')
+  assert.doesNotMatch(view.html(), /补拍只改收尾|save-workbench/)
+  assert.match(view.html(), /value="改成近景"/)
+  await view.input('workbench-input', '补拍只改收尾')
+  project.can_write = false
+  await back()
+  assert.doesNotMatch(view.html(), /补拍只改收尾/)
+  project.can_write = true
+  await back()
+  assert.doesNotMatch(view.html(), /补拍只改收尾/)
+  assert.equal(writes.length, 0)
+  assert.deepEqual([...new Set(seen)], ['project.open'])
+})
+
+test('panorama links the exact production shot and refuses ambiguous, stale and unscoped tasks', async (t) => {
+  const project = {
+    project_id: id(1),
+    revision_id: id(2),
+    head_revision_id: id(2),
+    manifest: { category: 'ai_short_drama', files: [] },
+  }
+  const episode = (key) => ({
+    key,
+    title: key,
+    scenes: [{ key: 's1', title: '渡口', shots: [{ key: 'SH003', title: '接绳' }] }],
+  })
+  const content = { ai_short_drama: { episodes: [episode('ep1'), episode('ep2')] } }
+  const row = {
+    task_id: 'work',
+    generation: 'round',
+    input_revision_id: id(2),
+    production_revision_id: id(2),
+    input_count: 0,
+    kind: 'crew',
+    target_kind: 'shot',
+    stage: 'storyboard',
+    target_key: 'SH003',
+    scene_key: 's1',
+    episode_key: 'ep2',
+    phase: 'working',
+    brief: '保留风灯',
+  }
+  const props = {
+    project,
+    content,
+    link: (tab, where) => '/' + [tab, where.view, where.episode, where.scene, where.shot].join('/'),
+  }
+  const page = {
+    project_id: id(1),
+    head_revision_id: id(2),
+    items: [
+      row,
+      { ...row, task_id: 'unresolved', episode_key: undefined },
+      { ...row, task_id: 'old', production_revision_id: id(5) },
+    ],
+  }
+  const ui = renderer({
+    read: async (name, args) => {
+      assert.equal(name, 'project.crew_task_list')
+      assert.equal(args.project_id, id(1))
+      return page
+    },
+  })
+  const view = await ui.mount('components/ProjectCrewProgress.vue', props)
+  try {
+    assert.match(view.html(), /href="\/production\/boards\/ep2\/s1\/SH003"/)
+    assert.equal(view.html().split('href=').length, 2)
+  } finally {
+    view.unmount()
+  }
+  const old = renderer({ read: async () => ({ items: [{ ...row, production_revision_id: undefined }] }) })
+  const legacy = await old.mount('components/ProjectCrewProgress.vue', props)
+  try {
+    assert.match(legacy.html(), /保留风灯/)
+    assert.doesNotMatch(legacy.html(), /href=/)
+  } finally {
+    legacy.unmount()
+  }
+})
+
+test('the workbench resumes the selected formal shot without opening a different scene or generating directly', async (t) => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => {
+    globalThis.window = prev
+  })
+  const shot = (key) => ({ key, title: key, reference_file_ids: [], result_file_ids: [] })
+  const episode = (key) => ({
+    key,
+    title: key,
+    scenes: [{ key: 's1', title: '渡口', shots: [shot('SH003'), shot('SH004')] }],
+  })
+  const project = {
+    project_id: id(1),
+    revision_id: id(2),
+    head_revision_id: id(2),
+    can_write: true,
+    manifest: {
+      category: 'ai_short_drama',
+      name: '灯影',
+      files: [],
+      domain_documents: [{ document_type: 'project-content' }],
+    },
+  }
+  const testReader = {
+    projectID: id(1),
+    project,
+    content: {
+      ai_short_drama: {
+        episodes: [episode('ep1'), episode('ep2')],
+        globals: [],
+        deliverables: [],
+        usages: [],
+        continuity: [],
+      },
+    },
+    dispose() {},
+  }
+  const ui = renderer()
+  const view = await ui.mount(
+    'pages/ProjectBrowser.vue',
+    { testReader },
+    '/ai_short_drama/' + id(1) + '/desk',
+    { routerView: true },
+  )
+  t.after(() => view.unmount())
+  await view.click('object-shot/ep2/s1/SH004')
+  assert.ok(view.html().includes('/production/shots/ep2/s1/SH004'), view.html().slice(-860))
+  assert.doesNotMatch(view.html(), /生成视频|生成模型/)
+})

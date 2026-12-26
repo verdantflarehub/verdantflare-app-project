@@ -1,10 +1,21 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import type { RouteLocationRaw } from 'vue-router'
 import { callTool } from '../platform/mcp'
 import { accessStatus } from '../platform/client'
-import { readProduction, workLabel, type WorkItem, type WorkPage } from '../platform/production-board'
-import type { ProjectOpen } from '../platform/project-content'
-const props = defineProps<{ project: ProjectOpen }>()
+import {
+  currentWork,
+  readProduction,
+  workLabel,
+  type WorkItem,
+  type WorkPage,
+} from '../platform/production-board'
+import type { ProjectOpen, ProjectContent } from '../platform/project-content'
+const props = defineProps<{
+  project: ProjectOpen
+  content?: ProjectContent | null
+  link: (tab: string, position?: Record<string, string>) => RouteLocationRaw
+}>()
 const emit = defineEmits<{ denied: [] }>()
 const phases: Record<string, string> = {
   assigned: '待接单',
@@ -15,9 +26,46 @@ const phases: Record<string, string> = {
   selected: '已选用',
   cancelled: '已取消',
 }
+const bound = ref(false)
 const rows = ref<WorkItem[]>([]),
   message = ref(''),
   retry = ref(0)
+// Never infer a shot from a title or take an ambiguous same-numbered shot in another episode.
+const destinations = computed(() => {
+  const targets = new Map<string, RouteLocationRaw>()
+  if (!bound.value) return targets
+  const revision = props.project.revision_id
+  if (props.content?.ai_short_drama) {
+    for (const { row, target } of currentWork(
+      props.content.ai_short_drama.episodes,
+      rows.value,
+      props.project.manifest.files,
+      revision,
+    )) {
+      if (!target) continue
+      const position: Record<string, string> = { episode: target.episode, scene: target.scene }
+      if ('shot' in target && target.shot) position.shot = target.shot
+      if (target.view) position.view = target.view
+      targets.set(row.task_id, props.link(target.tab, position))
+    }
+  } else {
+    for (const row of rows.value) {
+      const shot = row.target_key
+      if (
+        row.target_kind !== 'shot' ||
+        !shot ||
+        row.input_revision_id !== revision ||
+        (row.production_revision_id && row.production_revision_id !== revision)
+      )
+        continue
+      if (props.content?.creative_video?.shots.some((s) => s.key === shot))
+        targets.set(row.task_id, props.link('shots', { shot }))
+      if (props.content?.video?.storyboards.some((s) => s.key === shot))
+        targets.set(row.task_id, props.link('shots', { item: shot }))
+    }
+  }
+  return targets
+})
 watch(
   [() => props.project, retry],
   async (_, __, cleanup) => {
@@ -27,21 +75,28 @@ watch(
     })
     const { project_id: project, revision_id: revision, head_revision_id: head } = props.project
     rows.value = []
+    bound.value = false
     message.value = ''
     if (head !== revision) return
     try {
+      let scoped = false
       const tasks = await readProduction(
-        (cursor) => {
+        async (cursor) => {
           if (!active) throw Error()
-          return callTool<WorkPage>(
+          const page = await callTool<WorkPage>(
             'project.crew_task_list',
             { project_id: project, include_production: true, limit: 100, ...(cursor ? { cursor } : {}) },
             project,
           )
+          scoped = page.project_id === project && page.head_revision_id === revision
+          return page
         },
         { project, revision },
       )
-      if (active) rows.value = tasks
+      if (active) {
+        rows.value = tasks
+        bound.value = scoped
+      }
     } catch (e) {
       if (!active) return
       if (accessStatus(e) === 401) {
@@ -65,7 +120,10 @@ watch(
       <button class="btn" @click="retry++">刷新进度</button>
     </div>
     <article v-for="row in rows" :key="row.task_id">
-      <strong>{{ workLabel(row) }}</strong>
+      <RouterLink v-if="destinations.has(row.task_id)" :to="destinations.get(row.task_id)!"
+        >{{ workLabel(row) }} ›</RouterLink
+      >
+      <strong v-else>{{ workLabel(row) }}</strong>
       <div>
         <small>{{ [row.episode_key, row.scene_key, row.target_key].filter(Boolean).join(' / ') }}</small>
         <p>{{ row.brief }}</p>

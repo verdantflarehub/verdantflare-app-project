@@ -123,6 +123,12 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         update(value)
         await settle(2)
       }
+      async function input(testid:string,value:string) {
+        const el=find(testid)
+        if (!el || el.props.disabled || typeof el.props.onInput!=='function') throw Error('No enabled field: '+testid)
+        el.props.onInput({target:{value}})
+        await settle(3)
+      }
       async function change(testid:string,value:string) {
         const el=find(testid)
         if (!el || el.props.disabled || typeof el.props.onChange!=='function') throw Error('No enabled selector: '+testid)
@@ -136,7 +142,7 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         await settle()
       }
       async function navigate(to: string) { await router.push(to); await settle() }
-      return { html: () => serialize(root), settle, click, fill, change, submit, navigate, unmount: () => app.unmount(), router }
+      return { html: () => serialize(root), settle, click, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
     },
     /** The client-mode instance of a source module, e.g. to throw the same MCPRequestError class the page checks. */
     module(path: string) { return load(resolve(frontend, 'src', path), false) },

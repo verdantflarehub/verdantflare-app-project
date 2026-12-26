@@ -162,3 +162,63 @@ func TestWorkbenchFormsAndSources(t *testing.T) {
 		t.Fatal("floating audio", e)
 	}
 }
+
+func TestWorkbenchKeepSuppressesOnlyTheSameAlternativeOnThisDraft(t *testing.T) {
+	m := Manifest{}
+	base := newID()
+	f := workField{Version: base, Human: true, workValue: workValue{Value: "风灯保持亮着"}}
+	suggest := func(text, reason string) string {
+		t.Helper()
+		id := newID()
+		op := WorkbenchChange{Object: "shot/SH003", Field: "lighting", Base: f.Version, Action: "suggest", Value: &text, Reason: reason, Impact: "接点"}
+		if err := f.apply(m, op, id, false); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := suggest("熄灯", "接戏")
+	suggest("熄灯", "重新排本场")
+	second := suggest("调暗", "过渡")
+	if len(f.Suggestions) != 2 {
+		t.Fatal("duplicate pending choice", f)
+	}
+	choice := WorkbenchChange{Object: "shot/SH003", Field: "lighting", Base: base, Action: "keep", Suggestion: first}
+	if err := f.apply(m, choice, newID(), true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = workField{}
+	if err = json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	suggest("熄灯", "另一轮建议")
+	if f.Value != "风灯保持亮着" || f.Version != base || len(f.Suggestions) != 1 || f.Suggestions[0].ID != second {
+		t.Fatal("keeping a choice changed the draft or repeated the proposal", f)
+	}
+	choice.Action = "adopt"
+	choice.Suggestion = second
+	if err = f.apply(m, choice, newID(), true); err != nil {
+		t.Fatal(err)
+	}
+	suggest("熄灯", "新稿")
+	if f.Value != "调暗" || len(f.Suggestions) != 1 || f.Suggestions[0].Base != f.Version {
+		t.Fatal(f)
+	}
+	choice.Base = f.Version
+	choice.Action = "keep"
+	choice.Suggestion = f.Suggestions[0].ID
+	if err = f.apply(m, choice, newID(), true); err != nil {
+		t.Fatal(err)
+	}
+	updated := "露刀后再停一拍"
+	if err = f.apply(m, WorkbenchChange{Object: "shot/SH003", Field: "lighting", Base: f.Version, Action: "edit", Value: &updated}, newID(), true); err != nil {
+		t.Fatal(err)
+	}
+	suggest("熄灯", "重新考虑")
+	if len(f.Suggestions) != 1 || f.Value != updated {
+		t.Fatal(f)
+	}
+}

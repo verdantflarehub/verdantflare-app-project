@@ -17,6 +17,7 @@ import {
   type TextSelection,
   type Proposal,
   type WorkbenchChange,
+  type WorkbenchDraft,
 } from '../platform/workbench'
 import { accessStatus } from '../platform/client'
 import ProjectCrewProgress from './ProjectCrewProgress.vue'
@@ -28,10 +29,16 @@ import WorkbenchGeneration from './WorkbenchGeneration.vue'
 const props = defineProps<{
   reader: ProjectReader
   page: string
-  link: (tab: string) => RouteLocationRaw
+  link: (tab: string, position?: Record<string, string>) => RouteLocationRaw
   focus: string
+  suspended?: WorkbenchDraft
 }>()
-const emit = defineEmits<{ saved: [reader: ProjectReader]; denied: []; 'update:focus': [string] }>()
+const emit = defineEmits<{
+  resumed: []
+  saved: [reader: ProjectReader]
+  denied: []
+  'update:focus': [string]
+}>()
 const { appSDK, dashboardHost } = useHost()
 const project = computed(() => props.reader.project!)
 const category = computed(() => project.value.manifest.category)
@@ -63,10 +70,31 @@ const placeholder = computed(() => prompts[String(form.value)] || '输入' + con
 const video = computed(() => ['video', 'creative_video', 'ai_short_drama'].includes(category.value))
 const script = computed(() => category.value === 'script')
 const data = computed(() => workbench(project.value))
-const objects = computed(() => workObjects(props.reader.content || null, data.value, config.value.noun))
+const objects = computed(() => {
+  const items = workObjects(props.reader.content || null, data.value, config.value.noun)
+  // A collaborator may add the first draft while the initial text is still local.
+  if (props.focus === 'main' && !items.some((item) => item.key === 'main')) {
+    items.unshift({ key: 'main', name: config.value.noun + ' 1', files: [] })
+  }
+  return items
+})
 const current = computed(() => objects.value.find((o) => o.key === props.focus) || objects.value[0])
 const fields = computed(() => data.value[current.value.key] || {})
 const changes = ref<Record<string, string>>({})
+const bases = ref<WorkbenchDraft['bases']>({})
+const fileVersions = ref<WorkbenchDraft['files']>({})
+const fileVersion = (value: string) =>
+  project.value.manifest.files.find((f) => f.file_id === value)?.content_ref.version_id
+function fileChanged(field: string) {
+  return (
+    ['reference', 'selected'].includes(field) &&
+    !!changes.value[field] &&
+    (!fileVersions.value[field] || fileVersions.value[field] !== fileVersion(changes.value[field]))
+  )
+}
+const needsReview = (field: string) =>
+  bases.value[field] !== fields.value[field]?.version || fileChanged(field)
+const unresolved = computed(() => Object.keys(changes.value).some(needsReview))
 const dirty = computed(() => Object.keys(changes.value).length > 0)
 const media = computed(() => project.value.manifest.files.filter((f) => mediaKind(f.path) !== 'file'))
 const fileName = (id: string) =>
@@ -207,16 +235,51 @@ const compareSelected = computed(
     mediaKind(fileName(visibleMedia.value)) === outputKind.value,
 )
 let alive = true
+function captureDraft(): WorkbenchDraft | undefined {
+  if (!dirty.value || !writer.value) return
+  return {
+    project: project.value.project_id,
+    object: current.value.key,
+    skill: skill.value,
+    values: { ...changes.value },
+    bases: { ...bases.value },
+    files: { ...fileVersions.value },
+  }
+}
+defineExpose({ captureDraft })
+const draft = props.suspended
+if (draft) {
+  if (writer.value && draft.project === project.value.project_id && draft.object === current.value.key) {
+    changes.value = { ...draft.values }
+    bases.value = { ...draft.bases }
+    fileVersions.value = { ...draft.files }
+    skill.value = draft.skill
+    note.value = '已恢复未保存的输入。'
+  }
+  emit('resumed')
+}
+function resolveField(k: string, keepInput: boolean) {
+  if (busy.value || recovery.value || !writer.value) return
+  if (keepInput) {
+    if (fileChanged(k)) return
+    bases.value[k] = fields.value[k]?.version
+  } else delete changes.value[k]
+}
 function edit(k: string, value: string) {
   if (!writer.value || busy.value || recovery.value) return
   if (value === (fields.value[k]?.value ?? '')) delete changes.value[k]
-  else changes.value[k] = value
+  else {
+    if (!dirty.value && props.focus !== current.value.key) emit('update:focus', current.value.key)
+    if (!Object.hasOwn(changes.value, k)) bases.value[k] = fields.value[k]?.version
+    if (k === 'reference' || k === 'selected') fileVersions.value[k] = fileVersion(value)
+    changes.value[k] = value
+  }
   note.value = ''
 }
 function input(key: string, event: Event) {
   edit(key, (event.target as HTMLInputElement).value)
 }
-watch(dirty, (v) => dashboardHost.setDirty(v))
+watch(dirty, (v) => dashboardHost.setDirty(v), { immediate: true })
 watch(
   () => current.value.key,
   () => {
@@ -259,6 +322,17 @@ async function refresh() {
       emit('denied')
       return
     }
+    if (
+      dirty.value &&
+      current.value.key !== 'main' &&
+      !workObjects(next.content, workbench(next.project), config.value.noun).some(
+        (o) => o.key === current.value.key,
+      )
+    ) {
+      next.dispose()
+      note.value = '当前对象已移除。请先复制保留未保存的输入。'
+      return
+    }
     emit('saved', next)
     await nextTick()
     conflict.value = false
@@ -275,11 +349,17 @@ function edits(): WorkbenchChange[] {
     field,
     value,
     action: 'edit',
-    base: fields.value[field]?.version,
+    base: bases.value[field],
   }))
 }
 async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | 'retry' = 'save') {
-  if (busy.value || (!writer.value && mode !== 'query') || conflict.value) return false
+  if (
+    busy.value ||
+    (!writer.value && mode !== 'query') ||
+    conflict.value ||
+    (mode === 'save' && unresolved.value)
+  )
+    return false
   busy.value = true
   note.value = '正在保存…'
   try {
@@ -582,7 +662,12 @@ function exportText() {
           >任务与进度 · {{ project.manifest.run_refs?.length || 0 }}</RouterLink
         >
       </div>
-      <ProjectCrewProgress :project="project" @denied="emit('denied')" />
+      <ProjectCrewProgress
+        :project="project"
+        :content="reader.content"
+        :link="link"
+        @denied="emit('denied')"
+      />
       <div v-if="menu.length" class="tiles">
         <RouterLink v-for="m in menu" :key="m.key" :to="link(m.key)" class="box stage"
           >{{ m.label }} <span>›</span></RouterLink
@@ -618,6 +703,7 @@ function exportText() {
           v-for="o in objects"
           :key="o.key"
           class="btn"
+          :data-testid="'object-' + o.key"
           :aria-pressed="o.key === current.key"
           @click="choose(o.key)"
         >
@@ -750,6 +836,7 @@ function exportText() {
             </template>
             <textarea
               v-else
+              data-testid="workbench-input"
               :aria-label="skill ? '本次要求' : config.prompt"
               :rows="script ? 14 : 6"
               :value="read(skill ? requestField : 'prompt')"
@@ -834,7 +921,8 @@ function exportText() {
             <button
               v-else-if="dirty"
               class="btn primary"
-              :disabled="busy || generating || !writer"
+              data-testid="save-workbench"
+              :disabled="busy || generating || !writer || unresolved"
               @click="save()"
             >
               保存修改
@@ -842,11 +930,26 @@ function exportText() {
             <small v-if="project.production_phase">本片正在正式制作，修改请沿原拍摄单继续。</small>
             <small v-else>{{ writer ? note : '只读' }}</small>
           </div>
-          <template v-if="dirty"
-            ><p v-for="(_, k) in changes" :key="k" class="prior">
-              已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}
-            </p></template
-          >
+          <div v-for="(value, k) in changes" :key="k" class="prior">
+            <p>已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}</p>
+            <template v-if="needsReview(k) && !recovery">
+              <p v-if="fileChanged(k)">原件已变化，请重新选择。</p>
+              <p v-else>这一处已更新。我的输入 · {{ showValue(k, value) }}</p>
+              <div class="row">
+                <button
+                  v-if="!fileChanged(k)"
+                  :data-testid="'keep-input-' + k"
+                  class="btn"
+                  @click="resolveField(k, true)"
+                >
+                  保留我的输入
+                </button>
+                <button :data-testid="'use-current-' + k" class="btn" @click="resolveField(k, false)">
+                  使用已保存内容
+                </button>
+              </div>
+            </template>
+          </div>
           <ScriptWriting
             v-if="script && writer"
             :selection="selection"
@@ -886,7 +989,7 @@ function exportText() {
             <RouterLink
               v-if="formal || project.production_phase"
               class="btn"
-              :to="link(category === 'ai_short_drama' ? 'production' : 'shots')"
+              :to="link(category === 'ai_short_drama' ? 'production' : 'shots', current.position || {})"
               >按原拍摄流程继续</RouterLink
             >
             <WorkbenchGeneration

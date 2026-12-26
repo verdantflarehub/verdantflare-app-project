@@ -166,7 +166,7 @@
           "required": [],
           "properties": {
             "workbench": {
-              "description": "Submit alone. Read manifest.extensions[studio.workbench][object][field] first. draft initializes an unset field only. suggest requires base=field.version, reason and impact. A human decides in Studio. reference and selected use project file IDs. No formal shoot or selection is authorized here.",
+              "description": "Submit alone. Read manifest.extensions[studio.workbench][object][field] first. draft initializes an unset field only. suggest requires base=field.version, reason and impact. A human decides in Studio. Repeated alternatives already pending or declined on that field version are ignored. reference and selected use project file IDs. No formal shoot or selection is authorized here.",
               "type": "array", "minItems": 1, "maxItems": 128,
               "items": {
                 "type": "object", "additionalProperties": false,

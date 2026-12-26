@@ -1,5 +1,16 @@
 import type { ProjectContent, ProjectOpen } from './project-content.ts'
 
+// Lives only in the project page while its child views are suspended.
+// Never persist an unsaved brief or pass it to a production operation.
+export type WorkbenchDraft = {
+  project: string
+  object: string
+  skill: string
+  values: Record<string, string>
+  bases: Record<string, string | undefined>
+  files: Record<string, string | undefined>
+}
+
 export type WorkbenchChange = {
   object: string
   field: string
@@ -32,6 +43,7 @@ export type WorkObject = {
   description?: string | null
   files: string[]
   formal?: boolean
+  position?: Record<string, string>
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const objectKey = /^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/
@@ -98,7 +110,11 @@ export function workbench(project: ProjectOpen): Workbench {
           (!Array.isArray(f.suggestions) ||
             f.suggestions.some(
               (s) =>
-                !uuid.test(s.id) || !uuid.test(s.base) || typeof s.value !== 'string' || !s.impact || !s.reason,
+                !uuid.test(s.id) ||
+                !uuid.test(s.base) ||
+                typeof s.value !== 'string' ||
+                !s.impact ||
+                !s.reason,
             )))
       )
         throw Error('工作台版本不完整。')
@@ -232,9 +248,16 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     name: string,
     description?: string | null,
     files: (string | null)[] = [],
-    formal = false,
+    position?: Record<string, string>,
   ) {
-    items.set(key, { key, name, description, files: [...new Set(files.filter((v): v is string => !!v))], formal })
+    items.set(key, {
+      key,
+      name,
+      description,
+      files: [...new Set(files.filter((v): v is string => !!v))],
+      formal: !!position,
+      position,
+    })
   }
   c?.ai_short_drama?.episodes.forEach((e) =>
     e.scenes.forEach((s) =>
@@ -244,7 +267,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
           [e.title, s.title, t.title].join(' · '),
           t.overview,
           [t.selected_result_file_id, t.image_file_id, ...t.result_file_ids, ...t.reference_file_ids],
-          true,
+          { episode: e.key, scene: s.key, shot: t.key },
         ),
       ),
     ),
@@ -258,11 +281,11 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
         t.storyboard_file_id,
         ...(c.creative_video?.takes.filter((k) => k.shot_key === t.key).map((k) => k.file_id) || []),
       ],
-      true,
+      { shot: t.key },
     ),
   )
   c?.video?.storyboards.forEach((t) =>
-    add('board/' + t.key, t.title, t.prompt, [t.image_file_id, ...t.result_file_ids], true),
+    add('board/' + t.key, t.title, t.prompt, [t.image_file_id, ...t.result_file_ids], { item: t.key }),
   )
   c?.music?.songs.forEach((t) => add('song/' + t.key, t.title, t.prompt, t.result_file_ids))
   c?.image?.works.forEach((t) =>
@@ -276,7 +299,9 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
   for (const [key, fields] of Object.entries(w)) {
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))
     const item = items.get(key)!
-    item.files = [...new Set([fields.selected?.value, fields.candidate?.value, ...item.files].filter(Boolean))]
+    item.files = [
+      ...new Set([fields.selected?.value, fields.candidate?.value, ...item.files].filter(Boolean)),
+    ]
   }
   if (!items.size) add('main', noun + ' 1')
   return [...items.values()]
