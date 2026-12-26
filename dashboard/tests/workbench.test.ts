@@ -294,6 +294,11 @@ test('suspended workbench restores the same unsaved retake, requires review on c
     await view.settle()
   }
   await view.fill('choose-skill', '补拍这一镜')
+  await view.input('workbench-input', '临时补拍要求')
+  await view.input('workbench-input', '')
+  await back()
+  assert.match(view.html(), /save-workbench/)
+  assert.doesNotMatch(view.html(), /临时补拍要求/)
   await view.input('workbench-input', '补拍只改收尾')
   project.revision_id = project.head_revision_id = id(5)
   main.prompt = field('另一端调整镜头', 6)
@@ -443,4 +448,56 @@ test('the workbench resumes the selected formal shot without opening a different
   await view.click('object-shot/ep2/s1/SH004')
   assert.ok(view.html().includes('/production/shots/ep2/s1/SH004'), view.html().slice(-860))
   assert.doesNotMatch(view.html(), /生成视频|生成模型/)
+})
+
+test('SH003 keeps the current take but cannot adopt or directly select an obsolete preview', async (t) => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prev })
+  const files = ['chosen.mp4', 'workbench/candidate/late.mp4'].map((path, i) => ({
+    file_id: id(i + 4), path, content_ref: { version_id: id(i + 6) },
+  }))
+  const field = (value, version) => ({ value, version: id(version), human: true })
+  const selected = {
+    ...field(id(4), 9), file_version: id(6),
+    suggestions: [{ id: id(12), value: id(5), file_version: id(7), base: id(9), reason: '补拍', impact: '本镜' }],
+  }
+  const row: any = {
+    title: field('SH003', 14), prompt: field('雨夜', 8), lighting: field('亮灯', 10),
+    selected, candidate: { ...field(id(5), 13), file_version: id(7) },
+  }
+  const inputs = inputVersions('ai_short_drama', row)
+  assert.equal(inputs, id(8) + '||' + id(9) + '|||||' + id(10) + '||')
+  row.generation = { ...field('', 11), candidate_inputs: { [id(7)]: inputs } }
+  const board = { 'shot/SH003': row, 'shot/SH004': { lighting: field('提前灭灯', 20) } }
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { category: 'ai_short_drama', domain_documents: [], files, extensions: { 'studio.workbench': board } },
+  }
+  const ui = renderer({ capability: async () => [] })
+  async function check(stale) {
+    const view = await ui.mount('components/ProjectWorkbench.vue',
+      { reader: { project }, page: 'desk', focus: 'shot/SH003', link: () => '/projects' },
+      '/projects', { routerView: true })
+    try {
+      await view.fill('preview-version', id(5))
+      const html = view.html()
+      assert.match(html, /已选用 · chosen.mp4/)
+      assert.match(html, /预览 · workbench\/candidate\/late.mp4/)
+      assert.equal(html.includes('选用当前版本'), !stale)
+      assert.equal(html.includes('采用这一处'), !stale)
+      assert.equal(html.includes('此版本仅供对照'), stale)
+    } finally { view.unmount() }
+  }
+  await check(false)
+  board['shot/SH004'].lighting = field('改后景', 21)
+  await check(false)
+  row.lighting = field('提前灭灯', 22)
+  await check(true)
+  row.lighting = field('亮灯', 10)
+  row.retake = field('', 23)
+  await check(true)
+  delete row.retake
+  delete row.generation.candidate_inputs
+  await check(true)
 })

@@ -304,3 +304,102 @@ func TestImportedMVTrackIsIndependentFromImageReferences(t *testing.T) {
 		t.Fatal("two active MV sources")
 	}
 }
+
+func TestWorkbenchPreviewSelectionFollowsOriginalShotInputs(t *testing.T) {
+	object := "shot/SH003"
+	m := Manifest{Category: "ai_short_drama", SchemaVersion: 1, Kind: "project", ProjectID: newID(), Name: "短剧", Status: "draft", EntryDocumentID: newID(), Selections: []Selection{}, DomainDocuments: []DomainDocument{}, AssetRefs: []AssetRef{}, RunRefs: []RunRef{}}
+	a, b := newID(), newID()
+	files := []File{
+		{ID: m.EntryDocumentID, Path: "brief.md", Role: "review", Content: ContentRef{newID(), newID(), newID()}},
+		{ID: a, Path: "a.mp4", Role: "review", Content: ContentRef{newID(), newID(), newID()}},
+		{ID: b, Path: "workbench/candidate/b.mp4", Role: "candidate", Content: ContentRef{newID(), newID(), newID()}},
+	}
+	m.Files = files
+	row := map[string]workField{
+		"prompt":   {Version: newID(), Human: true, workValue: workValue{Value: "雨夜"}},
+		"selected": {Version: newID(), Human: true, workValue: workValue{Value: a, FileVersion: files[1].Content.VersionID}},
+		"lighting": {Version: newID(), Human: true, workValue: workValue{Value: "保留亮灯"}},
+	}
+	w := workbench{object: row, "shot/SH004": {}}
+	choice := workField{workValue: workValue{Value: b, FileVersion: files[2].Content.VersionID}}
+	if previewSelectable(m, w, object, choice) {
+		t.Fatal("legacy result without inputs was selectable")
+	}
+	stamp := generationInputs(m.Category, row)
+	if stamp != row["prompt"].Version+"||"+row["selected"].Version+"|||||"+row["lighting"].Version+"||" {
+		t.Fatal("different UI and service field order", stamp)
+	}
+	row["generation"] = workField{Version: newID(), Human: true, CandidateInputs: map[string]string{choice.FileVersion: stamp}}
+	w["shot/SH004"]["lighting"] = workField{Version: newID()}
+	selection := WorkbenchChange{Object: object, Field: "selected", Action: "edit", Base: row["selected"].Version, Value: &b}
+	check := func(want error, ops ...WorkbenchChange) {
+		t.Helper()
+		raw, _ := json.Marshal(w)
+		m.Extensions = map[string]json.RawMessage{workbenchKey: raw}
+		plan, err := prepareWorkbench(true)(m, CommitRequest{CommitID: newID(), Changes: &Changes{Workbench: &ops}})
+		if err != want {
+			t.Fatalf("got %v want %v", err, want)
+		}
+		if err == nil {
+			next, _ := readWorkbench(plan.Manifest)
+			if next[object]["selected"].Value != b {
+				t.Fatal("selection lost")
+			}
+		}
+	}
+	check(nil, selection)
+	if previewSelectable(m, w, "shot/SH004", choice) {
+		t.Fatal("another shot could select this take")
+	}
+	next := "提前灭灯"
+	check(ErrConflict, selection, WorkbenchChange{Object: object, Field: "lighting", Base: row["lighting"].Version, Action: "edit", Value: &next})
+	row["lighting"] = workField{Version: newID(), Human: true, workValue: workValue{Value: next}}
+	check(ErrConflict, selection)
+	proposal := workSuggestion{ID: newID(), Base: selection.Base, Reason: "对比", Impact: "本镜", workValue: choice.workValue}
+	prior := row["selected"]
+	prior.Suggestions = []workSuggestion{proposal}
+	row["selected"] = prior
+	check(ErrConflict, WorkbenchChange{Object: object, Field: "selected", Base: selection.Base, Action: "adopt", Suggestion: proposal.ID})
+	if row["selected"].Value != a {
+		t.Fatal("lost selected take")
+	}
+}
+
+func TestPreviewReceiptReadsFixedInputs(t *testing.T) {
+	parent, rev, version := newID(), newID(), newID()
+	media := "vfa1_" + newID()
+	op := WorkbenchChange{Object: "main", Field: "candidate", Action: "attach", Value: &media, TaskID: "generation-1", SHA256: "output-sha"}
+	row := map[string]workField{"prompt": {Version: version, workValue: workValue{Value: "prompt"}}}
+	manifest := func(data map[string]workField) Manifest {
+		raw, _ := json.Marshal(workbench{"main": data})
+		return Manifest{Category: "image", Extensions: map[string]json.RawMessage{workbenchKey: raw}}
+	}
+	source := manifest(row)
+	versions := generationInputs("image", row)
+	receipt := map[string]any{"taskId": op.TaskID, "revision": parent, "versions": versions, "status": "succeeded", "outputs": []map[string]string{{"artifactId": media, "sha256": op.SHA256}}}
+	lookup := func(id string) (Manifest, error) {
+		if id == parent {
+			return source, nil
+		}
+		if id != rev {
+			return Manifest{}, ErrNotFound
+		}
+		raw, _ := json.Marshal(receipt)
+		return manifest(map[string]workField{
+			"prompt":     {Version: newID(), workValue: workValue{Value: "changed"}},
+			"generation": {Human: true, Version: newID(), workValue: workValue{Value: string(raw)}},
+		}), nil
+	}
+	stamp, err := resolvePreviewInputs(rev, op, lookup)
+	if err != nil || stamp != versions {
+		t.Fatal("did not archive late result under original inputs", stamp, err)
+	}
+	for k, v := range map[string]any{"taskId": "another", "status": "running", "versions": "spoof", "revision": rev, "outputs": []map[string]string{{"artifactId": media, "sha256": "different"}}} {
+		old := receipt[k]
+		receipt[k] = v
+		if _, e := resolvePreviewInputs(rev, op, lookup); e != ErrConflict {
+			t.Fatal(k, e)
+		}
+		receipt[k] = old
+	}
+}

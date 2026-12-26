@@ -11,6 +11,7 @@ import { createProjectEditor, verifyEditReadback } from '../platform/project-edi
 import {
   generationPrompt,
   importedTrack,
+  previewSelectable,
   mvAudioObject,
   mediaKind,
   types,
@@ -154,7 +155,10 @@ const labels = computed<Record<string, string>>(() =>
 )
 const proposals = computed(() =>
   Object.entries(fields.value).flatMap(([field, f]) =>
-    (f.suggestions || []).map((s) => ({ field, s, old: s.base !== f.version })),
+    (f.suggestions || []).map((s) => ({
+      field, s, old: s.base !== f.version ||
+        (field === 'selected' && (!selectable(s.value) || fileVersion(s.value) !== s.file_version)),
+    })),
   ),
 )
 const requestField = computed(() =>
@@ -174,7 +178,9 @@ watch([() => current.value.key, () => read('prompt')], () => {
 })
 const selected = computed(() => read('selected'))
 const outputKind = computed(() => (video.value ? 'video' : category.value === 'music' ? 'audio' : 'image'))
-const canSelect = computed(() => preview.value && mediaKind(fileName(preview.value)) === outputKind.value)
+const selectable = (id: string) => previewSelectable(project.value, data.value, current.value.key, id)
+const previewMatchesKind = computed(() => preview.value && mediaKind(fileName(preview.value)) === outputKind.value)
+const canSelect = computed(() => previewMatchesKind.value && selectable(preview.value))
 watch(
   () => fields.value.candidate?.file_version,
   (version) => {
@@ -283,7 +289,10 @@ function resolveField(k: string, keepInput: boolean) {
 }
 function edit(k: string, value: string) {
   if (!writer.value || busy.value || recovery.value) return
-  if (value === (fields.value[k]?.value ?? '')) delete changes.value[k]
+  // Deleting the first draft is also an explicit human decision. Keep it
+  // distinct from a never-written field when another editor supplies a value.
+  const clearedDraft = value === '' && !fields.value[k] && Object.hasOwn(changes.value, k)
+  if (!clearedDraft && value === (fields.value[k]?.value ?? '')) delete changes.value[k]
   else {
     if (!dirty.value && props.focus !== current.value.key) emit('update:focus', current.value.key)
     if (!Object.hasOwn(changes.value, k)) bases.value[k] = fields.value[k]?.version
@@ -860,6 +869,9 @@ function exportText() {
               <option value="">{{ chosenFile ? '已选用 · ' + chosenFile.path : '预览项目原件' }}</option>
               <option v-for="id in available" :key="id" :value="id">{{ fileName(id) }}</option>
             </select>
+            <small v-if="!formal && previewMatchesKind && preview !== selected && !canSelect">
+              生成依据已变化或无法核对，此版本仅供对照。当前选用保持不变。
+            </small>
             <button
               v-if="writer && !formal && canSelect && preview !== selected"
               class="btn"

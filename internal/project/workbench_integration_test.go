@@ -3,6 +3,7 @@
 package project
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -62,6 +63,41 @@ func TestWorkbenchMedia(t *testing.T) {
 		t.Fatal("different task", e)
 	}
 	op[0].TaskID = v.Source.RunID
+	if _, e := s.DashboardEdit(ctx, p, r); !errors.Is(e, ErrConflict) {
+		t.Fatal("missing task basis", e)
+	}
+	edit := func(parent Result, key, field, value, base string) Result {
+		t.Helper()
+		changes := []WorkbenchChange{{Object: key, Field: field, Action: "edit", Value: &value, Base: base}}
+		out, e := s.DashboardEdit(ctx, p, CommitRequest{ProjectID: project.ProjectID, ExpectedRevisionID: parent.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &changes}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	basis := edit(saved, "main", "prompt", "初稿", "")
+	b, _ := readWorkbench(basis.Manifest)
+	receipt, _ := json.Marshal(map[string]any{
+		"revision": basis.RevisionID, "versions": generationInputs("image", b["main"]),
+		"status": "completed", "taskId": v.Source.RunID, "outputs": []map[string]string{{"artifactId": media, "sha256": v.SHA256}},
+	})
+	recorded := edit(basis, "main", "generation", string(receipt), "")
+	otherObject := edit(recorded, "draft/another", "prompt", "其他画面", "")
+	op[0].Field = "candidate"
+	r.ExpectedRevisionID = otherObject.RevisionID
+	r.CommitID = newID()
+	archived, e := s.DashboardEdit(ctx, p, r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	archivedBoard, _ := readWorkbench(archived.Manifest)
+	candidate := archivedBoard["main"]["candidate"]
+	if candidate.FileVersion != ref.VersionID {
+		t.Fatal("wrong candidate")
+	}
+	op[0] = WorkbenchChange{Object: "main", Field: "selected", Action: "edit", Value: &candidate.Value}
+	r.ExpectedRevisionID = archived.RevisionID
+	r.CommitID = newID()
 	adopted, err := s.DashboardEdit(ctx, p, r)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +105,13 @@ func TestWorkbenchMedia(t *testing.T) {
 	w, _ = readWorkbench(adopted.Manifest)
 	if len(adopted.Manifest.Files) != 3 || len(adopted.Manifest.RunRefs) != 1 || w["main"]["selected"].FileVersion != ref.VersionID {
 		t.Fatal("lost task or selected file")
+	}
+	revised := edit(adopted, "main", "prompt", "修改构图", b["main"]["prompt"].Version)
+	op[0].Base = w["main"]["selected"].Version
+	r.ExpectedRevisionID = revised.RevisionID
+	r.CommitID = newID()
+	if _, e := s.DashboardEdit(ctx, p, r); !errors.Is(e, ErrConflict) {
+		t.Fatal("obsolete result selected", e)
 	}
 }
 

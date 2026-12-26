@@ -123,6 +123,8 @@ type workSuggestion struct {
 	Impact string `json:"impact"`
 }
 type workField struct {
+	// Only populated on generation by the server when a result is archived.
+	CandidateInputs map[string]string `json:"candidate_inputs,omitempty"`
 	workValue
 	Version     string           `json:"version"`
 	Human       bool             `json:"human"`
@@ -290,6 +292,108 @@ func productionPhase(ctx context.Context, q queryer, org, id, revision string) (
 	return phase, err
 }
 
+// Same ordered field versions as Dashboard inputVersions. Editorial notes,
+// task status and changes to other objects do not invalidate this preview.
+func generationInputs(category string, row map[string]workField) string {
+	keys := []string{"prompt", "reference", "selected"}
+	switch category {
+	case "image":
+		keys = append(keys, "subject", "composition", "style", "region")
+	case "music":
+		keys = append(keys, "lyrics", "structure", "voice", "mix")
+	case "creative_video", "video", "ai_short_drama":
+		first := "brief"
+		if category == "ai_short_drama" {
+			first = "scene"
+		}
+		keys = append(keys, first, "cast", "board", "camera", "lighting", "sound", "retake")
+	default:
+		return ""
+	}
+	for i, k := range keys {
+		keys[i] = row[k].Version
+	}
+	return strings.Join(keys, "|")
+}
+
+type previewReceipt struct {
+	Task     string `json:"taskId"`
+	Revision string `json:"revision"`
+	Versions string `json:"versions"`
+	Status   string `json:"status"`
+	Outputs  []struct {
+		ID     string `json:"artifactId"`
+		SHA256 string `json:"sha256"`
+	} `json:"outputs"`
+}
+
+func (s *Service) previewInputs(ctx context.Context, p Principal, r CommitRequest, op WorkbenchChange) (string, error) {
+	return resolvePreviewInputs(r.ExpectedRevisionID, op, func(id string) (Manifest, error) {
+		m, _, err := revision(ctx, s.db, p.OrganizationID, r.ProjectID, id)
+		return m, err
+	})
+}
+
+func resolvePreviewInputs(expected string, op WorkbenchChange, load func(string) (Manifest, error)) (string, error) {
+	current, err := load(expected)
+	if err != nil {
+		return "", err
+	}
+	board, err := readWorkbench(current)
+	if err != nil {
+		return "", err
+	}
+	field := board[op.Object]["generation"]
+	var receipt previewReceipt
+	if !field.Human || json.Unmarshal([]byte(field.Value), &receipt) != nil ||
+		receipt.Task != op.TaskID || !ValidID(receipt.Revision) || (receipt.Status != "completed" && receipt.Status != "succeeded") {
+		return "", ErrConflict
+	}
+	for _, output := range receipt.Outputs {
+		if output.ID != *op.Value || output.SHA256 != op.SHA256 {
+			continue
+		}
+		source, err := load(receipt.Revision)
+		if err != nil {
+			return "", err
+		}
+		original, err := readWorkbench(source)
+		if err != nil {
+			return "", err
+		}
+		row := original[op.Object]
+		if strings.TrimSpace(row["prompt"].Value) == "" || receipt.Versions == "" ||
+			generationInputs(source.Category, row) != receipt.Versions {
+			return "", ErrConflict
+		}
+		return receipt.Versions, nil
+	}
+	return "", ErrConflict
+}
+
+func previewSelectable(m Manifest, w workbench, object string, choice workField) bool {
+	version := choice.FileVersion
+	if version == "" {
+		return choice.Value == ""
+	}
+	if inputs, ok := w[object]["generation"].CandidateInputs[version]; ok {
+		return inputs != "" && inputs == generationInputs(m.Category, w[object])
+	}
+	for _, row := range w {
+		if _, ok := row["generation"].CandidateInputs[version]; ok {
+			return false
+		}
+	}
+	// Old workbench outputs lack a verified basis. Ordinary imported media
+	// can still be selected and previously selected versions stay intact.
+	for _, f := range m.Files {
+		if f.ID == choice.Value {
+			return !strings.HasPrefix(f.Path, "workbench/candidate/") && !strings.HasPrefix(f.Path, "workbench/selected/")
+		}
+	}
+	return false
+}
+
 func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
 	ops := *r.Changes.Workbench
 	if len(ops) != 1 || ops[0].Action != "attach" {
@@ -323,10 +427,15 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	if op.Object == mvAudioObject && (op.Field != "reference" || v.Size > 64<<20 || (v.MIME != "audio/mpeg" && v.MIME != "audio/wav")) {
 		return Result{}, ErrInvalid
 	}
+	var inputs string
 	generated := op.Field != "reference"
 	if generated {
 		if op.TaskID == "" || v.Source.Kind != "task_output" || v.Source.RunID != op.TaskID && v.Source.TaskID != op.TaskID || v.Source.RunID == "" {
 			return Result{}, ErrForbidden
+		}
+		inputs, err = s.previewInputs(ctx, p, r, op)
+		if err != nil {
+			return Result{}, err
 		}
 	} else if op.TaskID != "" || v.Source != (Source{Kind: "user_import", ProjectID: r.ProjectID}) {
 		return Result{}, ErrForbidden
@@ -336,6 +445,23 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 			provider := map[string]string{"music": "music", "image": "image", "creative_video": "video", "ai_short_drama": "video", "video": "video"}[m.Category]
 			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || (provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" })) || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
 				return preparePlan{}, ErrForbidden
+			}
+			w, err := readWorkbench(m)
+			if err != nil {
+				return preparePlan{}, err
+			}
+			field := w[op.Object]["generation"]
+			if field.CandidateInputs == nil {
+				field.CandidateInputs = make(map[string]string)
+			}
+			if previous, ok := field.CandidateInputs[v.VersionID]; ok && previous != inputs {
+				return preparePlan{}, ErrConflict
+			}
+			field.CandidateInputs[v.VersionID] = inputs
+			w[op.Object]["generation"] = field
+			m.Extensions[workbenchKey], err = json.Marshal(w)
+			if err != nil {
+				return preparePlan{}, ErrInvalid
 			}
 			run := RunRef{ServiceID: v.Source.ServiceID, RunID: v.Source.RunID}
 			if !slices.Contains(m.RunRefs, run) {
@@ -407,6 +533,14 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 			field := w[op.Object][op.Field]
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
+			}
+			if op.Field == "selected" && (op.Action == "edit" || op.Action == "adopt") {
+				sameObjectEdit := slices.ContainsFunc(*c.Workbench, func(other WorkbenchChange) bool {
+					return other.Object == op.Object && other.Field != op.Field
+				})
+				if sameObjectEdit || !previewSelectable(m, w, op.Object, field) {
+					return preparePlan{}, ErrConflict
+				}
 			}
 			w[op.Object][op.Field] = field
 		}

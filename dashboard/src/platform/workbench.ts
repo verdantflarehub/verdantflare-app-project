@@ -35,6 +35,7 @@ export type WorkField = {
   human: boolean
   file_version?: string
   suggestions?: Proposal[]
+  candidate_inputs?: Record<string, string>
 }
 export type Workbench = Record<string, Record<string, WorkField>>
 
@@ -275,6 +276,16 @@ export function inputVersions(category: string, fields: Record<string, WorkField
   return ['prompt', 'reference', 'selected', ...types[category].sections.map(([k]) => k)]
     .map((k) => fields[k]?.version || '')
     .join('|')
+}
+export function previewSelectable(project: ProjectOpen, board: Workbench, object: string, fileID: string) {
+  if (!fileID) return true
+  const file = project.manifest.files.find((f) => f.file_id === fileID)
+  if (!file) return false
+  const row = board[object], version = file.content_ref.version_id
+  const inputs = row?.generation?.candidate_inputs?.[version]
+  if (inputs !== undefined) return inputs === inputVersions(project.manifest.category, row)
+  if (Object.values(board).some((r) => r.generation?.candidate_inputs?.[version] !== undefined)) return false
+  return !/^workbench\/(candidate|selected)\//.test(file.path)
 }
 export function workObjects(c: ProjectContent | null, w: Workbench, noun: string): WorkObject[] {
   const items = new Map<string, WorkObject>()
