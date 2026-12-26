@@ -138,6 +138,10 @@ func projectQuote(name string, a map[string]any) map[string]any {
 			basis[k+"_count"] = len(v)
 		}
 	}
+	if name == "project.open" {
+		write, _ := a["require_write"].(bool)
+		basis["require_write"] = write
+	}
 	if edge, ok := a["edge"]; ok {
 		basis["edge"] = edge
 	}
@@ -182,6 +186,34 @@ func (s *Service) quoteAccess(r *http.Request, p Principal, name, id string, a m
 		return ErrDependency
 	}
 	switch name {
+	case "project.open":
+		// Check membership and the selected revision in one snapshot, without
+		// loading a manifest or populating the Artifact cache.
+		revision, _ := a["revision_id"].(string)
+		write, _ := a["require_write"].(bool)
+		var member string
+		var ready, exists bool
+		err := s.db.QueryRow(ctx, `SELECT m.role,p.head_revision_id IS NOT NULL,r.revision_id IS NOT NULL
+ FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id)
+ LEFT JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id
+ AND r.revision_id=COALESCE(NULLIF($4::text,'')::uuid,p.head_revision_id)
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted`, p.OrganizationID, id, p.SubjectID, revision).Scan(&member, &ready, &exists)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if write && member != "owner" && member != "editor" {
+			return ErrForbidden
+		}
+		if !ready {
+			return ErrNotReady
+		}
+		if !exists {
+			return ErrNotFound
+		}
+		return nil
 	case "project.delete", "project.restore", "project.lifecycle_status":
 		if allowPersonalCreation(true, r.Header) {
 			ctx = withLifecycleAdmin(ctx, p)

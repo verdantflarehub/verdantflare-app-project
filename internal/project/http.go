@@ -315,6 +315,20 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				list.CanCreatePersonal = &personal
 			}
 			result = list
+		case "/internal/v1/project/budget_access":
+			var req OpenRequest
+			if !decode(&req) {
+				return
+			}
+			if hdr := r.Header.Get("X-Project-Id"); hdr != "" && hdr != req.ProjectID || req.RevisionID != "" && !ValidID(req.RevisionID) {
+				err = ErrInvalid
+				break
+			}
+			args := map[string]any{"project_id": req.ProjectID, "revision_id": req.RevisionID, "require_write": req.RequireWrite}
+			err = s.quoteAccess(r, p, "project.open", req.ProjectID, args)
+			if err == nil {
+				result = projectQuote("project.open", args)
+			}
 		case "/internal/v1/project/budget_source":
 			var req budgetSourceRequest
 			if !decode(&req) {

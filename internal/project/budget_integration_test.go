@@ -114,6 +114,30 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 	lookup(owner, newID(), fid, true, 404)
 	lookup(owner, rev, "vfa1_"+newID(), true, 404)
 	lookup(owner, rev, fixed.VersionID, false, 400)
+	for _, tc := range []struct {
+		actor string
+		write bool
+		want  int
+	}{{owner, true, 200}, {reader, false, 200}, {reader, true, 403}, {other, false, 403}} {
+		raw, _ := json.Marshal(OpenRequest{ProjectID: pid, RequireWrite: tc.write})
+		r := httptest.NewRequest("POST", "/internal/v1/project/budget_access", bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+entryToken)
+		r.Header.Set("X-User-Id", tc.actor)
+		r.Header.Set("X-Organization-Id", org)
+		r.Header.Set("X-Request-Id", newID())
+		w := httptest.NewRecorder()
+		httpHandler.ServeHTTP(w, r)
+		if w.Code != tc.want || w.Header().Get("X-Request-Id") != r.Header.Get("X-Request-Id") {
+			t.Fatal("access response", w.Code)
+		}
+		if tc.want == 200 {
+			var q struct{ Basis map[string]any }
+			if json.Unmarshal(w.Body.Bytes(), &q) != nil || q.Basis["require_write"] != tc.write {
+				t.Fatal("incorrect access basis")
+			}
+		}
+	}
 	type args = map[string]any
 	call := func(t *testing.T, actor, name string, a args, want int) {
 		t.Helper()
@@ -147,11 +171,24 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 			return
 		}
 		q := reply.Result.StructuredContent
+		if want == 404 {
+			if q["code"] != "NOT_FOUND" {
+				t.Error(name, q)
+			}
+			return
+		}
 		if want == 403 {
 			if q["code"] != "PERMISSION_DENIED" {
 				t.Error(name, q)
 			}
 			return
+		}
+		if name == "open" {
+			basis, _ := q["basis"].(map[string]any)
+			write, _ := a["require_write"].(bool)
+			if basis["require_write"] != write || basis["operation"] != "open" {
+				t.Error("missing open authorization basis", basis)
+			}
 		}
 		status := "free"
 		if name == "drama_rewrite" {
@@ -204,6 +241,10 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 		})
 	}
 	call(t, reader, "open", cases["open"], 200)
+	call(t, reader, "open", args{"project_id": pid, "require_write": true}, 403)
+	call(t, owner, "open", args{"project_id": pid, "require_write": true}, 200)
+	call(t, reader, "open", args{"project_id": pid, "revision_id": rev, "require_write": false}, 200)
+	call(t, owner, "open", args{"project_id": pid, "revision_id": newID()}, 404)
 	for _, name := range []string{"commit", "review_append", "production_apply", "character_import", "drama_rewrite", "crew_task"} {
 		call(t, reader, name, cases[name], 403)
 	}
