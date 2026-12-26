@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"net"
-	"net/http"
 	"strconv"
 	"strings"
 )
@@ -45,20 +44,4 @@ func validateReadListener(business, protocol, read string, secure bool, token st
 		}
 	}
 	return nil
-}
-
-func projectReadHandler(open, health http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawPath == "" && r.URL.RawQuery == "" && !r.URL.ForceQuery {
-			switch {
-			case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/project/open":
-				open.ServeHTTP(w, r)
-				return
-			case r.Method == http.MethodGet && r.URL.Path == "/health":
-				health.ServeHTTP(w, r)
-				return
-			}
-		}
-		http.NotFound(w, r)
-	})
 }

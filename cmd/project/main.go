@@ -248,7 +248,7 @@ func run() error {
 			return errors.New("read listener unavailable")
 		}
 		defer readListener.Close()
-		readServer = &http.Server{Addr: readAddr, Handler: projectReadHandler(readInternal, health), TLSConfig: server.TLSConfig, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
+		readServer = &http.Server{Addr: readAddr, Handler: project.ReadHandler(readInternal, health), TLSConfig: server.TLSConfig, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 		go serve(readServer, readListener)
 		defer readServer.Close()
 	}

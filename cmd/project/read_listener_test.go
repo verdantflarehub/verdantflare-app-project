@@ -13,7 +13,7 @@ import (
 func TestReadListenerSurface(t *testing.T) {
 	called := 0
 	body := `{"project_id":"fixed-project","revision_id":"fixed-revision","require_write":true}`
-	h := projectReadHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := project.ReadHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called++
 		data, _ := io.ReadAll(r.Body)
 		if string(data) != body || r.Header.Get("X-User-Id") != "original-subject" {
@@ -26,6 +26,12 @@ func TestReadListenerSurface(t *testing.T) {
 		want         int
 	}{
 		{"POST", "/internal/v1/project/open", 204}, {"GET", "/health", 204},
+		{"POST", "/internal/v1/project/budget_access", 204},
+		{"GET", "/internal/v1/project/budget_access", 404},
+		{"POST", "/internal/v1/project/budget_access?", 404},
+		{"POST", "/internal/v1/project/budget_access/", 404},
+		{"POST", "/internal/v1/project/budget%5faccess", 404},
+		{"POST", "/internal/v1/project/budget_source", 404},
 		{"POST", "/internal/v1/project/commit", 404}, {"POST", "/internal/v1/project/member_change", 404},
 		{"POST", "/internal/v1/artifact/authorize", 404}, {"POST", "/internal/v1/coordination/prepare", 404},
 		{"POST", "/mcp", 404}, {"GET", "/mcp", 404}, {"GET", "/internal/dashboard/", 404},
@@ -42,8 +48,8 @@ func TestReadListenerSurface(t *testing.T) {
 			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, w.Code, tc.want)
 		}
 	}
-	if called != 1 {
-		t.Fatalf("open reached %d times", called)
+	if called != 2 {
+		t.Fatalf("read handler reached %d times", called)
 	}
 }
 
@@ -77,7 +83,7 @@ func TestReadListenerUsesIndependentCredentialAndPrincipal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := projectReadHandler(internal, http.NotFoundHandler())
+	h := project.ReadHandler(internal, http.NotFoundHandler())
 	for _, tc := range []struct {
 		token, subject string
 		duplicate      bool
@@ -87,19 +93,21 @@ func TestReadListenerUsesIndependentCredentialAndPrincipal(t *testing.T) {
 		{readToken, "invalid", false},
 		{readToken, "01a12f5b-6448-7c00-bac2-629b797b19a5", true},
 	} {
-		r := httptest.NewRequest("POST", "/internal/v1/project/open", strings.NewReader(`{}`))
-		r.Header.Set("Authorization", "Bearer "+tc.token)
-		r.Header.Set("X-Organization-Id", "01a12f5b-6448-7c00-bac2-629b797b19a5")
-		r.Header.Set("X-User-Id", tc.subject)
-		r.Header.Set("X-Request-Id", "01a12f5b-6448-7c00-bac2-629b797b19a5")
-		r.Header.Set("Content-Type", "application/json")
-		if tc.duplicate {
-			r.Header.Add("Authorization", "Bearer "+tc.token)
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != 403 {
-			t.Fatalf("unauthorized request: %d", w.Code)
+		for _, path := range []string{"/internal/v1/project/open", "/internal/v1/project/budget_access"} {
+			r := httptest.NewRequest("POST", path, strings.NewReader(`{}`))
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+			r.Header.Set("X-Organization-Id", "01a12f5b-6448-7c00-bac2-629b797b19a5")
+			r.Header.Set("X-User-Id", tc.subject)
+			r.Header.Set("X-Request-Id", "01a12f5b-6448-7c00-bac2-629b797b19a5")
+			r.Header.Set("Content-Type", "application/json")
+			if tc.duplicate {
+				r.Header.Add("Authorization", "Bearer "+tc.token)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != 403 {
+				t.Fatalf("unauthorized request %s: %d", path, w.Code)
+			}
 		}
 	}
 }

@@ -26,6 +26,23 @@ type StatusRequest struct {
 	CommitID  string `json:"commit_id"`
 }
 
+// ReadHandler limits the independently authenticated peer listener to project reads and access probes.
+func ReadHandler(read, health http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawPath == "" && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+			switch {
+			case r.Method == http.MethodPost && (r.URL.Path == "/internal/v1/project/open" || r.URL.Path == "/internal/v1/project/budget_access"):
+				read.ServeHTTP(w, r)
+				return
+			case r.Method == http.MethodGet && r.URL.Path == "/health":
+				health.ServeHTTP(w, r)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+}
+
 // HTTPHandler exposes only the internal service protocol, not a public identity
 // boundary. The Gateway must supply principals from a verified session.
 func (s *Service) HTTPHandler(serviceToken string, _ ...string) (http.Handler, error) {

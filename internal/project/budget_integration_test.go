@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -114,27 +115,38 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 	lookup(owner, newID(), fid, true, 404)
 	lookup(owner, rev, "vfa1_"+newID(), true, 404)
 	lookup(owner, rev, fixed.VersionID, false, 400)
-	for _, tc := range []struct {
-		actor string
-		write bool
-		want  int
-	}{{owner, true, 200}, {reader, false, 200}, {reader, true, 403}, {other, false, 403}} {
-		raw, _ := json.Marshal(OpenRequest{ProjectID: pid, RequireWrite: tc.write})
-		r := httptest.NewRequest("POST", "/internal/v1/project/budget_access", bytes.NewReader(raw))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer "+entryToken)
-		r.Header.Set("X-User-Id", tc.actor)
-		r.Header.Set("X-Organization-Id", org)
-		r.Header.Set("X-Request-Id", newID())
-		w := httptest.NewRecorder()
-		httpHandler.ServeHTTP(w, r)
-		if w.Code != tc.want || w.Header().Get("X-Request-Id") != r.Header.Get("X-Request-Id") {
-			t.Fatal("access response", w.Code)
-		}
-		if tc.want == 200 {
-			var q struct{ Basis map[string]any }
-			if json.Unmarshal(w.Body.Bytes(), &q) != nil || q.Basis["require_write"] != tc.write {
-				t.Fatal("incorrect access basis")
+	readToken := strings.Repeat("q", 32)
+	readInternal, err := svc.HTTPHandler(readToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted := ReadHandler(readInternal, http.NotFoundHandler())
+	for _, endpoint := range []struct {
+		handler http.Handler
+		token   string
+	}{{httpHandler, entryToken}, {restricted, readToken}} {
+		for _, tc := range []struct {
+			actor string
+			write bool
+			want  int
+		}{{owner, true, 200}, {reader, false, 200}, {reader, true, 403}, {other, false, 403}} {
+			raw, _ := json.Marshal(OpenRequest{ProjectID: pid, RequireWrite: tc.write})
+			r := httptest.NewRequest("POST", "/internal/v1/project/budget_access", bytes.NewReader(raw))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer "+endpoint.token)
+			r.Header.Set("X-User-Id", tc.actor)
+			r.Header.Set("X-Organization-Id", org)
+			r.Header.Set("X-Request-Id", newID())
+			w := httptest.NewRecorder()
+			endpoint.handler.ServeHTTP(w, r)
+			if w.Code != tc.want || w.Header().Get("X-Request-Id") != r.Header.Get("X-Request-Id") {
+				t.Fatal("access response", w.Code)
+			}
+			if tc.want == 200 {
+				var q struct{ Basis map[string]any }
+				if json.Unmarshal(w.Body.Bytes(), &q) != nil || q.Basis["require_write"] != tc.write {
+					t.Fatal("incorrect access basis")
+				}
 			}
 		}
 	}
