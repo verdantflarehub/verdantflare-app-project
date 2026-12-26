@@ -150,7 +150,7 @@ func changedWithInlineLimit(previous Manifest, r CommitRequest, inlineLimit int)
 		updates := map[string]File{}
 		if c.UpsertFiles != nil {
 			for _, f := range *c.UpsertFiles {
-				if (f.Content == nil) == (f.Text == nil) {
+				if f.MediaID != "" || f.SHA256 != "" || (f.Content == nil) == (f.Text == nil) {
 					return preparePlan{}, ErrInvalid
 				}
 				id := f.ID
