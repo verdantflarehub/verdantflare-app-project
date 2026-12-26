@@ -60,14 +60,18 @@ func schemaRequired(schema map[string]any) []any { keys, _ := schema["required"]
 func budgetControl(a map[string]any) string {
 	for k := range a {
 		switch strings.ToLower(strings.ReplaceAll(k, "_", "")) {
-		case "budget", "budgetlimit", "budgetunit", "priceceiling", "maxcost", "maxprice", "costlimit", "points", "platformpoints", "quoteid":
+		case "budget", "budgetlimit", "budgetunit", "budgetpercall", "totalbudget", "priceceiling", "maxcost", "maxprice", "costlimit", "points", "platformpoints", "quoteid":
 			return k
 		}
 	}
 	return ""
 }
 func quoteFailure(w http.ResponseWriter, r mcprpc.Request, status int, code, field string) {
-	writeQuote(w, r, status, map[string]any{"code": code, "field": field})
+	detail := map[string]any{"code": code, "field": field}
+	if code == "unsupported_parameter" {
+		detail["message"] = "Update the client, remove the unsupported parameter and query project.budget for an estimate."
+	}
+	writeQuote(w, r, status, detail)
 }
 func writeQuote(w http.ResponseWriter, r mcprpc.Request, status int, v map[string]any) {
 	b, _ := json.Marshal(v)

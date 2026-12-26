@@ -73,9 +73,27 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 	quote("project.creation_space", map[string]any{"action": "ensure"}, 200, `"points":null`)
 	quote("project.open", map[string]any{}, 400, "arguments.project_id")
 	quote("project.open", map[string]any{"project_id": id(4)}, 503, "DEPENDENCY")
-	quote("project.list", map[string]any{"budget_limit": nil}, 400, "unsupported_parameter")
-	if raw := rpc(t, "tools/call", map[string]any{"name": "project.list", "arguments": map[string]any{"price_ceiling": 0}}, 400); !strings.Contains(string(raw), "unsupported_parameter") {
-		t.Fatal(string(raw))
+	for _, field := range []string{"budget_limit", "budget_unit", "budget_per_call", "total_budget", "price_ceiling", "points", "platform_points"} {
+		for _, value := range []any{nil, 0} {
+			args := map[string]any{field: value}
+			for _, tc := range []struct {
+				name, path string
+				input      map[string]any
+			}{
+				{"project.list", field, args},
+				{"project.budget", field, map[string]any{"tool": "project.list", "arguments": map[string]any{}, field: value}},
+				{"project.budget", "arguments." + field, map[string]any{"tool": "project.list", "arguments": args}},
+			} {
+				raw := rpc(t, "tools/call", map[string]any{"name": tc.name, "arguments": tc.input}, 400)
+				var result struct {
+					IsError           bool
+					StructuredContent struct{ Code, Field, Message string }
+				}
+				if json.Unmarshal(raw, &result) != nil || !result.IsError || result.StructuredContent.Code != "unsupported_parameter" || result.StructuredContent.Field != tc.path || !strings.Contains(result.StructuredContent.Message, "project.budget") {
+					t.Errorf("%s %s: %s", tc.name, tc.path, raw)
+				}
+			}
+		}
 	}
 	var directory struct{ Tools []MCPTool }
 	if json.Unmarshal(rpc(t, "tools/list", map[string]any{}, 200), &directory) != nil || len(directory.Tools) != count || !reflect.DeepEqual(directory.Tools, svc.EnabledMCPTools()) {
