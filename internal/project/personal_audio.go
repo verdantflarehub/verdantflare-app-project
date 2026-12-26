@@ -12,6 +12,18 @@ import (
 
 const maxPersonalAudio = 2 << 20
 
+type personalAudioInput struct {
+	Commit   string `json:"commit_id"`
+	Revision string `json:"expected_revision_id"`
+	Kind     string `json:"kind"`
+	MediaID  string `json:"artifact_id"`
+	SHA      string `json:"sha256"`
+	Label    string `json:"label,omitempty"`
+	Engine   string `json:"engine,omitempty"`
+	Model    string `json:"model_manifest_sha256,omitempty"`
+}
+
+// Preserve the original commit digest and internal manifest representation.
 type personalAudio struct {
 	Commit   string     `json:"commit_id"`
 	Revision string     `json:"expected_revision_id"`
@@ -23,9 +35,15 @@ type personalAudio struct {
 	Model    string     `json:"model_manifest_sha256,omitempty"`
 }
 
+func (in personalAudioInput) audio() (personalAudio, bool) {
+	version, ok := strings.CutPrefix(in.MediaID, "vfa1_")
+	a := personalAudio{Commit: in.Commit, Revision: in.Revision, Kind: in.Kind, SHA: in.SHA, Label: in.Label, Engine: in.Engine, Model: in.Model}
+	return a, ok && ValidID(version) && a.valid()
+}
+
 func (a personalAudio) valid() bool {
 	digestOK := func(d string) bool { return len(d) == 64 && strings.Trim(d, "0123456789abcdef") == "" }
-	if !a.Ref.Valid() || !ValidID(a.Commit) || !ValidID(a.Revision) || !digestOK(a.SHA) {
+	if !ValidID(a.Commit) || !ValidID(a.Revision) || !digestOK(a.SHA) {
 		return false
 	}
 	if a.Kind == "emotion" {
@@ -98,12 +116,13 @@ func (a personalAudio) updates() []FileUpdate {
 	return append(files, FileUpdate{Path: dir + "profile.json", Role: "metadata", MIME: "application/json", Text: &text})
 }
 
-func (s *Service) registerPersonalAudio(ctx context.Context, p Principal, a personalAudio) (creationSpaceResult, error) {
+func (s *Service) registerPersonalAudio(ctx context.Context, p Principal, in personalAudioInput) (creationSpaceResult, error) {
 	var empty creationSpaceResult
 	if !s.creationEnabled {
 		return empty, ErrNotReady
 	}
-	if !a.valid() {
+	a, ok := in.audio()
+	if !ok {
 		return empty, ErrInvalid
 	}
 	space, err := findCreationSpace(ctx, s.db, p)
@@ -113,13 +132,20 @@ func (s *Service) registerPersonalAudio(ctx context.Context, p Principal, a pers
 	if !space.ready {
 		return empty, ErrNotReady
 	}
-	v, err := s.content.Metadata(ctx, p, a.Ref, Access{})
+	resolver, ok := s.content.(interface {
+		ResolveDeliveryMedia(context.Context, Principal, string, string) (ContentVersion, error)
+	})
+	if !ok {
+		return empty, ErrDependency
+	}
+	v, err := resolver.ResolveDeliveryMedia(ctx, p, space.project, in.MediaID)
 	if err != nil {
 		return empty, err
 	}
-	if v.SchemaVersion != 2 || v.ContentRef != a.Ref || v.SHA256 != a.SHA || v.Size <= 0 || v.Size > maxPersonalAudio || v.MIME != "audio/wav" || v.CreatedBy != p.SubjectID || v.OrganizationID != p.OrganizationID || v.Source != (Source{Kind: "user_import", ProjectID: space.project}) {
+	if v.SchemaVersion != 2 || !v.ContentRef.Valid() || "vfa1_"+v.VersionID != in.MediaID || v.SHA256 != a.SHA || v.Size <= 0 || v.Size > maxPersonalAudio || v.MIME != "audio/wav" || v.CreatedBy != p.SubjectID || v.OrganizationID != p.OrganizationID || v.Source != (Source{Kind: "user_import", ProjectID: space.project}) {
 		return empty, ErrForbidden
 	}
+	a.Ref = v.ContentRef
 	raw, err := s.content.Read(ctx, p, a.Ref, Access{}, maxPersonalAudio)
 	if err != nil {
 		return empty, err

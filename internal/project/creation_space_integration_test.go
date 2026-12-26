@@ -3,6 +3,8 @@
 package project
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"sync"
 	"testing"
@@ -68,6 +70,42 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	if writes := content.writeCount(); writes != 2 {
 		t.Fatalf("expected only one initial document + manifest, got %d writes", writes)
 	}
+	t.Run("fixed audio registration", func(t *testing.T) {
+		before, err := svc.Open(ctx, p, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+		raw := personalAudioSample()
+		hash := sha256.Sum256(raw)
+		digest := hex.EncodeToString(hash[:])
+		v := ContentVersion{SchemaVersion: 2, ContentRef: ref, Size: int64(len(raw)), MIME: "audio/wav", OrganizationID: p.OrganizationID, CreatedBy: newID(), SHA256: digest, Source: Source{ProjectID: id, Kind: "user_import"}}
+		content.bytes[ref] = raw
+		content.versions[ref] = v
+		audio := map[string]any{"kind": "emotion", "expected_revision_id": before.RevisionID, "commit_id": newID(), "sha256": digest, "artifact_id": "vfa1_" + ref.VersionID}
+		req := map[string]any{"action": "register_audio", "audio": audio}
+		call := func(want int) {
+			caller := p
+			caller.RequestID = newID()
+			var got creationSpaceResult
+			status, err := wire.call(caller, "project.creation_space", req, true, &got)
+			if status != want || status == 200 && (err != nil || got.ProjectID != id || got.State != "ready") {
+				t.Fatalf("registration got %d %v, expected %d", status, err, want)
+			}
+		}
+		call(403)
+		v.CreatedBy = p.SubjectID
+		content.versions[ref] = v
+		audio["content_ref"] = ref
+		call(400)
+		delete(audio, "content_ref")
+		call(200)
+		call(200)
+		after, err := svc.Open(ctx, p, id, "")
+		if err != nil || after.RevisionID == before.RevisionID || after.ParentRevisionID != before.RevisionID {
+			t.Fatal("unexpected revision after retry", err)
+		}
+	})
 	if got, err := svc.creationSpace(ctx, p, lookup); err != nil || got != results[0] {
 		t.Fatal(got, err)
 	}

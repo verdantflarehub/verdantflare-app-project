@@ -14,8 +14,8 @@ func (s *Service) EnableCreationSpace(enabled bool) {
 }
 
 type creationSpaceRequest struct {
-	Action string         `json:"action"`
-	Audio  *personalAudio `json:"audio,omitempty"`
+	Action string              `json:"action"`
+	Audio  *personalAudioInput `json:"audio,omitempty"`
 }
 
 type creationSpaceResult struct {
