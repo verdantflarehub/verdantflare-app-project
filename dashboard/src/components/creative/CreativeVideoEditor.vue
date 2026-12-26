@@ -89,7 +89,7 @@ async function save(resume = false) {
   if (!writer || busy.value || hidden.value) return
   busy.value = true; error.value = ''
   try {
-    const result = resume ? await writer.resume() : await writer.begin(project, original.value, direction.value, goal.value, { client: client.value, audience: audience.value, message: message.value, action: action.value }, source.value)
+    const result = resume ? await writer.resume(project) : await writer.begin(project, original.value, direction.value, goal.value, { client: client.value, audience: audience.value, message: message.value, action: action.value }, source.value)
     if (alive) { pending.value = false; dashboardHost.setDirty(false); emit('saved', result.revision_id) }
   } catch (reason) { if (alive) error.value = reason instanceof Error ? reason.message : '保存结果未确认，请恢复原提交。' }
   finally {

@@ -54,7 +54,7 @@ async function recover() {
   const writer = saver
   if (!writer || busy.value || hidden.value) return
   busy.value = true; error.value = ''
-  try { const result = await writer.resume(); if (alive) emit('saved', result.revision_id) }
+  try { const result = await writer.resume(project); if (alive) emit('saved', result.revision_id) }
   catch (reason) { if (alive) error.value = reason instanceof Error ? reason.message : '恢复结果未确认。' }
   finally { if (alive) { try { pending.value = !!writer.pending() } catch { error.value = '无法读取保存恢复记录。' }; busy.value = false } }
 }
