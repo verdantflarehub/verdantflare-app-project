@@ -70,7 +70,13 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 	}
 	quote("project.create", map[string]any{"name": "a", "category": "film", "entry_path": "a.txt", "entry_text": "a"}, 403, "PERMISSION_DENIED")
 	quote("project.list", map[string]any{}, 200, `"status":"free"`)
-	quote("project.creation_space", map[string]any{"action": "ensure"}, 200, `"points":null`)
+	quote("project.creation_space", map[string]any{"action": "ensure"}, 503, "DEPENDENCY")
+	audio := map[string]any{"kind": "emotion", "artifact_id": "vfa1_" + id(7), "expected_revision_id": id(6), "sha256": strings.Repeat("a", 64)}
+	registration := map[string]any{"action": "register_audio", "audio": audio}
+	quote("project.creation_space", registration, 503, "DEPENDENCY")
+	delete(audio, "artifact_id")
+	audio["content_ref"] = map[string]any{"store_id": id(7), "artifact_id": id(8), "version_id": id(9)}
+	quote("project.creation_space", registration, 400, "INVALID_ARGUMENT")
 	quote("project.open", map[string]any{}, 400, "arguments.project_id")
 	quote("project.open", map[string]any{"project_id": id(4)}, 503, "DEPENDENCY")
 	for _, field := range []string{"budget_limit", "budget_unit", "budget_per_call", "total_budget", "price_ceiling", "points", "platform_points"} {

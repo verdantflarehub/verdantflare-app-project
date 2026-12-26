@@ -1,12 +1,15 @@
 package project
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
-	"errors"
 	"github.com/dlclark/regexp2"
 	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -33,6 +36,14 @@ func compileQuoteSchemas(tools []MCPTool) (map[string]*jsonschema.Schema, error)
 			required = append(required, v)
 		}
 		schema["required"] = required
+		if op.Name == "project.creation_space" {
+			// Clone the nested path so execution still requires the commit ID.
+			props := maps.Clone(schema["properties"].(map[string]any))
+			audio := maps.Clone(props["audio"].(map[string]any))
+			audio["required"] = slices.DeleteFunc(slices.Clone(schemaRequired(audio)), func(k any) bool { return k == "commit_id" })
+			props["audio"] = audio
+			schema["properties"] = props
+		}
 		c := jsonschema.NewCompiler()
 		c.AssertFormat()
 		c.UseRegexpEngine(func(pattern string) (jsonschema.Regexp, error) {
@@ -138,6 +149,12 @@ func projectQuote(name string, a map[string]any) map[string]any {
 			basis[k+"_count"] = len(v)
 		}
 	}
+	if name == "project.creation_space" {
+		basis["action"] = a["action"]
+		if audio, ok := a["audio"].(map[string]any); ok {
+			basis["kind"] = audio["kind"]
+		}
+	}
 	if name == "project.open" {
 		write, _ := a["require_write"].(bool)
 		basis["require_write"] = write
@@ -176,7 +193,9 @@ func (s *Service) quoteAccess(r *http.Request, p Principal, name, id string, a m
 			return ErrForbidden
 		}
 		return nil
-	case "project.list", "project.creation_space":
+	case "project.creation_space":
+		return s.quoteCreationSpace(ctx, p, a)
+	case "project.list":
 		return nil
 	}
 	if !ValidID(id) {
@@ -268,6 +287,56 @@ func (s *Service) quoteAccess(r *http.Request, p Principal, name, id string, a m
 	}
 	_, err := role(ctx, s.db, p, id)
 	return err
+}
+
+func (s *Service) quoteCreationSpace(ctx context.Context, p Principal, a map[string]any) error {
+	if s.db == nil {
+		return ErrDependency
+	}
+	space, err := findCreationSpace(ctx, s.db, p)
+	if err != nil {
+		return err
+	}
+	switch a["action"] {
+	case "lookup":
+		return nil
+	case "ensure":
+		if space.project == "" && !s.creationEnabled {
+			return ErrNotReady
+		}
+		return nil
+	case "register_audio":
+		if !s.creationEnabled || !space.ready {
+			return ErrNotReady
+		}
+	default:
+		return ErrInvalid
+	}
+	var in personalAudioInput
+	raw, err := json.Marshal(a["audio"])
+	if err != nil || json.Unmarshal(raw, &in) != nil {
+		return ErrInvalid
+	}
+	if _, ok := in.validate(true); !ok {
+		return ErrInvalid
+	}
+	var current bool
+	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM studio.projects
+        WHERE organization_id=$1 AND project_id=$2 AND owner_id=$3 AND creation_space
+        AND NOT deleted AND head_revision_id=$4)`, p.OrganizationID, space.project, p.SubjectID, in.Revision).Scan(&current)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return ErrConflict
+	}
+	checker, ok := s.content.(interface {
+		QuotePersonalAudio(context.Context, Principal, string, string, string) error
+	})
+	if !ok {
+		return ErrDependency
+	}
+	return checker.QuotePersonalAudio(ctx, p, space.project, in.MediaID, in.SHA)
 }
 
 // budgetSource reads only the saved revision projection. Opening the manifest

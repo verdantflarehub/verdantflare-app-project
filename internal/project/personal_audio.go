@@ -36,14 +36,23 @@ type personalAudio struct {
 }
 
 func (in personalAudioInput) audio() (personalAudio, bool) {
+	return in.validate(false)
+}
+func (in personalAudioInput) validate(quote bool) (personalAudio, bool) {
 	version, ok := strings.CutPrefix(in.MediaID, "vfa1_")
 	a := personalAudio{Commit: in.Commit, Revision: in.Revision, Kind: in.Kind, SHA: in.SHA, Label: in.Label, Engine: in.Engine, Model: in.Model}
+	if quote && a.Commit == "" {
+		return a, ok && ValidID(version) && a.validMetadata()
+	}
 	return a, ok && ValidID(version) && a.valid()
 }
 
 func (a personalAudio) valid() bool {
+	return ValidID(a.Commit) && a.validMetadata()
+}
+func (a personalAudio) validMetadata() bool {
 	digestOK := func(d string) bool { return len(d) == 64 && strings.Trim(d, "0123456789abcdef") == "" }
-	if !ValidID(a.Commit) || !ValidID(a.Revision) || !digestOK(a.SHA) {
+	if !ValidID(a.Revision) || !digestOK(a.SHA) {
 		return false
 	}
 	if a.Kind == "emotion" {

@@ -337,3 +337,37 @@ func (c *Client) ResolveDeliveryMedia(ctx context.Context, p project.Principal, 
 	}
 	return v, nil
 }
+
+// QuotePersonalAudio never falls back to resolve or download on an old server.
+func (c *Client) QuotePersonalAudio(ctx context.Context, p project.Principal, pid, id, sha string) error {
+	if !project.ValidID(pid) || !strings.HasPrefix(id, "vfa1_") || !project.ValidID(id[5:]) || len(sha) != 64 || strings.Trim(sha, "0123456789abcdef") != "" {
+		return project.ErrInvalid
+	}
+	body, _ := json.Marshal(map[string]any{"tool": "artifact.lookup", "arguments": map[string]string{"project_id": pid, "artifact_id": id, "personal_audio_sha256": sha}})
+	resp, err := c.scopedRequest(ctx, p, "POST", "/v2/artifacts/media/budget", body, pid)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	// Unlike the execution protocol, budget replies require explicit nulls.
+	raw, err := strictjson.ReadValue(resp.Body, 4096)
+	var q map[string]json.RawMessage
+	var at time.Time
+	var items []json.RawMessage
+	var basis struct {
+		Count     int    `json:"count"`
+		Size      int64  `json:"size_bytes"`
+		MIME      string `json:"mime"`
+		Operation string `json:"operation"`
+		Mode      string `json:"mode"`
+	}
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/json" || resp.Header.Get("X-Request-Id") != p.RequestID ||
+		json.Unmarshal(raw, &q) != nil || len(q) != 7 || string(q["tool"]) != `"artifact.lookup"` || string(q["status"]) != `"free"` ||
+		json.Unmarshal(q["estimated_at"], &at) != nil || at.IsZero() || json.Unmarshal(q["items"], &items) != nil || items == nil || len(items) != 0 ||
+		string(q["reason"]) != "null" || string(q["points"]) != "null" ||
+		strictjson.Decode(bytes.NewReader(q["basis"]), 4096, &basis) != nil || basis.Count != 1 || basis.Size <= 0 || basis.Size > 2<<20 ||
+		basis.MIME != "audio/wav" || basis.Operation != "lookup" || basis.Mode != "personal_audio" {
+		return project.ErrDependency
+	}
+	return nil
+}

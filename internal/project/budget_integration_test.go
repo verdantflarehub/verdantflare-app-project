@@ -78,7 +78,7 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshot()
-	svc := &Service{db: db, rewriter: &textRewriter{org: org}}
+	svc := &Service{db: db, creationEnabled: true, rewriter: &textRewriter{org: org}}
 	h, err := svc.MCPHandler(entryToken)
 	if err != nil {
 		t.Fatal(err)

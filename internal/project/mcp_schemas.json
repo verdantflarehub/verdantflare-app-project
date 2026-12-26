@@ -915,7 +915,7 @@
             "kind",
             "commit_id",
             "expected_revision_id",
-            "content_ref",
+            "artifact_id",
             "sha256"
           ],
           "properties": {
@@ -933,27 +933,9 @@
               "type": "string",
               "format": "uuid"
             },
-            "content_ref": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "store_id",
-                "artifact_id",
-                "version_id"
-              ],
-              "properties": {
-                "store_id": {
-                  "type": "string"
-                },
-                "artifact_id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "version_id": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              }
+            "artifact_id": {
+              "type": "string",
+              "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             },
             "sha256": {
               "type": "string",
