@@ -2,7 +2,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const keyPattern = /^[A-Za-z0-9_-]+$/
 const kinds = new Set(['character', 'wardrobe', 'prop', 'location', 'sound', 'music'])
 const scriptKinds = new Set(['character', 'location', 'wardrobe', 'prop', 'continuity', 'sound', 'music'])
-const shared = new Set(['files', 'runs', 'references'])
+const shared = new Set(['desk','panorama','assets','files', 'runs', 'references'])
 const queryKeys = ['format','scope', 'revision', 'version', 'state', 'target', 'q', 'status', 'sort', 'shown', 'deleted', 'reference', 'candidate', 'file', 'fileType', 'run'] as const
 
 export interface DramaQuery { format?:string; scope?:string; revision?: string; version?: string; state?: string; target?: string; q?: string; status?: string; sort?: string; shown?: string; deleted?: string; reference?: string; candidate?: string; file?: string; fileType?: string; run?: string }
@@ -278,7 +278,7 @@ function legacyTab(tab: string, kind: string) {
   if (tab === 'materials') return kinds.has(kind) ? kind : 'character'
   if (tab === 'script' && scriptKinds.has(kind)) return kind === 'continuity' ? 'continuity' : 'script'
   if (tab === 'continuity') return 'continuity'
-  if (['script', 'production', 'delivery', 'files', 'runs', 'references'].includes(tab)) return tab
+  if (['desk','panorama','assets','script', 'production', 'delivery', 'files', 'runs', 'references'].includes(tab)) return tab
   if (kinds.has(tab)) return tab
   return 'overview'
 }
@@ -292,7 +292,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   if (!view.projectId) return items
   const work = { label: names.work || '作品', to: { projectId: view.projectId, tab: 'overview', query: { revision: view.query.revision } } }
   items.push(work)
-  const tabLabel: Record<string, string> = { overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '项目配乐' }
+  const tabLabel: Record<string, string> = { desk:'工作台', panorama:'项目全景', assets:'项目资产', overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '项目配乐' }
   if (view.tab === 'overview') return items
   if (shared.has(view.tab)) {
     const filters = view.tab === 'files' ? { q: view.query.q, fileType: view.query.fileType, shown: view.query.shown } : {}

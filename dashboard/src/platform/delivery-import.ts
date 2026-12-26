@@ -45,8 +45,8 @@ export function uploadAccessDenied(error:unknown) {
 function denied():never {
   throw Object.assign(Error('当前会话或上传权限已变化，请重新打开项目。'),{code:'PERMISSION_DENIED'})
 }
-export function deliveryUploader(sdk:AppSDK,storage:RecoveryStorage,project:string,fetcher:typeof fetch=fetch) {
-  const ctx={...sdk.context.get()}, scope=key(ctx,project), controller=new AbortController(), signal=controller.signal
+export function deliveryUploader(sdk:AppSDK,storage:RecoveryStorage,project:string,fetcher:typeof fetch=fetch,referenceObject?:string) {
+  const ctx={...sdk.context.get()}, scope=key(ctx,project)+(referenceObject?':reference:'+referenceObject:''), controller=new AbortController(), signal=controller.signal
   let hidden=false, generation=0, revoked=false
   function suspend(){
     if(globalThis.document?.visibilityState==='hidden') generation++
@@ -66,7 +66,7 @@ export function deliveryUploader(sdk:AppSDK,storage:RecoveryStorage,project:stri
   if(ctx.appId!=='project'||!id(project)) invalid()
   function live(){
     const next=sdk.context.get()
-    if(signal.aborted||key(next,project)!==scope||next.contextRevision!==ctx.contextRevision) throw Error('项目会话已变化，请重新打开成果页。')
+    if(signal.aborted||key(next,project)!==key(ctx,project)||next.contextRevision!==ctx.contextRevision) throw Error('项目会话已变化，请重新打开成果页。')
   }
   function pending():SavedUpload|undefined{
     live()

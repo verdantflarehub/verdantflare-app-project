@@ -1,0 +1,292 @@
+import type { ProjectContent, ProjectOpen } from './project-content.ts'
+
+export type WorkbenchChange = {
+  object: string
+  field: string
+  action: 'attach' | 'edit' | 'draft' | 'keep' | 'adopt'
+  base?: string
+  value?: string
+  suggestion?: string
+  sha256?: string
+  task_id?: string
+}
+export type Proposal = {
+  id: string
+  base: string
+  reason: string
+  impact: string
+  value: string
+  file_version?: string
+}
+export type WorkField = {
+  value: string
+  version: string
+  human: boolean
+  file_version?: string
+  suggestions?: Proposal[]
+}
+export type Workbench = Record<string, Record<string, WorkField>>
+export type WorkObject = {
+  key: string
+  name: string
+  description?: string | null
+  files: string[]
+  formal?: boolean
+}
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const objectKey = /^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/
+const fieldKey = /^[a-z][a-z0-9_-]{0,63}$/
+export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
+  if (!Array.isArray(changes) || !changes.length || changes.length > 128) throw Error('请检查修改数量。')
+  const keys = new Set<string>()
+  return changes.map((c) => {
+    const { object, field, action, base, value, suggestion, sha256, task_id } = c
+    const key = object + ':' + field
+    if (
+      keys.has(key) ||
+      !objectKey.test(object) ||
+      !fieldKey.test(field) ||
+      !['attach', 'draft', 'edit', 'keep', 'adopt'].includes(action) ||
+      (base !== undefined && !uuid.test(base)) ||
+      Object.keys(c).some(
+        (k) => !['object', 'field', 'action', 'base', 'value', 'suggestion', 'sha256', 'task_id'].includes(k),
+      ) ||
+      (action === 'attach'
+        ? !value?.startsWith('vfa1_') ||
+          !uuid.test(value.slice(5)) ||
+          !sha256 ||
+          !/^[a-f0-9]{64}$/.test(sha256) ||
+          !['reference', 'selected', 'candidate'].includes(field) ||
+          (field !== 'reference') !== !!task_id ||
+          suggestion !== undefined
+        : sha256 !== undefined || task_id !== undefined) ||
+      (action === 'attach' || action === 'edit' || action === 'draft'
+        ? typeof value !== 'string' || /[\u0000\ud800-\udfff]/u.test(value) || suggestion !== undefined
+        : !base || !suggestion || !uuid.test(suggestion) || value !== undefined)
+    )
+      throw Error('请检查修改对象和版本。')
+    keys.add(key)
+    return {
+      object,
+      field,
+      action,
+      ...(base ? { base } : {}),
+      ...(value !== undefined ? { value } : {}),
+      ...(suggestion ? { suggestion } : {}),
+      ...(sha256 ? { sha256 } : {}),
+      ...(task_id ? { task_id } : {}),
+    }
+  })
+}
+export function workbench(project: ProjectOpen): Workbench {
+  const raw = project.manifest.extensions?.['studio.workbench']
+  if (raw === undefined) return Object.create(null)
+  if (!raw || Array.isArray(raw) || typeof raw !== 'object') throw Error('无法读取工作台。')
+  const result: Workbench = Object.create(null)
+  for (const [key, fields] of Object.entries(raw as Workbench)) {
+    if (!objectKey.test(key) || !fields || typeof fields !== 'object' || Array.isArray(fields))
+      throw Error('工作台对象无效。')
+    result[key] = Object.create(null)
+    for (const [name, f] of Object.entries(fields)) {
+      if (
+        !fieldKey.test(name) ||
+        !f ||
+        !uuid.test(f.version) ||
+        typeof f.value !== 'string' ||
+        typeof f.human !== 'boolean' ||
+        (f.suggestions !== undefined &&
+          (!Array.isArray(f.suggestions) ||
+            f.suggestions.some(
+              (s) =>
+                !uuid.test(s.id) || !uuid.test(s.base) || typeof s.value !== 'string' || !s.impact || !s.reason,
+            )))
+      )
+        throw Error('工作台版本不完整。')
+      result[key][name] = f
+    }
+  }
+  return result
+}
+export function verifyWorkbench(project: ProjectOpen, changes: WorkbenchChange[], commit: string) {
+  const data = workbench(project)
+  for (const op of changes) {
+    const field = data[op.object]?.[op.field]
+    if (
+      !field ||
+      (!(op.action === 'keep' && field.version === op.base) &&
+        (field.version !== commit || field.human !== (op.action !== 'draft'))) ||
+      field.suggestions?.some((s) => s.id === op.suggestion) ||
+      (op.action === 'attach' &&
+        (!field.file_version ||
+          op.value !== 'vfa1_' + field.file_version ||
+          !project.manifest.files.some(
+            (f) => f.file_id === field.value && f.content_ref.version_id === field.file_version,
+          ))) ||
+      ((op.action === 'edit' || op.action === 'draft') && field.value !== op.value)
+    )
+      throw Error('工作台保存回读不一致，请核对原提交。')
+  }
+}
+export const types: Record<
+  string,
+  { noun: string; prompt: string; sections: [string, string][]; skills: [string, string][] }
+> = {
+  script: {
+    noun: '稿件',
+    prompt: '剧本正文',
+    sections: [
+      ['outline', '故事大纲'],
+      ['characters', '人物小传'],
+      ['scenes', '分场'],
+      ['notes', '修改说明'],
+    ],
+    skills: [['精修选段', '在正文中选中一段文字，核对改写前后再保存']],
+  },
+  ai_short_drama: {
+    noun: '镜头',
+    prompt: '视频提示词',
+    sections: [
+      ['scene', '剧本与场次'],
+      ['cast', '人物与造型'],
+      ['board', '分镜与动作'],
+      ['camera', '机位与运镜'],
+      ['lighting', '灯光'],
+      ['sound', '对白与声音'],
+      ['retake', '补拍要求'],
+    ],
+    skills: [
+      ['检查前后镜', '仅对照相邻镜，交回接戏意见'],
+      ['补拍这一镜', '按当前拍摄单准备补拍方案'],
+      ['导演安排', '先安排流程、分工和审看点'],
+    ],
+  },
+  creative_video: {
+    noun: '镜头',
+    prompt: '视频提示词',
+    sections: [
+      ['brief', '创意要求'],
+      ['cast', '出镜人物'],
+      ['board', '关键分镜'],
+      ['camera', '机位与运镜'],
+      ['lighting', '灯光'],
+      ['sound', '音乐与节奏'],
+      ['retake', '补拍要求'],
+    ],
+    skills: [
+      ['检查前后镜', '核对动作、光线和节奏'],
+      ['补拍这一镜', '提交本镜的补拍方案'],
+      ['导演安排', '先安排流程、分工和审看点'],
+    ],
+  },
+  music: {
+    noun: '曲目',
+    prompt: '音乐风格与编配',
+    sections: [
+      ['lyrics', '歌词'],
+      ['structure', '段落与节奏'],
+      ['voice', '人声与演唱'],
+      ['mix', '混音要求'],
+    ],
+    skills: [
+      ['重做副歌', '只处理本段，保留原曲'],
+      ['检查编配', '核对当前段落与整体节奏'],
+    ],
+  },
+  image: {
+    noun: '画面',
+    prompt: '画面提示词',
+    sections: [
+      ['subject', '主体与人物'],
+      ['composition', '构图与光线'],
+      ['style', '美术风格'],
+      ['region', '局部修改范围'],
+    ],
+    skills: [
+      ['提取造型和光线', '读取当前参考，交回画面描述'],
+      ['检查人物一致性', '对照所选人物和当前画面'],
+    ],
+  },
+}
+types.video = types.creative_video
+export type TextSelection = { start: number; end: number; text: string }
+export function replaceSelection(body: string, range: TextSelection, replacement: string) {
+  if (range.start < 0 || range.end <= range.start || body.slice(range.start, range.end) !== range.text)
+    throw Error('选段已发生变化，请重新选择。')
+  return body.slice(0, range.start) + replacement + body.slice(range.end)
+}
+export function generationPrompt(category: string, read: (k: string) => string) {
+  const chunks = types[category].sections.flatMap(([key, label]) =>
+    key !== 'lyrics' && read(key).trim() ? [label + ' · ' + read(key)] : [],
+  )
+  return [read('prompt'), ...chunks].join('\n')
+}
+export function inputVersions(category: string, fields: Record<string, WorkField>) {
+  return ['prompt', 'reference', 'selected', ...types[category].sections.map(([k]) => k)]
+    .map((k) => fields[k]?.version || '')
+    .join('|')
+}
+export function workObjects(c: ProjectContent | null, w: Workbench, noun: string): WorkObject[] {
+  const items = new Map<string, WorkObject>()
+  function add(
+    key: string,
+    name: string,
+    description?: string | null,
+    files: (string | null)[] = [],
+    formal = false,
+  ) {
+    items.set(key, { key, name, description, files: [...new Set(files.filter((v): v is string => !!v))], formal })
+  }
+  c?.ai_short_drama?.episodes.forEach((e) =>
+    e.scenes.forEach((s) =>
+      s.shots.forEach((t) =>
+        add(
+          'shot/' + e.key + '/' + s.key + '/' + t.key,
+          [e.title, s.title, t.title].join(' · '),
+          t.overview,
+          [t.selected_result_file_id, t.image_file_id, ...t.result_file_ids, ...t.reference_file_ids],
+          true,
+        ),
+      ),
+    ),
+  )
+  c?.creative_video?.shots.forEach((t) =>
+    add(
+      'shot/' + t.key,
+      t.key,
+      null,
+      [
+        t.storyboard_file_id,
+        ...(c.creative_video?.takes.filter((k) => k.shot_key === t.key).map((k) => k.file_id) || []),
+      ],
+      true,
+    ),
+  )
+  c?.video?.storyboards.forEach((t) =>
+    add('board/' + t.key, t.title, t.prompt, [t.image_file_id, ...t.result_file_ids], true),
+  )
+  c?.music?.songs.forEach((t) => add('song/' + t.key, t.title, t.prompt, t.result_file_ids))
+  c?.image?.works.forEach((t) =>
+    add(
+      'image/' + t.key,
+      t.title,
+      t.overview,
+      t.versions.flatMap((v) => v.file_refs.filter((f) => f.purpose === 'output').map((f) => f.file_id)),
+    ),
+  )
+  for (const [key, fields] of Object.entries(w)) {
+    if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))
+    const item = items.get(key)!
+    item.files = [...new Set([fields.selected?.value, fields.candidate?.value, ...item.files].filter(Boolean))]
+  }
+  if (!items.size) add('main', noun + ' 1')
+  return [...items.values()]
+}
+export function mediaKind(path: string) {
+  return /\.(png|jpe?g|webp|gif|avif)$/i.test(path)
+    ? 'image'
+    : /\.(wav|mp3|m4a|flac|ogg)$/i.test(path)
+      ? 'audio'
+      : /\.(mp4|mov|webm)$/i.test(path)
+        ? 'video'
+        : 'file'
+}

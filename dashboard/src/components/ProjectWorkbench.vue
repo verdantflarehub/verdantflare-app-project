@@ -1,0 +1,1086 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, type RouteLocationRaw } from 'vue-router'
+import { useHost } from '../platform/host'
+import { useOriginalDownload } from '../platform/original-download'
+import { ProjectReader } from '../platform/project-reader'
+import { projectMenus } from '../platform/project-management'
+import { deliveryUploader, uploadAccessDenied } from '../platform/delivery-import'
+import { commitID } from '../platform/asset-import'
+import { createProjectEditor, verifyEditReadback } from '../platform/project-edit'
+import {
+  generationPrompt,
+  mediaKind,
+  types,
+  workbench,
+  workObjects,
+  type TextSelection,
+  type Proposal,
+  type WorkbenchChange,
+} from '../platform/workbench'
+import { accessStatus } from '../platform/client'
+import ProjectCrewProgress from './ProjectCrewProgress.vue'
+import ProjectMedia from './ProjectMedia.vue'
+import ProjectHandoff from './ProjectHandoff.vue'
+import ScriptWriting from './ScriptWriting.vue'
+import WorkbenchGeneration from './WorkbenchGeneration.vue'
+
+const props = defineProps<{
+  reader: ProjectReader
+  page: string
+  link: (tab: string) => RouteLocationRaw
+  focus: string
+}>()
+const emit = defineEmits<{ saved: [reader: ProjectReader]; denied: []; 'update:focus': [string] }>()
+const { appSDK, dashboardHost } = useHost()
+const project = computed(() => props.reader.project!)
+const category = computed(() => project.value.manifest.category)
+const config = computed(() => types[category.value])
+const writer = computed(
+  () =>
+    !project.value.production_phase &&
+    project.value.can_write === true &&
+    project.value.revision_id === project.value.head_revision_id,
+)
+const form = computed(() => project.value.manifest.extensions?.['studio.production_format'])
+const prompts: Record<string, string> = {
+  film: '场景、人物动作、关键镜头和镜头目的',
+  short_drama: '本集冲突、人物动作和结尾悬念',
+  series: '本集场次、人物关系与前后场衔接',
+  short_film: '这一镜的转折、动作和画面落点',
+  mv: '乐段、起止时间、拍点与画面变化',
+  dance: '舞步、队形、节拍与镜头轨迹',
+  ad: '产品、卖点和关键展示动作',
+  talk: '口播内容、出镜动作和对应画面',
+  song: '曲风、速度、乐器与演唱方式',
+  album: '专辑风格、本曲位置与编配',
+  score: '使用场景、情绪转折与配器',
+  poster: '标题位置、主体、留白和投放规格',
+  art: '叙事瞬间、主体与画风',
+  photo: '主体、镜头、光线与需要保留的细节',
+}
+const placeholder = computed(() => prompts[String(form.value)] || '输入' + config.value.prompt)
+const video = computed(() => ['video', 'creative_video', 'ai_short_drama'].includes(category.value))
+const script = computed(() => category.value === 'script')
+const data = computed(() => workbench(project.value))
+const objects = computed(() => workObjects(props.reader.content || null, data.value, config.value.noun))
+const current = computed(() => objects.value.find((o) => o.key === props.focus) || objects.value[0])
+const fields = computed(() => data.value[current.value.key] || {})
+const changes = ref<Record<string, string>>({})
+const dirty = computed(() => Object.keys(changes.value).length > 0)
+const media = computed(() => project.value.manifest.files.filter((f) => mediaKind(f.path) !== 'file'))
+const fileName = (id: string) =>
+  project.value.manifest.files.find((f) => f.file_id === id)?.path || '原版本已移出当前修订'
+const preview = ref(''),
+  compare = ref(''),
+  skill = ref(''),
+  note = ref(''),
+  busy = ref(false),
+  conflict = ref(false)
+const generating = ref(false)
+const selection = ref<TextSelection>()
+function selectText(e: Event) {
+  const el = e.target as HTMLTextAreaElement
+  const start = el.selectionStart,
+    end = el.selectionEnd,
+    text = el.value.slice(start, end)
+  selection.value = text.trim() ? { start, end, text } : undefined
+}
+const editor = createProjectEditor(appSDK, window.localStorage, project.value.project_id)
+const recovery = ref(!!editor.pending()?.request.changes.workbench)
+const menu = computed(() =>
+  projectMenus(category.value).filter((m) => !['desk', 'references', 'files', 'runs'].includes(m.key)),
+)
+const labels = computed<Record<string, string>>(() =>
+  Object.fromEntries([
+    ['prompt', config.value.prompt],
+    ['idea', '故事起点'],
+    ['source', '原作片段'],
+    ['reference', '参考资料'],
+    ['candidate', '最近预览'],
+    ['selected', '选用版本'],
+    ['requirement', '本次要求'],
+    ['continuity', '检查前后镜'],
+    ['check_request', '检查要求'],
+    ['revision_request', '修改要求'],
+    ['plan', '导演安排'],
+    ['generation', '生成任务'],
+    ['final', '剧本定稿'],
+    ['title', '名称'],
+    ...config.value.sections,
+  ]),
+)
+const proposals = computed(() =>
+  Object.entries(fields.value).flatMap(([field, f]) =>
+    (f.suggestions || []).map((s) => ({ field, s, old: s.base !== f.version })),
+  ),
+)
+const requestField = computed(() =>
+  ['检查前后镜', '补拍这一镜'].includes(skill.value)
+    ? skill.value === '补拍这一镜'
+      ? 'retake'
+      : 'continuity'
+    : skill.value === '导演安排' || script.value
+      ? 'requirement'
+      : skill.value === config.value.skills[0][0]
+        ? 'revision_request'
+        : 'check_request',
+)
+const read = (field: string) => changes.value[field] ?? fields.value[field]?.value ?? ''
+watch([() => current.value.key, () => read('prompt')], () => {
+  selection.value = undefined
+})
+const selected = computed(() => read('selected'))
+const outputKind = computed(() => (video.value ? 'video' : category.value === 'music' ? 'audio' : 'image'))
+const canSelect = computed(() => preview.value && mediaKind(fileName(preview.value)) === outputKind.value)
+watch(
+  () => fields.value.candidate?.file_version,
+  (version) => {
+    if (version) preview.value = fields.value.candidate.value
+  },
+)
+const available = computed(() =>
+  [...new Set([...current.value.files, ...media.value.map((f) => f.file_id)])].filter((id) =>
+    media.value.some((f) => id === f.file_id),
+  ),
+)
+const visibleMedia = computed(() =>
+  [preview.value, selected.value, read('candidate'), ...current.value.files, read('reference')].find((id) =>
+    available.value.includes(id),
+  ),
+)
+const chosenFile = computed(() => {
+  const chosen = fields.value.selected
+  if (!chosen?.value || !chosen.file_version || !chosen.human) return
+  return media.value.find(
+    (f) =>
+      f.file_id === chosen.value &&
+      f.content_ref.version_id === chosen.file_version &&
+      mediaKind(f.path) === outputKind.value,
+  )
+})
+const { downloading, downloadProblem, downloadOriginal, cancelDownload } = useOriginalDownload(() =>
+  emit('denied'),
+)
+watch([chosenFile, () => props.reader, () => current.value.key], cancelDownload)
+const mediaFilter = ref(''),
+  fileQuery = ref('')
+const assetRows = computed(() =>
+  media.value
+    .map((file) => {
+      const uses = objects.value.flatMap((o) => {
+        const row = data.value[o.key] || {}
+        const roles = ['reference', 'candidate', 'selected']
+          .filter((k) => row[k]?.file_version === file.content_ref.version_id)
+          .map((k) => labels.value[k])
+        return roles.length || o.files.includes(file.file_id)
+          ? [{ object: o.key, label: [o.name, ...roles].join(' · ') }]
+          : []
+      })
+      return { file, uses }
+    })
+    .filter(
+      ({ file, uses }) =>
+        (!mediaFilter.value || mediaKind(file.path) === mediaFilter.value) &&
+        [file.path, ...uses.map((u) => u.label)]
+          .join(' ')
+          .toLowerCase()
+          .includes(fileQuery.value.trim().toLowerCase()),
+    ),
+)
+const basis = computed(() => generationPrompt(category.value, read))
+const second = computed(() => objects.value.find((o) => o.key === compare.value))
+const generationMedium = computed(() => (video.value ? 'video' : category.value))
+const formal = computed(
+  () =>
+    video.value &&
+    (current.value.formal ||
+      project.value.manifest.domain_documents.some((d) => d.document_type === 'project-content')),
+)
+const compareSelected = computed(
+  () =>
+    !second.value &&
+    !script.value &&
+    chosenFile.value &&
+    visibleMedia.value &&
+    visibleMedia.value !== chosenFile.value.file_id &&
+    mediaKind(fileName(visibleMedia.value)) === outputKind.value,
+)
+let alive = true
+function edit(k: string, value: string) {
+  if (!writer.value || busy.value || recovery.value) return
+  if (value === (fields.value[k]?.value ?? '')) delete changes.value[k]
+  else changes.value[k] = value
+  note.value = ''
+}
+function input(key: string, event: Event) {
+  edit(key, (event.target as HTMLInputElement).value)
+}
+watch(dirty, (v) => dashboardHost.setDirty(v))
+watch(
+  () => current.value.key,
+  () => {
+    preview.value = compare.value = skill.value = ''
+    note.value = ''
+  },
+  { flush: 'sync' },
+)
+function canLeave() {
+  if (busy.value || generating.value) return false
+  if (!dirty.value) return true
+  if (!window.confirm('还有未保存的修改，放弃这些修改并离开？')) return false
+  changes.value = {}
+  return true
+}
+onBeforeRouteUpdate(canLeave)
+onBeforeRouteLeave(canLeave)
+onBeforeUnmount(() => {
+  alive = false
+  editor.dispose()
+  dashboardHost.setDirty(false)
+})
+function choose(key: string) {
+  if (key !== current.value.key && canLeave()) emit('update:focus', key)
+}
+function reset() {
+  changes.value = {}
+  note.value = ''
+}
+async function refresh() {
+  const next = new ProjectReader(project.value.project_id)
+  try {
+    await next.load()
+    if (!alive) {
+      next.dispose()
+      return
+    }
+    if (!next.project?.can_write) {
+      next.dispose()
+      emit('denied')
+      return
+    }
+    emit('saved', next)
+    await nextTick()
+    conflict.value = false
+    note.value = '已读取当前稿，核对差异后再保存。'
+  } catch (e) {
+    next.dispose()
+    if (accessStatus(e)) emit('denied')
+    else note.value = '暂时无法读取当前稿。'
+  }
+}
+function edits(): WorkbenchChange[] {
+  return Object.entries(changes.value).map(([field, value]) => ({
+    object: current.value.key,
+    field,
+    value,
+    action: 'edit',
+    base: fields.value[field]?.version,
+  }))
+}
+async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | 'retry' = 'save') {
+  if (busy.value || (!writer.value && mode !== 'query') || conflict.value) return false
+  busy.value = true
+  note.value = '正在保存…'
+  try {
+    if (mode === 'save') await editor.begin(project.value.revision_id, { workbench: ops })
+    const original = editor.pending()?.request
+    if (!original?.changes.workbench) throw Error('请先在项目中恢复原操作。')
+    const r =
+      mode === 'query'
+        ? await editor.status(project.value.revision_id !== original.expected_revision_id)
+        : await editor.submit()
+    if (!alive) return false
+    if (r.state !== 'committed' || !r.revision)
+      throw Error(r.state === 'preparing' ? '正在处理，请稍后查询原单。' : '请核对原提交。')
+    const next = new ProjectReader(project.value.project_id, r.revision)
+    try {
+      await next.load()
+      await verifyEditReadback(original, next.project!, (id) => next.document(id))
+      if (!alive) {
+        next.dispose()
+        return false
+      }
+      await editor.clearTerminal()
+    } catch (e) {
+      next.dispose()
+      throw e
+    }
+    reset()
+    emit('saved', next)
+    await nextTick()
+    note.value = '已保存'
+    if (next.project?.revision_id !== next.project?.head_revision_id) await refresh()
+    return true
+  } catch (e) {
+    if (!alive) return false
+    if (accessStatus(e) || (e instanceof Error && e.name === 'ProjectAccessChanged')) {
+      emit('denied')
+      return false
+    }
+    note.value = e instanceof Error ? e.message : '请查询原保存结果。'
+    if (['conflict', 'failed'].includes(editor.state())) {
+      conflict.value = editor.state() === 'conflict'
+      if (conflict.value) note.value = '项目有更新，输入已保留。请读取当前稿并核对。'
+      try {
+        await editor.clearTerminal()
+      } catch {
+        note.value = '无法清理上次保存记录，请检查浏览器存储。'
+      }
+    }
+    return false
+  } finally {
+    busy.value = false
+    recovery.value = !!editor.pending()?.request.changes.workbench
+  }
+}
+async function add(count = 1) {
+  if (dirty.value || busy.value) return
+  const ops: WorkbenchChange[] = Array.from({ length: count }, (_, i) => ({
+    object: 'draft/' + commitID(),
+    field: 'title',
+    action: 'edit',
+    value: config.value.noun + ' ' + (objects.value.length + i + 1),
+  }))
+  if (!data.value.main && current.value.key === 'main')
+    ops.push({ object: 'main', field: 'title', value: current.value.name, action: 'edit' })
+  if (await save(ops)) choose(ops[0].object)
+}
+function decide(field: string, s: Proposal, action: 'adopt' | 'keep') {
+  if (
+    dirty.value ||
+    generating.value ||
+    recovery.value ||
+    (action === 'adopt' && s.base !== fields.value[field].version)
+  )
+    return
+  void save([
+    { object: current.value.key, field, action, base: fields.value[field].version, suggestion: s.id },
+  ])
+}
+function selectVersion() {
+  if (!canSelect.value || dirty.value || busy.value || generating.value || !writer.value || recovery.value)
+    return
+  if (!window.confirm('确认当前版本符合现稿要求并选用？原版本会保留。')) return
+  edit('selected', preview.value)
+  void save()
+}
+function savePlan() {
+  if (planBase.value !== project.value.revision_id || dirty.value || generating.value || !plan.value) return
+  edit('plan', plan.value)
+  if (dirty.value) void save()
+}
+function showValue(field: string, value: string) {
+  if (field === 'final') return '保留在确认时的修订中'
+  if (field === 'generation') {
+    try {
+      const r = JSON.parse(value)
+      return [r.model, r.status].filter(Boolean).join(' · ') || '请核对原任务'
+    } catch {
+      return '请核对原任务'
+    }
+  }
+  return value
+    ? ['reference', 'selected', 'candidate'].includes(field)
+      ? fileName(value)
+      : value
+    : '（清空）'
+}
+async function upload(event: Event) {
+  const picker = event.target as HTMLInputElement,
+    file = picker.files?.[0]
+  picker.value = ''
+  if (!file || !writer.value || dirty.value || busy.value || generating.value) return
+  if (
+    !['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'audio/wav', 'audio/mpeg'].includes(file.type)
+  ) {
+    note.value = '暂不支持该文件类型。'
+    return
+  }
+  const object = current.value.key
+  const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, object)
+  generating.value = true
+  note.value = '正在核对原件…'
+  try {
+    const pending = uploader.pending()
+    if (pending && (pending.filename !== file.name.normalize('NFC') || pending.size !== file.size))
+      throw Error('有待处理的原件，请先选择原文件。')
+    if (pending?.artifact_id) {
+      const digest = Array.from(
+        new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())),
+        (v) => v.toString(16).padStart(2, '0'),
+      ).join('')
+      if (digest !== pending.sha256 || file.type !== pending.mime) throw Error('文件内容已变化，请选择原件。')
+    }
+    const fileRef = pending?.artifact_id
+      ? pending
+      : await uploader.transfer(file, pending?.expected_revision_id || project.value.revision_id, 'other', '')
+    if (!alive || !fileRef.artifact_id) return
+    if (
+      fileRef.expected_revision_id !== project.value.revision_id &&
+      !window.confirm('项目已经更新，仍将此前上传的原件用作当前参考？')
+    )
+      return
+    if (
+      await save([
+        {
+          object,
+          field: 'reference',
+          action: 'attach',
+          base: fields.value.reference?.version,
+          value: fileRef.artifact_id,
+          sha256: fileRef.sha256,
+        },
+      ])
+    )
+      uploader.clear(fileRef)
+  } catch (e) {
+    if (uploadAccessDenied(e)) emit('denied')
+    else note.value = e instanceof Error ? e.message : '上传失败，请核对原文件。'
+  } finally {
+    generating.value = false
+    uploader.dispose()
+  }
+}
+const plan = ref(''),
+  planBase = ref('')
+const handoff = computed(() =>
+  [
+    '请处理本次 VF 工作「' +
+      skill.value +
+      '」。请先读取以下项目和修订，核对当前稿与岗位权限。未经本人确认不提交生成、不选用、不发布。',
+    '项目 ' +
+      project.value.project_id +
+      '，修订 ' +
+      project.value.revision_id +
+      '，对象 ' +
+      current.value.key,
+    '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。沿用正式拍摄单和审核条件。',
+    '要求 ' + read(requestField.value),
+  ].join('\n'),
+)
+async function copyHandoff() {
+  try {
+    await navigator.clipboard.writeText(handoff.value)
+    note.value = '已复制委托内容，可交给有项目权限的 VF 智能体。尚未派发。'
+  } catch {
+    note.value = '暂时无法复制，请检查剪贴板权限。'
+  }
+}
+watch([() => current.value.key, skill, () => project.value.revision_id], () => {
+  plan.value = ''
+})
+const roleNames: Record<string, string> = {
+  'director-film': '电影导演',
+  'director-commercial': '广告导演',
+  'director-mv': 'MV 导演',
+  'director-drama': '短剧导演',
+  'director-dance': '舞蹈导演',
+  'director-explainer': '解说导演',
+  'crew-storyboard': '分镜专员',
+  'crew-movement': '运镜专员',
+  'crew-camera': '摄影专员',
+  'crew-continuity': '场记专员',
+  'crew-lighting': '灯光专员',
+  'crew-editing': '审片专员',
+  'crew-acting': '表演专员',
+  'crew-story': '剧本专员',
+}
+async function requestPlan() {
+  if (!writer.value || dirty.value || busy.value || generating.value || !video.value) return
+  const key = current.value.key,
+    revision = project.value.revision_id
+  plan.value = ''
+  planBase.value = ''
+  generating.value = true
+  note.value = '正在查询分工建议…'
+  try {
+    const result = (await appSDK.capabilities.call('project.creation', {
+      projectId: project.value.project_id,
+      revisionId: revision,
+      medium: 'video',
+      object: key,
+      action: 'plan',
+    })) as { director: string; tasks: { question: string; role: string; stage: string }[] }
+    if (!alive || current.value.key !== key || revision !== project.value.revision_id) return
+    planBase.value = revision
+    plan.value = result.tasks.length
+      ? [
+          roleNames[result.director] || result.director,
+          ...result.tasks.map((t, i) => i + 1 + ' · ' + (roleNames[t.role] || t.role) + '　' + t.question),
+        ].join('\n')
+      : ''
+    note.value = result.tasks.length ? '分工建议，尚未派发。' : '没有匹配的分工建议，请补充本次要求。'
+  } catch {
+    note.value = '未取得导演分工，请核对服务与要求。原稿已保留。'
+  } finally {
+    generating.value = false
+  }
+}
+function exportText() {
+  const url = URL.createObjectURL(new Blob([read('prompt')], { type: 'text/plain;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = current.value.name + '.txt'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+</script>
+
+<template>
+  <section class="workbench" :aria-label="config.noun + '工作台'">
+    <ProjectHandoff
+      v-if="
+        page === 'desk' &&
+        (script || category === 'music' || project.manifest.extensions?.['studio.source_work'])
+      "
+      :project="project"
+      :object="current.key"
+      :fields="fields"
+      :disabled="!writer || busy || dirty || conflict || generating || recovery"
+      @record="save($event)"
+    />
+    <template v-if="page === 'assets'">
+      <div class="row">
+        <h2>归档与引用</h2>
+        <RouterLink class="btn" :to="link('references')"
+          >查看引用来源 · {{ project.manifest.asset_refs?.length || 0 }}</RouterLink
+        ><RouterLink class="btn" :to="link('files')">工程与文件</RouterLink>
+      </div>
+      <div v-if="media.length" class="row">
+        <input v-model="fileQuery" type="search" aria-label="查找资产" placeholder="按名称或使用位置查找" />
+        <select v-model="mediaFilter" aria-label="资产类型">
+          <option value="">全部资产</option>
+          <option value="image">图片</option>
+          <option value="audio">音频</option>
+          <option value="video">视频</option>
+        </select>
+      </div>
+      <p v-if="media.length && !assetRows.length">没有匹配的资产。</p>
+      <div class="tiles">
+        <article v-for="{ file: f, uses } in assetRows" :key="f.file_id" class="box">
+          <ProjectMedia
+            :reader="reader"
+            :file-id="f.file_id"
+            :label="f.path"
+            :kind="mediaKind(f.path)"
+            @denied="emit('denied')"
+          />
+          <p>{{ f.path }}</p>
+          <small v-if="!uses.length">尚未关联制作对象</small>
+          <RouterLink v-for="use in uses" :key="use.object" :to="link('desk')" @click="choose(use.object)"
+            >{{ use.label }} ›</RouterLink
+          >
+        </article>
+      </div>
+      <p v-if="!media.length">当前修订没有已归档媒体。过程文档保留在工程与文件中。</p>
+    </template>
+    <template v-else-if="page === 'panorama'">
+      <div class="row">
+        <h2>制作过程</h2>
+        <RouterLink class="btn" :to="link('runs')"
+          >任务与进度 · {{ project.manifest.run_refs?.length || 0 }}</RouterLink
+        >
+      </div>
+      <ProjectCrewProgress :project="project" @denied="emit('denied')" />
+      <div v-if="menu.length" class="tiles">
+        <RouterLink v-for="m in menu" :key="m.key" :to="link(m.key)" class="box stage"
+          >{{ m.label }} <span>›</span></RouterLink
+        >
+      </div>
+      <div class="tiles">
+        <article v-for="o in objects" :key="o.key" class="box">
+          <RouterLink :to="link('desk')" @click="choose(o.key)"
+            ><h3>{{ o.name }} ›</h3></RouterLink
+          >
+          <ProjectMedia
+            v-if="o.files[0] && mediaKind(fileName(o.files[0])) !== 'file'"
+            :reader="reader"
+            :file-id="o.files[0]"
+            :kind="mediaKind(fileName(o.files[0]))"
+            :label="o.name"
+            contain
+            @denied="emit('denied')"
+          />
+          <p v-if="o.description">{{ o.description }}</p>
+          <dl v-for="(v, k) in data[o.key]" :key="k">
+            <dt>{{ labels[k] || k }} {{ v.human ? '· 人工确认' : '' }}</dt>
+            <dd>{{ showValue(k, v.value) }}</dd>
+            <small v-if="v.suggestions?.length">{{ v.suggestions.length }} 条建议</small>
+          </dl>
+          <p v-if="!data[o.key] && !o.description">还没有过程稿</p>
+        </article>
+      </div>
+    </template>
+    <template v-else>
+      <div class="row scroll">
+        <button
+          v-for="o in objects"
+          :key="o.key"
+          class="btn"
+          :aria-pressed="o.key === current.key"
+          @click="choose(o.key)"
+        >
+          {{ o.name }}
+        </button>
+        <button v-if="writer" class="btn" :disabled="dirty || busy || recovery || generating" @click="add()">
+          ＋ {{ config.noun }}
+        </button>
+      </div>
+      <div class="desk" :class="{ writing: script }">
+        <div class="stageview box">
+          <details v-if="read('plan')">
+            <summary>导演安排</summary>
+            <p class="copy">{{ read('plan') }}</p>
+          </details>
+          <div class="row">
+            <input
+              v-if="writer && !current.formal"
+              class="item-name"
+              :aria-label="config.noun + '名称'"
+              maxlength="128"
+              :disabled="busy || generating || recovery"
+              :value="changes.title ?? current.name"
+              @input="input('title', $event)"
+            />
+            <h2 v-else>{{ current.name }}</h2>
+            <select v-if="objects.length > 1" v-model="compare" aria-label="对比对象">
+              <option value="">对比{{ config.noun }}</option>
+              <option v-for="o in objects.filter((x) => x.key !== current.key)" :key="o.key" :value="o.key">
+                {{ o.name }}
+              </option>
+            </select>
+          </div>
+          <p v-if="current.description">{{ current.description }}</p>
+          <div class="preview" :class="{ pair: second || compareSelected }">
+            <div>
+              <h3 v-if="compareSelected">预览 · {{ fileName(visibleMedia!) }}</h3>
+              <ProjectMedia
+                v-if="visibleMedia && !script"
+                :key="visibleMedia"
+                :reader="reader"
+                :file-id="visibleMedia"
+                :kind="mediaKind(fileName(visibleMedia))"
+                :label="fileName(visibleMedia)"
+                contain
+                @denied="emit('denied')"
+              />
+              <label v-if="script" class="manuscript"
+                >剧本正文<textarea
+                  aria-label="剧本正文"
+                  @select="selectText"
+                  @click="selectText"
+                  @keyup="selectText"
+                  :disabled="!writer || busy || generating || recovery"
+                  rows="18"
+                  :value="read('prompt')"
+                  @input="input('prompt', $event)"
+                  placeholder="从第一场开始写，或在左侧按大纲试写。"
+                />
+              </label>
+              <p v-else class="copy">{{ basis || '在右侧输入创作要求，预览会随修改更新。' }}</p>
+            </div>
+            <div v-if="second">
+              <h3>{{ second.name }}</h3>
+              <ProjectMedia
+                v-if="second.files[0]"
+                :reader="reader"
+                :file-id="second.files[0]"
+                :kind="mediaKind(fileName(second.files[0]))"
+                :label="second.name"
+              />
+              <p class="copy">{{ data[second.key]?.prompt?.value || second.description || '暂无正文' }}</p>
+            </div>
+            <div v-else-if="compareSelected && chosenFile">
+              <h3>已选用 · {{ chosenFile.path }}</h3>
+              <ProjectMedia
+                :reader="reader"
+                :file-id="chosenFile.file_id"
+                :kind="outputKind"
+                :label="chosenFile.path"
+                contain
+                @denied="emit('denied')"
+              />
+            </div>
+          </div>
+          <div v-if="available.length && !script" class="row">
+            <select v-model="preview" data-testid="preview-version" aria-label="预览版本">
+              <option value="">{{ chosenFile ? '已选用 · ' + chosenFile.path : '预览项目原件' }}</option>
+              <option v-for="id in available" :key="id" :value="id">{{ fileName(id) }}</option>
+            </select>
+            <button
+              v-if="writer && !formal && canSelect && preview !== selected"
+              class="btn"
+              :disabled="busy || dirty || generating || recovery || conflict"
+              @click="selectVersion"
+            >
+              选用当前版本
+            </button>
+            <button
+              v-if="chosenFile"
+              data-testid="download-selected"
+              class="btn"
+              :disabled="downloading"
+              :title="chosenFile.path"
+              @click="downloadOriginal(reader, chosenFile.file_id)"
+            >
+              {{ downloading ? '正在取回…' : '下载选用版' }}
+            </button>
+            <small v-if="downloadProblem" role="alert">{{ downloadProblem }}</small>
+          </div>
+          <p v-if="category === 'music' && read('lyrics')" class="copy">{{ read('lyrics') }}</p>
+          <button v-if="script && read('prompt')" class="btn" @click="exportText">下载正文</button>
+        </div>
+        <div class="box editor">
+          <div class="row">
+            <h3>{{ skill ? '本次要求' : script ? '故事起点' : config.prompt }}</h3>
+            <select :disabled="generating" v-model="skill" data-testid="choose-skill" aria-label="VF 技能">
+              <option value="">VF 技能</option>
+              <option v-for="[name] in config.skills" :key="name">{{ name }}</option>
+            </select>
+          </div>
+          <fieldset :disabled="busy || generating || !writer || recovery">
+            <template v-if="script && !skill">
+              <label v-if="form === 'adapt'"
+                >原作片段<textarea rows="5" :value="read('source')" @input="input('source', $event)" />
+              </label>
+              <label
+                >一句话故事<textarea rows="4" :value="read('idea')" @input="input('idea', $event)" />
+              </label>
+            </template>
+            <textarea
+              v-else
+              :aria-label="skill ? '本次要求' : config.prompt"
+              :rows="script ? 14 : 6"
+              :value="read(skill ? requestField : 'prompt')"
+              @input="input(skill ? requestField : 'prompt', $event)"
+              :placeholder="skill ? '说明希望处理的范围和要求' : placeholder"
+            />
+            <div v-if="skill" class="help">
+              {{ config.skills.find((x) => x[0] === skill)?.[1] }} · {{ current.name
+              }}<template v-if="skill === '导演安排'">
+                <button
+                  class="btn"
+                  :disabled="generating || dirty || !read('requirement').trim()"
+                  @click="requestPlan"
+                >
+                  请导演建议分工
+                </button>
+                <p v-if="plan" class="copy">{{ plan }}</p>
+                <button
+                  v-if="plan && planBase === project.revision_id"
+                  class="btn"
+                  :disabled="generating || dirty"
+                  @click="savePlan"
+                >
+                  保存本次安排
+                </button>
+              </template>
+              <template v-else-if="!script"
+                ><p>尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
+                <button class="btn" :disabled="dirty || !read(requestField).trim()" @click="copyHandoff">
+                  复制委托
+                </button>
+                <button
+                  v-if="skill === '检查前后镜'"
+                  data-testid="prepare-retake"
+                  class="btn"
+                  :disabled="dirty"
+                  @click="skill = '补拍这一镜'"
+                >
+                  准备补拍
+                </button></template
+              >
+            </div>
+            <template v-else>
+              <label v-if="!script"
+                >参考资料<select :value="read('reference')" @change="input('reference', $event)">
+                  <option value="">不使用参考</option>
+                  <option v-for="f in media" :key="f.file_id" :value="f.file_id">{{ f.path }}</option>
+                </select></label
+              >
+              <label v-if="!script && writer" class="btn"
+                >＋ 本机参考<input
+                  type="file"
+                  hidden
+                  accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/wav,video/mp4"
+                  :disabled="dirty"
+                  @change="upload"
+              /></label>
+              <details :open="script || category === 'music'">
+                <summary>
+                  {{
+                    video
+                      ? '拍摄单'
+                      : script
+                        ? '故事与分场'
+                        : category === 'image'
+                          ? '画面设计'
+                          : '词曲与编配'
+                  }}
+                </summary>
+                <label v-for="[k, label] in config.sections" :key="k"
+                  >{{ label }}<textarea rows="2" :value="read(k)" @input="input(k, $event)" />
+                </label>
+              </details>
+            </template>
+          </fieldset>
+          <div class="row" aria-live="polite">
+            <button v-if="conflict" class="btn" @click="refresh">读取当前稿</button>
+            <template v-else-if="recovery"
+              ><button class="btn" :disabled="busy" @click="save([], 'query')">查询原单</button
+              ><button class="btn" :disabled="busy" @click="save([], 'retry')">恢复原提交</button></template
+            >
+            <button
+              v-else-if="dirty"
+              class="btn primary"
+              :disabled="busy || generating || !writer"
+              @click="save()"
+            >
+              保存修改
+            </button>
+            <small v-if="project.production_phase">本片正在正式制作，修改请沿原拍摄单继续。</small>
+            <small v-else>{{ writer ? note : '只读' }}</small>
+          </div>
+          <template v-if="dirty"
+            ><p v-for="(_, k) in changes" :key="k" class="prior">
+              已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}
+            </p></template
+          >
+          <ScriptWriting
+            v-if="script && writer"
+            :selection="selection"
+            :skill="skill"
+            :project="project"
+            :object="current.key"
+            :data="data"
+            :disabled="busy || dirty || recovery || conflict"
+            :save="save"
+            @busy="generating = $event"
+            @edit="edit"
+            @denied="emit('denied')"
+          />
+          <div v-for="{ s, field, old } in proposals" :key="field + s.id" class="suggest">
+            <h3>{{ labels[field] || field }} · {{ old ? '旧稿建议' : '待决定' }}</h3>
+            <small>{{ s.reason }} · {{ s.impact }}</small>
+            <p>现稿　{{ showValue(field, fields[field].value) }}</p>
+            <p>建议　{{ showValue(field, s.value) }}</p>
+            <div v-if="writer" class="row">
+              <button
+                class="btn"
+                :disabled="busy || dirty || generating || recovery"
+                @click="decide(field, s, 'keep')"
+              >
+                {{ old ? '忽略旧建议' : '保留现稿' }}</button
+              ><button
+                v-if="!old"
+                class="btn"
+                :disabled="busy || dirty || generating || recovery"
+                @click="decide(field, s, 'adopt')"
+              >
+                采用这一处
+              </button>
+            </div>
+          </div>
+          <template v-if="!skill && !script && (writer || project.production_phase)">
+            <RouterLink
+              v-if="formal || project.production_phase"
+              class="btn"
+              :to="link(category === 'ai_short_drama' ? 'production' : 'shots')"
+              >按原拍摄流程继续</RouterLink
+            >
+            <WorkbenchGeneration
+              v-else
+              :key="current.key"
+              :project="project"
+              :object="current.key"
+              :medium="generationMedium"
+              :disabled="busy || dirty || recovery || conflict"
+              :fields="fields"
+              @pending="generating = $event"
+              @record="save($event)"
+            />
+          </template>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.workbench,
+.box,
+fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
+}
+.desk,
+.tiles,
+.pair {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.desk {
+  grid-template-columns: minmax(0, 1.85fr) minmax(340px, 1fr);
+}
+.desk.writing {
+  grid-template-columns: minmax(320px, 1fr) minmax(0, 1.65fr);
+}
+.writing .editor {
+  grid-area: 1/1;
+}
+.writing .preview {
+  background: transparent;
+  padding: 0;
+}
+.manuscript textarea {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  font-family: Georgia, 'Songti SC', serif;
+  font-size: 17px;
+  line-height: 2;
+  background: transparent;
+}
+.writing .stageview > .btn {
+  justify-self: end;
+}
+.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.box {
+  padding: 20px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.stage,
+.row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.stage {
+  justify-content: space-between;
+  font-weight: 600;
+}
+.stage:hover,
+.btn[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.scroll {
+  flex-wrap: nowrap;
+  overflow: auto;
+  padding: 3px;
+}
+.scroll button {
+  white-space: nowrap;
+}
+.stageview {
+  min-height: 52vh;
+}
+.preview {
+  padding: 16px;
+  min-height: 36vh;
+  background: var(--bg);
+  border-radius: 10px;
+}
+.copy,
+dd,
+.suggest p,
+.prior {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.copy {
+  line-height: 1.9;
+  padding: 10px;
+}
+.editor .row {
+  justify-content: space-between;
+}
+h2 {
+  font-size: 19px;
+}
+h3 {
+  font-size: 15px;
+}
+fieldset {
+  border: none;
+}
+summary {
+  cursor: pointer;
+}
+label {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+small,
+dt,
+.prior,
+.help {
+  color: var(--muted);
+  font-size: 13px;
+}
+.suggest {
+  border-left: 3px solid var(--accent);
+  padding: 10px;
+  display: grid;
+  gap: 9px;
+  background: var(--panel);
+}
+.workbench :deep(select),
+.workbench :deep(input),
+textarea {
+  max-width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  background: var(--shell-panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px;
+}
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+.workbench .item-name {
+  background: transparent;
+  border-color: transparent;
+  font-size: 19px;
+  font-weight: 600;
+  width: clamp(130px, 55%, 500px);
+}
+.workbench .item-name:hover,
+.workbench .item-name:focus {
+  border-color: var(--line-strong);
+}
+@media (max-width: 960px) {
+  .desk,
+  .desk.writing,
+  .tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 740px) {
+  .desk,
+  .desk.writing,
+  .tiles,
+  .pair {
+    grid-template-columns: 1fr;
+  }
+  .stageview {
+    min-height: 0;
+  }
+  .preview {
+    min-height: 120px;
+  }
+}
+</style>

@@ -3,6 +3,7 @@ package project
 import (
 	"encoding/json"
 	"mime"
+	"reflect"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -34,6 +35,15 @@ func initial(r CreateRequest, projectID string) (preparePlan, error) {
 			return preparePlan{}, ErrInvalid
 		}
 		m.Extensions = map[string]json.RawMessage{productionFormatKey: value}
+	}
+	if source := r.SourceWork; source != nil {
+		if !ValidID(source.ProjectID) || !ValidID(source.RevisionID) || !workObject.MatchString(source.Object) {
+			return preparePlan{}, ErrInvalid
+		}
+		if m.Extensions == nil {
+			m.Extensions = map[string]json.RawMessage{}
+		}
+		m.Extensions[sourceWorkKey], _ = json.Marshal(source)
 	}
 	if m.validate(map[string]bool{entryID: true}) != nil {
 		return preparePlan{}, ErrInvalid
@@ -69,6 +79,22 @@ func changedWithInlineLimit(previous Manifest, r CommitRequest, inlineLimit int)
 		}
 		if json.Unmarshal(raw, &m) != nil {
 			return preparePlan{}, ErrInvalid
+		}
+		// A full save may echo or omit the protected workbench, never author it.
+		for _, protectedKey := range []string{workbenchKey, sourceWorkKey} {
+			if proposed, ok := m.Extensions[protectedKey]; ok {
+				current, exists := previous.Extensions[protectedKey]
+				var a, b any
+				if !exists || json.Unmarshal(current, &a) != nil || json.Unmarshal(proposed, &b) != nil || !reflect.DeepEqual(a, b) {
+					return preparePlan{}, ErrForbidden
+				}
+			}
+			if current, exists := previous.Extensions[protectedKey]; exists {
+				if m.Extensions == nil {
+					m.Extensions = map[string]json.RawMessage{}
+				}
+				m.Extensions[protectedKey] = current
+			}
 		}
 		// Older clients omit extension keys on full-manifest saves.
 		if value, ok := previous.Extensions[productionFormatKey]; ok && m.Category == previous.Category {
@@ -114,6 +140,9 @@ func changedWithInlineLimit(previous Manifest, r CommitRequest, inlineLimit int)
 		}
 	} else {
 		c := r.Changes
+		if c.Workbench != nil {
+			return preparePlan{}, ErrInvalid
+		}
 		if c.Metadata != nil {
 			v := c.Metadata
 			if v.Name != nil {
@@ -223,6 +252,19 @@ func changedWithInlineLimit(previous Manifest, r CommitRequest, inlineLimit int)
 		if c.DomainDocuments != nil {
 			m.DomainDocuments = append([]DomainDocument{}, (*c.DomainDocuments)...)
 		}
+	}
+	if (len(previous.Extensions[workbenchKey]) != 0 || len(previous.Extensions[sourceWorkKey]) != 0) && m.Category != previous.Category {
+		return preparePlan{}, ErrConflict
+	}
+	// Full and legacy saves may change unrelated files. A file a person
+	// pinned must be released or replaced explicitly in the workbench first.
+	if len(previous.Extensions[workbenchKey]) != 0 {
+		if err := checkWorkbenchFiles(previous, m, pending); err != nil {
+			return preparePlan{}, err
+		}
+	}
+	if len(previous.Extensions[sourceWorkKey]) != 0 && m.Category == "creative_video" && string(m.Extensions[productionFormatKey]) != `"mv"` {
+		return preparePlan{}, ErrConflict
 	}
 	m, invalid, err := reconcileSelections(previous, m, reselected, pending)
 	if err != nil {

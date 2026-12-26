@@ -5,7 +5,10 @@ import type { AppSDK, Context, Json } from './types.ts'
 import { commitID, type RecoveryStorage } from './asset-import.ts'
 import { parseProjectContent, type ProjectOpen } from './project-content.ts'
 
+import { orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workbench.ts'
+
 export interface EditChanges {
+  workbench?: WorkbenchChange[]
   set_score_source?: { key: string; project_id: string; revision_id: string; song_key: string }
   set_drama_text?: DramaTextEdit
   set_metadata?: { name: string }
@@ -30,8 +33,12 @@ export function hasProjectEditRecovery(context: Readonly<Context>, storage: Reco
 /** Match Go CommitRequest / Changes field order and escaping for exact recovery. */
 export function orderedEdit(request: EditRequest): EditRequest {
   const c = request.changes
-  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_score_source'].includes(k))) fail('保存请求不完整。')
+  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_score_source'].includes(k))) fail('保存请求不完整。')
   const changes: EditChanges = {}
+  if ('workbench' in c) {
+    if (Object.keys(c).length!==1 || !c.workbench) return fail('工作台不能与其他修改同时提交。')
+    changes.workbench = orderWorkbench(c.workbench)
+  }
   if ('set_score_source' in c) {
     const src = c.set_score_source
     if (!src || Object.keys(c).length !== 1 || Object.keys(src).sort().join(',') !== 'key,project_id,revision_id,song_key' ||
@@ -62,7 +69,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
       return { document_type: d.document_type, file_id: d.file_id }
     })
   }
-  if (!changes.set_score_source && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
+  if (!changes.workbench && !changes.set_score_source && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
   const result = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes }
   if (new TextEncoder().encode(JSON.stringify(result)).length > 1024 * 1024) fail('修改超过单次保存大小，请缩短内容。')
   return result
@@ -82,6 +89,10 @@ export function contentChanges(project: ProjectOpen, text: string): EditChanges 
 export async function verifyEditReadback(request: EditRequest, project: ProjectOpen, document: (id: string) => Promise<{ text: string }>, sourceId?:string): Promise<void> {
   if (project.project_id !== request.project_id) fail('保存回读项目不匹配。')
   if (request.changes.set_metadata && project.manifest.name !== request.changes.set_metadata.name) fail('名称保存回读不匹配。')
+  if (request.changes.workbench) {
+    if (project.parent_revision_id!==request.expected_revision_id) fail('项目修订已改变。')
+    verifyWorkbench(project, request.changes.workbench, request.commit_id)
+  }
   const edit = request.changes.set_drama_text
   const source = request.changes.set_score_source
   if (edit || source) {
@@ -165,7 +176,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
         if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' &&
-            (record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
+            (record?.request.changes.workbench || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
           const error = new Error('未查到原提交，可使用相同的提交编号重试。')
           error.name = 'EditNotReceived'
           throw error
@@ -219,6 +230,12 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
   async function clearTerminal() {
     const original = await exact()
     if (working || !['committed', 'conflict', 'failed'].includes(state)) fail('保存结果尚未确认，请恢复原请求。')
+    if (original.request.changes.workbench && state==='committed') {
+      storage.removeItem(key)
+      if (storage.getItem(key)!==null) fail('无法清理已结束记录。')
+      record=undefined;state='unknown'
+      return
+    }
     const archive = key + ':' + original.request.commit_id, raw = JSON.stringify(original), old = storage.getItem(archive)
     if (old !== null && old !== raw) fail('原保存归档不一致。')
     storage.setItem(archive, raw)

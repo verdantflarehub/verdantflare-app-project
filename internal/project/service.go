@@ -7,6 +7,7 @@ import (
 	"github.com/verdantflarehub/verdantflare-app-project/internal/contentcache"
 	"mime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -203,6 +204,33 @@ func (s *Service) createProject(ctx context.Context, p Principal, r CreateReques
 		if err != nil {
 			return Result{}, err
 		}
+		if source := r.SourceWork; source != nil {
+			if _, err = role(ctx, tx, p, source.ProjectID); err != nil {
+				return Result{}, err
+			}
+			m, _, err := revision(ctx, tx, p.OrganizationID, source.ProjectID, source.RevisionID)
+			if err != nil {
+				return Result{}, err
+			}
+			if err = validateSourceWork(m, r); err != nil {
+				return Result{}, err
+			}
+			if m.Category == "music" {
+				board, _ := readWorkbench(m)
+				file := board[source.Object]["selected"]
+				for _, f := range m.Files {
+					if f.ID == file.Value {
+						meta, e := s.content.Metadata(ctx, p, f.Content, Access{ProjectID: source.ProjectID, RevisionID: source.RevisionID})
+						if e != nil {
+							return Result{}, e
+						}
+						if meta.Size <= 0 || !strings.HasPrefix(meta.MIME, "audio/") {
+							return Result{}, ErrInvalid
+						}
+					}
+				}
+			}
+		}
 		diag.reason = "insert_project"
 		if _, e = tx.Exec(ctx, "INSERT INTO studio.projects(project_id,organization_id,owner_id,name,category,creation_space) VALUES($1,$2,$3,$4,$5,$6)", id, p.OrganizationID, p.SubjectID, r.Name, r.Category, space); e != nil {
 			return Result{}, e
@@ -264,6 +292,9 @@ func (s *Service) createProject(ctx context.Context, p Principal, r CreateReques
 	return s.resume(ctx, p, id, r.CommitID)
 }
 func (s *Service) Commit(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
+	if r.Changes != nil && r.Changes.Workbench != nil {
+		return s.commitWithPreparation(ctx, p, r, false, prepareWorkbench(false))
+	}
 	return s.commit(ctx, p, r, false)
 }
 func (s *Service) commit(ctx context.Context, p Principal, r CommitRequest, publication bool) (Result, error) {
@@ -344,6 +375,15 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 		}
 		if err != nil {
 			return Result{}, err
+		}
+		if r.Changes != nil && r.Changes.Workbench != nil && previous.Category == "creative_video" {
+			phase, e := productionPhase(ctx, tx, p.OrganizationID, r.ProjectID, r.ExpectedRevisionID)
+			if e != nil {
+				return Result{}, e
+			}
+			if phase != "" {
+				return Result{}, ErrConflict
+			}
 		}
 		if !publication {
 			plan.DirectorTrace, err = readDirectorBatch(previous, r)
@@ -811,6 +851,12 @@ func (s *Service) Open(ctx context.Context, p Principal, id, selected string) (O
 		return OpenResult{}, e
 	}
 	out := OpenResult{Result: Result{ProjectID: id, RevisionID: selected, ManifestRef: ref, Manifest: m, Invalidated: []string{}}, ParentRevisionID: parent, CreatedAt: created.UTC()}
+	if m.Category == "creative_video" {
+		out.ProductionPhase, e = productionPhase(ctx, s.db, p.OrganizationID, id, selected)
+		if e != nil {
+			return OpenResult{}, e
+		}
+	}
 	if e = s.currentOpenAccess(ctx, p, id, &out); e != nil {
 		return OpenResult{}, e
 	}
@@ -828,16 +874,23 @@ func (s *Service) List(ctx context.Context, p Principal, r ListRequest) (ListRes
 	if r.Limit < 1 || r.Limit > 100 || (r.Cursor != "" && !ValidID(r.Cursor)) || (r.Category != "" && !tokenPattern.MatchString(r.Category)) {
 		return out, ErrInvalid
 	}
-	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role,p.owner_id=$2::uuid,p.lifecycle_version,COALESCE(r.manifest_json->'extensions'->>'studio.production_format','') FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND NOT p.creation_space AND p.deleted=$7 AND (NOT $7 OR CASE WHEN p.category='ai_short_drama' THEN m.role='owner' AND p.owner_id=$2::uuid ELSE $8 AND m.role IN ('owner','editor') END) AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted, lifecycleAdmin(ctx, p))
+	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role,p.owner_id=$2::uuid,p.lifecycle_version,COALESCE(r.manifest_json->'extensions'->>'studio.production_format',''),r.manifest_json->'extensions'->'studio.source_work' FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND NOT p.creation_space AND p.deleted=$7 AND (NOT $7 OR CASE WHEN p.category='ai_short_drama' THEN m.role='owner' AND p.owner_id=$2::uuid ELSE $8 AND m.role IN ('owner','editor') END) AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted, lifecycleAdmin(ctx, p))
 	if e != nil {
 		return out, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item ListItem
+		var sourceWork []byte
 		var member string
-		if e = rows.Scan(&item.ProjectID, &item.HeadRevisionID, &item.Name, &item.Category, &item.Status, &item.CreatedAt, &item.UpdatedAt, &member, &item.IsOwner, &item.LifecycleVersion, &item.ProductionFormat); e != nil {
+		if e = rows.Scan(&item.ProjectID, &item.HeadRevisionID, &item.Name, &item.Category, &item.Status, &item.CreatedAt, &item.UpdatedAt, &member, &item.IsOwner, &item.LifecycleVersion, &item.ProductionFormat, &sourceWork); e != nil {
 			return out, e
+		}
+		if len(sourceWork) > 0 {
+			var ref SourceWork
+			if json.Unmarshal(sourceWork, &ref) == nil && ValidID(ref.ProjectID) && ValidID(ref.RevisionID) && workObject.MatchString(ref.Object) {
+				item.SourceWork = &ref
+			}
 		}
 		item.IsOwner = item.IsOwner && member == "owner"
 		item.CanWrite = !deleted && (member == "owner" || member == "editor")

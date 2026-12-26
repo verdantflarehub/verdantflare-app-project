@@ -34,15 +34,25 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,63}$"
         },
+        "source_work": {
+          "description":"Fixed source object from a finalized script for ai_short_drama or a selected music track for creative_video/mv. Never infers permissions.",
+          "type":"object","additionalProperties":false,
+          "required":["project_id","revision_id","object"],
+          "properties":{
+            "project_id":{"type":"string","format":"uuid"},
+            "revision_id":{"type":"string","format":"uuid"},
+            "object":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}){0,4}$"}
+          }
+        },
         "production_format": {
           "type": "string",
           "enum": [
             "film",
             "short_drama",
             "series",
-            "short_film"
+            "short_film", "original", "adapt", "batch", "polish", "mv", "dance", "ad", "talk", "song", "album", "score", "poster", "art", "photo"
           ],
-          "description": "Only for ai_short_drama. Omission preserves legacy short-drama behavior."
+          "description": "script: original/adapt/batch/polish. ai_short_drama: film/short_drama/series/short_film. creative_video: mv/dance/ad/talk. music: song/album/score. image: poster/art/photo. Omit for legacy categories."
         },
         "entry_path": {
           "type": "string",
@@ -124,7 +134,7 @@
   },
   {
     "name": "project.commit",
-    "description": "Save explicit changes with a fixed commit ID and expected revision.",
+    "description": "Save explicit changes with a fixed commit ID and expected revision. For studio.workbench, draft empty fields or suggest changes with the observed field version. Never replace human edits or reviewed shots.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "title": "ProjectCommitRequest",
@@ -155,6 +165,23 @@
           "additionalProperties": false,
           "required": [],
           "properties": {
+            "workbench": {
+              "description": "Submit alone. Read manifest.extensions[studio.workbench][object][field] first. draft initializes an unset field only. suggest requires base=field.version, reason and impact. A human decides in Studio. reference and selected use project file IDs. No formal shoot or selection is authorized here.",
+              "type": "array", "minItems": 1, "maxItems": 128,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["object", "field", "action", "value"],
+                "properties": {
+                  "object": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}){0,4}$"},
+                  "field": {"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},
+                  "action": {"type":"string","enum":["draft","suggest"]},
+                  "base": {"type":"string","maxLength":36},
+                  "value": {"type":"string","maxLength":1048576},
+                  "reason": {"type":"string","minLength":1,"maxLength":256},
+                  "impact": {"type":"string","minLength":1,"maxLength":256}
+                }
+              }
+            },
             "set_metadata": {
               "type": "object",
               "additionalProperties": false,
@@ -1663,7 +1690,7 @@
   },
   {
     "name": "project.drama_rewrite",
-    "description": "Preview a text revision of one shot, material or delivery description using the configured organization service. Requires edit access. Does not save the proposal. Retry the identical request only with its original operation_id.",
+    "description": "Preview a text revision of one shot, material, delivery description or script (target.key is the workbench draft object) using the configured organization service. Requires edit access. Does not save the proposal. Retry the identical request only with its original operation_id.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1677,7 +1704,8 @@
           "additionalProperties":false,
           "required":["kind","key"],
           "properties":{
-            "kind":{"type":"string","enum":["shot","material","deliverable"]},
+            "kind":{"type":"string","enum":["shot","material","deliverable","script_outline","script_draft","script_polish"]},
+            "excerpt":{"type":"string","minLength":1,"maxLength":131072,"description":"Only script_polish. Exact selection from the current saved body. Only its replacement is returned."},
             "episode":{"type":"string","maxLength":64},
             "scene":{"type":"string","maxLength":64},
             "key":{"type":"string","minLength":1,"maxLength":64}

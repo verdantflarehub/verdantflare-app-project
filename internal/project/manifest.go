@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -190,12 +191,7 @@ func (m Manifest) validate(pending map[string]bool) error {
 	}
 	if raw, ok := m.Extensions[productionFormatKey]; ok {
 		var format string
-		if m.Category != "ai_short_drama" || json.Unmarshal(raw, &format) != nil {
-			return ErrInvalid
-		}
-		switch format {
-		case "film", "short_drama", "series", "short_film":
-		default:
+		if json.Unmarshal(raw, &format) != nil || !slices.Contains(productionFormats[m.Category], format) {
 			return ErrInvalid
 		}
 	}

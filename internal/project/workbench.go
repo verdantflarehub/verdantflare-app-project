@@ -1,0 +1,346 @@
+package project
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+const sourceWorkKey = "studio.source_work"
+
+func validateSourceWork(m Manifest, r CreateRequest) error {
+	source := r.SourceWork
+	if source == nil || !ValidID(source.RevisionID) || source.ProjectID != m.ProjectID || !workObject.MatchString(source.Object) {
+		return ErrInvalid
+	}
+	board, err := readWorkbench(m)
+	if err != nil {
+		return err
+	}
+	row := board[source.Object]
+	switch {
+	case m.Category == "script" && r.Category == "ai_short_drama":
+		if !ValidID(row["prompt"].Version) || !row["final"].Human || row["final"].Value != row["prompt"].Version || strings.TrimSpace(row["prompt"].Value) == "" {
+			return ErrConflict
+		}
+	case m.Category == "music" && r.Category == "creative_video" && r.ProductionFormat == "mv":
+		current := row["selected"]
+		if !current.Human || current.Value == "" {
+			return ErrConflict
+		}
+		for _, f := range m.Files {
+			if f.ID == current.Value && f.Content.Valid() && current.FileVersion == f.Content.VersionID {
+				return nil
+			}
+		}
+		return ErrConflict
+	default:
+		return ErrInvalid
+	}
+	return nil
+}
+
+const workbenchKey = "studio.workbench"
+
+var productionFormats = map[string][]string{
+	"ai_short_drama": {"film", "short_drama", "series", "short_film"},
+	"script":         {"original", "adapt", "batch", "polish"},
+	"creative_video": {"mv", "dance", "ad", "talk"},
+	"music":          {"song", "album", "score"},
+	"image":          {"poster", "art", "photo"},
+}
+var workObject = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}){0,4}$`)
+
+// Base is the field version observed by the author, independently of the
+// project CAS. A draft may only initialize a field that has never been set.
+type WorkbenchChange struct {
+	Object     string  `json:"object"`
+	Field      string  `json:"field"`
+	Action     string  `json:"action"`
+	Base       string  `json:"base,omitempty"`
+	Value      *string `json:"value,omitempty"`
+	Reason     string  `json:"reason,omitempty"`
+	Impact     string  `json:"impact,omitempty"`
+	Suggestion string  `json:"suggestion,omitempty"`
+	SHA256     string  `json:"sha256,omitempty"`
+	TaskID     string  `json:"task_id,omitempty"`
+}
+type workValue struct {
+	Value       string `json:"value"`
+	FileVersion string `json:"file_version,omitempty"`
+}
+type workSuggestion struct {
+	workValue
+	ID     string `json:"id"`
+	Base   string `json:"base"`
+	Reason string `json:"reason"`
+	Impact string `json:"impact"`
+}
+type workField struct {
+	workValue
+	Version     string           `json:"version"`
+	Human       bool             `json:"human"`
+	Suggestions []workSuggestion `json:"suggestions,omitempty"`
+}
+type workbench map[string]map[string]workField
+
+func readWorkbench(m Manifest) (workbench, error) {
+	w := workbench{}
+	if raw, ok := m.Extensions[workbenchKey]; ok && (json.Unmarshal(raw, &w) != nil || w == nil) {
+		return nil, ErrInvalid
+	}
+	return w, nil
+}
+
+func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error {
+	data, err := readWorkbench(previous)
+	if err != nil {
+		return err
+	}
+	files := map[string]string{}
+	for _, f := range next.Files {
+		if !pending[f.ID] {
+			files[f.ID] = f.Content.VersionID
+		}
+	}
+	for _, row := range data {
+		for _, key := range []string{"reference", "selected", "candidate"} {
+			current := row[key]
+			if current.Value != "" && (current.FileVersion == "" || files[current.Value] != current.FileVersion) {
+				return ErrConflict
+			}
+		}
+	}
+	return nil
+}
+
+func pinnedValue(m Manifest, field, value string) (workValue, error) {
+	v := workValue{Value: value}
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) || len(value) > 1<<20 {
+		return v, ErrInvalid
+	}
+	if (field == "reference" || field == "selected" || field == "candidate") && value != "" {
+		for _, f := range m.Files {
+			if f.ID == value && f.Content.Valid() {
+				v.FileVersion = f.Content.VersionID
+				return v, nil
+			}
+		}
+		return v, ErrInvalid
+	}
+	return v, nil
+}
+
+func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) error {
+	if !human && c.Action != "draft" && c.Action != "suggest" {
+		return ErrForbidden
+	}
+	if c.SHA256 != "" || c.TaskID != "" {
+		return ErrInvalid
+	}
+	if c.Base != f.Version {
+		return ErrConflict
+	}
+	if c.Action != "suggest" && (c.Reason != "" || c.Impact != "") {
+		return ErrInvalid
+	}
+	switch c.Action {
+	case "draft", "edit", "suggest":
+		if c.Value == nil || c.Suggestion != "" {
+			return ErrInvalid
+		}
+		v, err := pinnedValue(m, c.Field, *c.Value)
+		if err != nil {
+			return err
+		}
+		if c.Action == "draft" && (f.Version != "" || strings.TrimSpace(v.Value) == "" || c.Field == "selected") {
+			return ErrConflict
+		}
+		if c.Action == "suggest" {
+			if f.Version == "" || !validText(c.Reason) || !validText(c.Impact) || v == f.workValue {
+				return ErrInvalid
+			}
+			// Keep older proposals in history and expose the latest alternatives.
+			if len(f.Suggestions) >= 32 {
+				// Older alternatives remain in their original revisions.
+				f.Suggestions = slices.DeleteFunc(f.Suggestions, func(s workSuggestion) bool { return s.Base != f.Version })
+				if len(f.Suggestions) >= 32 {
+					return ErrConflict
+				}
+			}
+			f.Suggestions = append(f.Suggestions, workSuggestion{v, id, c.Base, c.Reason, c.Impact})
+			return nil
+		}
+		f.workValue = v
+		f.Human = c.Action == "edit"
+	case "keep", "adopt":
+		if c.Value != nil || !ValidID(c.Suggestion) {
+			return ErrInvalid
+		}
+		for i, s := range f.Suggestions {
+			if s.ID != c.Suggestion {
+				continue
+			}
+			if s.Base != f.Version && c.Action == "adopt" {
+				return ErrConflict
+			}
+			if c.Action == "adopt" {
+				v, err := pinnedValue(m, c.Field, s.Value)
+				if err != nil || v != s.workValue {
+					return ErrConflict
+				}
+				f.workValue = v
+			}
+			f.Suggestions = append(f.Suggestions[:i], f.Suggestions[i+1:]...)
+			if s.Base != f.Version {
+				return nil
+			} // Discarding an obsolete suggestion never rebases any other.
+			f.Human = true
+			f.Version = id
+			return nil
+		}
+		return ErrConflict
+	default:
+		return ErrInvalid
+	}
+	f.Version = id
+	return nil
+}
+
+// Film approval binds the original server commit. A general draft save
+// must not replace the head of an active formal production.
+func productionPhase(ctx context.Context, q queryer, org, id, revision string) (string, error) {
+	var phase string
+	err := q.QueryRow(ctx, `SELECT COALESCE((SELECT plan->'film'->>'phase' FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2 AND revision_id=$3 AND state='committed' AND plan ? 'film'),'')`, org, id, revision).Scan(&phase)
+	return phase, err
+}
+
+func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
+	ops := *r.Changes.Workbench
+	if len(ops) != 1 || ops[0].Action != "attach" {
+		return s.commitWithPreparation(ctx, p, r, false, prepareWorkbench(true))
+	}
+	op := ops[0]
+	if op.Value == nil || !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) || !strings.HasPrefix(*op.Value, "vfa1_") || !ValidID(strings.TrimPrefix(*op.Value, "vfa1_")) ||
+		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" {
+		return Result{}, ErrInvalid
+	}
+	if err := writable(ctx, s.db, p, r.ProjectID); err != nil {
+		return Result{}, err
+	}
+	resolver, ok := s.content.(interface {
+		ResolveDeliveryMedia(context.Context, Principal, string, string) (ContentVersion, error)
+	})
+	if !ok {
+		return Result{}, ErrDependency
+	}
+	v, err := resolver.ResolveDeliveryMedia(ctx, p, r.ProjectID, *op.Value)
+	if err != nil {
+		return Result{}, err
+	}
+	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "audio/wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a", "video/mp4": "mp4", "video/webm": "webm"}[v.MIME]
+	if ext == "" || v.SchemaVersion != 2 || !v.ContentRef.Valid() || v.Size <= 0 || v.OrganizationID != p.OrganizationID || v.CreatedBy != p.SubjectID || v.Source.ProjectID != r.ProjectID || "vfa1_"+v.VersionID != *op.Value || v.SHA256 != op.SHA256 {
+		return Result{}, ErrForbidden
+	}
+	generated := op.Field != "reference"
+	if generated {
+		if op.TaskID == "" || v.Source.Kind != "task_output" || v.Source.RunID != op.TaskID && v.Source.TaskID != op.TaskID || v.Source.RunID == "" {
+			return Result{}, ErrForbidden
+		}
+	} else if op.TaskID != "" || v.Source != (Source{Kind: "user_import", ProjectID: r.ProjectID}) {
+		return Result{}, ErrForbidden
+	}
+	return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) {
+		if generated {
+			provider := map[string]string{"music": "music", "image": "image", "creative_video": "video", "ai_short_drama": "video", "video": "video"}[m.Category]
+			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || (provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" })) || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
+				return preparePlan{}, ErrForbidden
+			}
+			run := RunRef{ServiceID: v.Source.ServiceID, RunID: v.Source.RunID}
+			if !slices.Contains(m.RunRefs, run) {
+				m.RunRefs = append(slices.Clone(m.RunRefs), run)
+			}
+		}
+		fileID := ""
+		for _, f := range m.Files {
+			if f.Content == v.ContentRef {
+				fileID = f.ID
+				break
+			}
+		}
+		if fileID == "" {
+			fileID = newID()
+			m.Files = append(slices.Clone(m.Files), File{ID: fileID, Path: "workbench/" + op.Field + "/" + v.VersionID + "." + ext, Role: op.Field, Content: v.ContentRef})
+		}
+		local := op
+		local.Action = "edit"
+		local.Value = &fileID
+		local.SHA256 = ""
+		local.TaskID = ""
+		changes := *req.Changes
+		changes.Workbench = &[]WorkbenchChange{local}
+		req.Changes = &changes
+		return prepareWorkbench(true)(m, req)
+	})
+}
+
+func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, error) {
+	return func(m Manifest, r CommitRequest) (preparePlan, error) {
+		c := r.Changes
+		if c == nil || c.Workbench == nil || len(*c.Workbench) == 0 || len(*c.Workbench) > 128 || *c != (Changes{Workbench: c.Workbench}) || r.Manifest != nil || len(r.Reselected) > 0 {
+			return preparePlan{}, ErrInvalid
+		}
+		if productionFormats[m.Category] == nil && m.Category != "video" {
+			return preparePlan{}, ErrInvalid
+		}
+		w, err := readWorkbench(m)
+		if err != nil {
+			return preparePlan{}, err
+		}
+		seen := map[[2]string]bool{}
+		for _, op := range *c.Workbench {
+			k := [2]string{op.Object, op.Field}
+			if !workObject.MatchString(op.Object) || !tokenPattern.MatchString(op.Field) || seen[k] {
+				return preparePlan{}, ErrInvalid
+			}
+			seen[k] = true
+			if w[op.Object] == nil {
+				w[op.Object] = map[string]workField{}
+			}
+			if op.Field == "final" {
+				prompt := w[op.Object]["prompt"]
+				if !human || op.Action != "edit" || op.Value == nil || *op.Value != prompt.Version || strings.TrimSpace(prompt.Value) == "" || len(*c.Workbench) != 1 || m.Category != "script" {
+					return preparePlan{}, ErrForbidden
+				}
+			}
+			if (op.Field == "generation" || op.Field == "candidate") && (!human || op.Action != "edit") {
+				return preparePlan{}, ErrForbidden
+			}
+			field := w[op.Object][op.Field]
+			if err = field.apply(m, op, r.CommitID, human); err != nil {
+				return preparePlan{}, err
+			}
+			w[op.Object][op.Field] = field
+		}
+		r.Changes = &Changes{}
+		plan, err := changed(m, r)
+		if err != nil {
+			return preparePlan{}, err
+		}
+		if plan.Manifest.Extensions == nil {
+			plan.Manifest.Extensions = map[string]json.RawMessage{}
+		}
+		plan.Manifest.Extensions[workbenchKey], err = json.Marshal(w)
+		if err != nil {
+			return preparePlan{}, ErrInvalid
+		}
+		raw, err := json.Marshal(plan.Manifest)
+		if err != nil || len(raw) > MaxManifestBytes {
+			return preparePlan{}, ErrInvalid
+		}
+		return plan, nil
+	}
+}

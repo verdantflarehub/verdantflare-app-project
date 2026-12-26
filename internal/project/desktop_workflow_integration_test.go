@@ -25,6 +25,14 @@ func TestProductionNavigationMCP(t *testing.T) {
 	testProjectWorkflow(t, "ai_short_drama", "film")
 }
 
+func TestWorkbenchMCP(t *testing.T) {
+	for category, formats := range productionFormats {
+		for _, format := range formats {
+			t.Run(category+"/"+format, func(t *testing.T) { testProjectWorkflow(t, category, format) })
+		}
+	}
+}
+
 func testProjectWorkflow(t *testing.T, category, format string) {
 	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
 	ctx := t.Context()
@@ -97,6 +105,44 @@ func testProjectWorkflow(t *testing.T, category, format string) {
 	call(p, "project.create", create, 200, &replayed)
 	if created.ProjectID == "" || created.ProjectID != replayed.ProjectID || created.RevisionID != replayed.RevisionID || content.writeCount() != writes {
 		t.Fatal("create replay duplicated project or content")
+	}
+	if format != "" {
+		value := "初稿"
+		op := []WorkbenchChange{{Object: "main", Field: "prompt", Action: "draft", Value: &value}}
+		req := CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &op}}
+		var draft Result
+		call(p, "project.commit", req, 200, &draft)
+		call(p, "project.commit", req, 200, &replayed)
+		if draft.RevisionID != replayed.RevisionID {
+			t.Fatal("draft replay")
+		}
+		value = "用户保留"
+		op[0].Base = req.CommitID
+		op[0].Action = "edit"
+		req.ExpectedRevisionID = draft.RevisionID
+		req.CommitID = newID()
+		call(p, "project.commit", req, 403, nil)
+		human := p
+		human.ReviewOrigin = "human_interactive"
+		local, e := s.DashboardEdit(ctx, human, req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		value = "导演建议"
+		op[0].Action = "suggest"
+		op[0].Base = req.CommitID
+		op[0].Reason = "接戏"
+		op[0].Impact = "当前对象"
+		req.CommitID = newID()
+		req.ExpectedRevisionID = local.RevisionID
+		call(p, "project.commit", req, 200, &created)
+		var opened OpenResult
+		call(p, "project.open", OpenRequest{ProjectID: created.ProjectID}, 200, &opened)
+		w, e := readWorkbench(opened.Manifest)
+		f := w["main"]["prompt"]
+		if e != nil || f.Value != "用户保留" || !f.Human || len(f.Suggestions) != 1 || f.Suggestions[0].Value != value {
+			t.Fatal("cross-client readback", e)
+		}
 	}
 	name := "Saved desktop project"
 	commit := CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Metadata: &MetadataChange{Name: &name}}}
@@ -182,7 +228,7 @@ func testProjectWorkflow(t *testing.T, category, format string) {
 	if format == "" {
 		return
 	}
-	if string(latest.Manifest.Extensions[productionFormatKey]) != `"film"` {
+	if string(latest.Manifest.Extensions[productionFormatKey]) != `"`+format+`"` {
 		t.Fatal("format lost after save")
 	}
 	use.Target = "file/" + latest.Manifest.EntryDocumentID

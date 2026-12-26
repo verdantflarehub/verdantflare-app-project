@@ -1,0 +1,466 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useHost } from '../platform/host'
+import { commitID } from '../platform/asset-import'
+import type { Json } from '../platform/types'
+import type { ProjectOpen } from '../platform/project-content'
+import { inputVersions, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
+
+type Model = {
+  promptLimit?: number
+  label: string
+  path: string
+  model: string
+  mode: string
+  revision?: string
+  personalBlockers: string[]
+  aspectRatios: string[]
+  resolutions: string[]
+  qualityProfiles: string[]
+  seconds?: { minimum: number; maximum: number }
+  durations?: number[]
+  maxImages?: number
+  acceptsUpload?: boolean
+  referenceCount: number
+  nativeCandidates?: number
+}
+type Receipt = {
+  versions: string
+  status: string
+  intentId: string
+  taskId?: string
+  revision: string
+  model: string
+  outputs?: { artifactId: string; sha256: string }[]
+}
+const props = defineProps<{
+  project: ProjectOpen
+  object: string
+  medium: string
+  disabled: boolean
+  fields: Record<string, WorkField>
+}>()
+const emit = defineEmits<{ record: [ops: WorkbenchChange[]]; pending: [busy: boolean] }>()
+const { appSDK } = useHost()
+const models = ref<Model[]>([]),
+  selected = ref(0),
+  aspect = ref(''),
+  resolution = ref(''),
+  quality = ref(''),
+  seconds = ref(5)
+const music = computed(() => props.medium === 'music'),
+  video = computed(() => props.medium === 'video')
+const musicBounds = ref<{ min: number; max: number }>()
+const choices = computed(() =>
+  models.value.filter(
+    (m) =>
+      !m.personalBlockers.length &&
+      (video.value
+        ? props.fields.reference?.value
+          ? m.mode !== 'text_to_video' && m.referenceCount === 1
+          : m.mode === 'text_to_video'
+        : !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
+  ),
+)
+const option = computed(() => choices.value[selected.value])
+const message = ref(''),
+  busy = ref(false),
+  unavailable = ref(false),
+  result = ref<Receipt>()
+let active = true
+const abort = new AbortController()
+onBeforeUnmount(() => {
+  active = false
+  abort.abort()
+})
+const category = computed(() => props.project.manifest.category)
+const prompt = computed(() => generationPrompt(category.value, (k) => props.fields[k]?.value || ''))
+const versions = computed(() => inputVersions(category.value, props.fields))
+const stale = computed(() => result.value && result.value.versions !== versions.value)
+const musicLimits = ref<{ style: number; lyrics: number }>()
+const invalid = computed(() => {
+  const ref = props.fields.reference
+  if (ref?.value) {
+    const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
+    if (!file || file.content_ref.version_id !== ref.file_version) return '原参考已变化，请重新选择。'
+    if (music.value || !/[.](jpe?g|png|webp)$/i.test(file.path))
+      return '该参考仅供项目内查看，生成前请切换为支持的图片或不使用参考。'
+  }
+  if (music.value) {
+    if (
+      musicLimits.value &&
+      (prompt.value.length > musicLimits.value.style ||
+        Array.from(props.fields.lyrics?.value || '').length > musicLimits.value.lyrics)
+    )
+      return '歌词或编配超出模型限制。'
+    if (
+      musicBounds.value &&
+      (!Number.isInteger(seconds.value) ||
+        seconds.value < musicBounds.value.min ||
+        seconds.value > musicBounds.value.max)
+    )
+      return '请检查歌曲时长。'
+  } else if (
+    option.value &&
+    Array.from(prompt.value).length > Math.min(5000, option.value.promptLimit || 2000)
+  )
+    return '要求超出模型长度，请缩短后再生成。'
+  if (
+    video.value &&
+    option.value?.seconds &&
+    (!Number.isInteger(seconds.value) ||
+      seconds.value < option.value.seconds.minimum ||
+      seconds.value > option.value.seconds.maximum)
+  )
+    return '请检查视频时长。'
+  return ''
+})
+const ready = computed(
+  () =>
+    !props.disabled &&
+    !busy.value &&
+    !invalid.value &&
+    props.fields.prompt?.value.trim() &&
+    (music.value ? musicBounds.value && props.fields.lyrics?.value.trim() : option.value),
+)
+const outstanding = computed(
+  () =>
+    result.value &&
+    !['busy', 'failed', 'canceled', 'cancelled', 'completed', 'succeeded'].includes(result.value.status),
+)
+const key =
+  'project.generation:' +
+  JSON.stringify([
+    appSDK.context.get().stationId,
+    appSDK.context.get().installationId,
+    appSDK.context.get().organizationId,
+    appSDK.context.get().userId,
+    props.project.project_id,
+    props.object,
+  ])
+const statusNames: Record<string, string> = {
+  busy: '服务繁忙，未受理',
+  accepted: '已受理',
+  processing: '处理中',
+  collecting: '归档中',
+  canceled: '已取消',
+  unknown: '结果待确认',
+  running: '生成中',
+  queued: '排队中',
+  pending: '等待中',
+  succeeded: '已生成',
+  completed: '已生成',
+  failed: '生成失败',
+  cancelled: '已取消',
+}
+watch(option, (m) => {
+  aspect.value = m?.aspectRatios[0] || ''
+  resolution.value = m?.resolutions[0] || ''
+  quality.value = m?.qualityProfiles[0] || ''
+  seconds.value = m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
+})
+watch(
+  () => props.fields.reference?.value,
+  () => {
+    selected.value = 0
+  },
+)
+function call(args: Record<string, unknown>) {
+  return appSDK.capabilities.call(
+    'project.creation',
+    {
+      projectId: props.project.project_id,
+      revisionId: props.project.revision_id,
+      medium: props.medium,
+      object: props.object,
+      ...args,
+    } as Json,
+    { signal: abort.signal },
+  )
+}
+async function load() {
+  unavailable.value = false
+  try {
+    const raw = await call({ action: 'catalog' })
+    if (!active) return
+    if (music.value) {
+      const spec = raw as {
+        style: number
+        lyrics: number
+        accepting: boolean
+        seconds: { min: number; max: number }
+      }
+      if (!spec.accepting) throw Error()
+      musicLimits.value = spec
+      musicBounds.value = spec.seconds
+      seconds.value = Math.min(spec.seconds.max, Math.max(60, spec.seconds.min))
+    } else if (Array.isArray(raw)) models.value = raw as unknown as Model[]
+    else throw Error()
+  } catch {
+    unavailable.value = true
+  }
+}
+onMounted(() => {
+  try {
+    const local = localStorage.getItem(key),
+      stored = props.fields.generation?.value
+    const saved =
+      local &&
+      (!stored ||
+        !['completed', 'succeeded', 'failed', 'canceled', 'cancelled', 'busy'].includes(
+          JSON.parse(local)?.status,
+        ))
+        ? local
+        : stored || local
+    if (saved) {
+      const r = JSON.parse(saved)
+      if (
+        !r ||
+        typeof r.status !== 'string' ||
+        typeof r.model !== 'string' ||
+        typeof r.intentId !== 'string' ||
+        !/^[-0-9a-f]{36}$/.test(r.intentId) ||
+        typeof r.revision !== 'string' ||
+        (r.outputs !== undefined &&
+          (!Array.isArray(r.outputs) ||
+            r.outputs.some(
+              (o: Record<string, unknown>) =>
+                !o || typeof o.artifactId !== 'string' || typeof o.sha256 !== 'string',
+            )))
+      )
+        throw Error()
+      result.value = r
+    }
+  } catch {
+    message.value = '无法读取上次生成记录。'
+  }
+  void load()
+})
+function useOutput(artifactId: string, sha256: string) {
+  if (!result.value?.taskId || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
+  emit('record', [
+    {
+      object: props.object,
+      field: 'candidate',
+      action: 'attach',
+      value: artifactId,
+      sha256,
+      task_id: result.value.taskId,
+      base: props.fields.candidate?.version,
+    },
+  ])
+}
+async function run(submit: boolean) {
+  if (busy.value || props.disabled || (submit && (!ready.value || outstanding.value))) return
+  const previous = result.value
+  const m = option.value
+  if (submit) {
+    const detail = music.value
+      ? 'Music3 · ' + seconds.value + ' 秒'
+      : [m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
+          .filter(Boolean)
+          .join(' · ')
+    if (!window.confirm('提交 ' + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
+    result.value = {
+      versions: versions.value,
+      intentId: commitID(),
+      model: detail,
+      status: 'unknown',
+      revision: props.project.revision_id,
+    }
+  }
+  if (!result.value) return
+  const intentId = result.value.intentId
+  busy.value = true
+  emit('pending', true)
+  message.value = ''
+  try {
+    if (submit) {
+      const original = JSON.stringify(result.value)
+      try {
+        localStorage.setItem(key, original)
+        if (localStorage.getItem(key) !== original) throw Error()
+      } catch {
+        result.value = previous
+        message.value = '无法保存原单，请检查浏览器存储。尚未提交。'
+        return
+      }
+    }
+    const request = submit
+      ? music.value
+        ? {
+            action: 'submit',
+            intentId,
+            lyrics: props.fields.lyrics.value,
+            style: prompt.value,
+            seconds: seconds.value,
+            candidate: 1,
+          }
+        : {
+            action: 'submit',
+            intentId,
+            prompt: prompt.value,
+            model: m.model,
+            path: m.path,
+            revision: m.revision,
+            aspectRatio: aspect.value,
+            ...(resolution.value && m.path !== 'midjourney' ? { resolution: resolution.value } : {}),
+            ...(video.value
+              ? {
+                  durationSeconds: seconds.value,
+                  ...(quality.value ? { qualityProfile: quality.value } : {}),
+                }
+              : {}),
+          }
+      : { action: 'status', intentId }
+    const raw =
+      !submit && music.value && result.value.status === 'completed' && result.value.taskId
+        ? result.value
+        : ((await call(request)) as unknown as Receipt)
+    if (submit && raw?.status === 'not_sent' && raw.intentId === intentId) {
+      result.value = previous
+      message.value = '未提交。请核对当前稿、权限和模型规格后再生成。'
+      const local = localStorage.getItem(key)
+      if (local && JSON.parse(local).intentId === intentId) {
+        if (previous) localStorage.setItem(key, JSON.stringify(previous))
+        else localStorage.removeItem(key)
+      }
+      return
+    }
+    if (!active) return
+    if (
+      !raw?.status ||
+      raw.status === 'idle' ||
+      (raw.intentId && raw.intentId !== intentId) ||
+      (result.value.taskId && result.value.taskId !== raw.taskId)
+    )
+      throw Error()
+    result.value = { ...result.value, status: raw.status, ...(raw.taskId ? { taskId: raw.taskId } : {}) }
+    localStorage.setItem(key, JSON.stringify(result.value))
+    if (['completed', 'succeeded'].includes(raw.status)) {
+      const output = (await call(
+        music.value ? { action: 'result', taskId: raw.taskId } : { action: 'result', intentId },
+      )) as unknown as Receipt & { artifact?: string; sha256?: string }
+      if (!active || output.taskId !== result.value.taskId) throw Error()
+      result.value.outputs =
+        output.artifact && output.sha256
+          ? [{ artifactId: output.artifact, sha256: output.sha256 }]
+          : output.outputs
+      localStorage.setItem(key, JSON.stringify(result.value))
+    }
+    if (
+      !submit &&
+      props.fields.generation?.value &&
+      JSON.parse(props.fields.generation.value).intentId !== intentId
+    ) {
+      message.value = '项目已有更新的任务，本次只查询原单。'
+      return
+    }
+    if (props.fields.generation?.value === JSON.stringify(result.value)) return
+    emit('record', [
+      {
+        action: 'edit',
+        object: props.object,
+        field: 'generation',
+        base: props.fields.generation?.version,
+        value: JSON.stringify(result.value),
+      },
+    ])
+  } catch {
+    message.value = '未能核实任务结果，请先查询原单。'
+  } finally {
+    busy.value = false
+    emit('pending', false)
+  }
+}
+</script>
+<template>
+  <div class="generate">
+    <div v-if="unavailable">
+      当前未获生成权限或服务不可用。<button class="btn" @click="load">重新检查</button>
+    </div>
+    <template v-else-if="music && musicBounds">
+      <label>模型　Music3</label
+      ><label
+        >最长秒数 <input type="number" v-model.number="seconds" :min="musicBounds.min" :max="musicBounds.max"
+      /></label>
+      <small v-if="!fields.lyrics?.value">当前模型需要歌词。</small>
+    </template>
+    <template v-else-if="option">
+      <select aria-label="生成模型" v-model="selected">
+        <option v-for="(m, i) in choices" :key="i" :value="i">{{ m.label }} · {{ m.path }}</option>
+      </select>
+      <select v-model="aspect" aria-label="画幅">
+        <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
+      </select>
+      <select v-if="option.resolutions.length" v-model="resolution" aria-label="分辨率">
+        <option v-for="v in option.resolutions" :key="v">{{ v }}</option>
+      </select>
+      <select v-if="option.qualityProfiles.length" v-model="quality" aria-label="画质">
+        <option v-for="v in option.qualityProfiles" :key="v">{{ v }}</option>
+      </select>
+      <select v-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
+        <option v-for="n in option.durations" :key="n" :value="n">{{ n }} 秒</option>
+      </select>
+      <label v-else-if="option.seconds"
+        >秒数
+        <input
+          type="number"
+          :min="option.seconds.minimum"
+          :max="option.seconds.maximum"
+          v-model.number="seconds"
+      /></label>
+    </template>
+    <small v-else>当前没有匹配参考和规格的可用模型。</small>
+    <small v-if="invalid">{{ invalid }}</small>
+    <button
+      v-if="!unavailable && !outstanding"
+      class="btn primary"
+      :disabled="!ready"
+      data-testid="generate"
+      @click="run(true)"
+    >
+      生成{{ video ? '视频' : music ? '音乐' : '图像' }}
+    </button>
+    <p v-if="result">
+      {{ result.model }} · {{ statusNames[result.status] || result.status }}
+      <button class="btn" :disabled="busy || disabled" data-testid="query-generation" @click="run(false)">
+        查询原单
+      </button>
+    </p>
+    <p v-if="stale">当前稿与生成时不同，旧任务只能作为候选查看。</p>
+    <small v-if="result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
+    <button
+      v-for="(output, i) in result?.outputs"
+      :key="output.artifactId"
+      class="btn"
+      :disabled="
+        disabled ||
+        busy ||
+        !output.artifactId.startsWith('vfa1_') ||
+        fields.candidate?.file_version === output.artifactId.slice(5)
+      "
+      @click="useOutput(output.artifactId, output.sha256)"
+    >
+      查看候选 {{ i + 1 }}
+    </button>
+    <small role="status">{{ message }}</small>
+  </div>
+</template>
+<style scoped>
+.generate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+input {
+  width: 70px;
+  padding: 6px;
+}
+p,
+small {
+  width: 100%;
+  color: var(--muted);
+}
+</style>

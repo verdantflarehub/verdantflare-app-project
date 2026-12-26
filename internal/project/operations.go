@@ -51,14 +51,20 @@ func (p Principal) Valid() bool {
 	return ValidID(p.OrganizationID) && ValidID(p.SubjectID) && ValidID(p.RequestID)
 }
 
+type SourceWork struct {
+	ProjectID  string `json:"project_id"`
+	RevisionID string `json:"revision_id"`
+	Object     string `json:"object"`
+}
 type CreateRequest struct {
-	CommitID         string `json:"commit_id"`
-	Name             string `json:"name"`
-	Category         string `json:"category"`
-	EntryPath        string `json:"entry_path"`
-	EntryText        string `json:"entry_text"`
-	GroupID          string `json:"group_id,omitempty"`
-	ProductionFormat string `json:"production_format,omitempty"`
+	CommitID         string      `json:"commit_id"`
+	Name             string      `json:"name"`
+	Category         string      `json:"category"`
+	EntryPath        string      `json:"entry_path"`
+	EntryText        string      `json:"entry_text"`
+	GroupID          string      `json:"group_id,omitempty"`
+	ProductionFormat string      `json:"production_format,omitempty"`
+	SourceWork       *SourceWork `json:"source_work,omitempty"`
 }
 type MetadataChange struct {
 	Name            *string `json:"name,omitempty"`
@@ -77,13 +83,14 @@ type FileUpdate struct {
 	MIME    string      `json:"mime,omitempty"`
 }
 type Changes struct {
-	Metadata        *MetadataChange   `json:"set_metadata,omitempty"`
-	UpsertFiles     *[]FileUpdate     `json:"upsert_files,omitempty"`
-	RemoveFileIDs   *[]string         `json:"remove_file_ids,omitempty"`
-	Selections      *[]Selection      `json:"set_selections,omitempty"`
-	AssetRefs       *[]AssetRef       `json:"set_asset_refs,omitempty"`
-	RunRefs         *[]RunRef         `json:"set_run_refs,omitempty"`
-	DomainDocuments *[]DomainDocument `json:"set_domain_documents,omitempty"`
+	Workbench       *[]WorkbenchChange `json:"workbench,omitempty"`
+	Metadata        *MetadataChange    `json:"set_metadata,omitempty"`
+	UpsertFiles     *[]FileUpdate      `json:"upsert_files,omitempty"`
+	RemoveFileIDs   *[]string          `json:"remove_file_ids,omitempty"`
+	Selections      *[]Selection       `json:"set_selections,omitempty"`
+	AssetRefs       *[]AssetRef        `json:"set_asset_refs,omitempty"`
+	RunRefs         *[]RunRef          `json:"set_run_refs,omitempty"`
+	DomainDocuments *[]DomainDocument  `json:"set_domain_documents,omitempty"`
 }
 type CommitRequest struct {
 	ProjectID          string    `json:"project_id"`
@@ -101,7 +108,8 @@ type Result struct {
 	Invalidated []string   `json:"invalidated_selections"`
 }
 type OpenResult struct {
-	AccessSources []AccessSource `json:"access_sources,omitempty"`
+	ProductionPhase string         `json:"production_phase,omitempty"`
+	AccessSources   []AccessSource `json:"access_sources,omitempty"`
 	Result
 	HeadRevisionID   string    `json:"head_revision_id"`
 	ParentRevisionID string    `json:"parent_revision_id"`
@@ -126,18 +134,19 @@ type ListRequest struct {
 	Limit                 int    `json:"limit,omitempty"`
 }
 type ListItem struct {
-	ProductionFormat string    `json:"production_format,omitempty"`
-	IsOwner          bool      `json:"is_owner"`
-	ProjectID        string    `json:"project_id"`
-	HeadRevisionID   string    `json:"head_revision_id"`
-	Name             string    `json:"name"`
-	Category         string    `json:"category"`
-	Status           string    `json:"status"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
-	CanWrite         bool      `json:"can_write"`
-	CanDelete        bool      `json:"can_delete"`
-	LifecycleVersion int64     `json:"lifecycle_version"`
+	SourceWork       *SourceWork `json:"source_work,omitempty"`
+	ProductionFormat string      `json:"production_format,omitempty"`
+	IsOwner          bool        `json:"is_owner"`
+	ProjectID        string      `json:"project_id"`
+	HeadRevisionID   string      `json:"head_revision_id"`
+	Name             string      `json:"name"`
+	Category         string      `json:"category"`
+	Status           string      `json:"status"`
+	CreatedAt        time.Time   `json:"created_at"`
+	UpdatedAt        time.Time   `json:"updated_at"`
+	CanWrite         bool        `json:"can_write"`
+	CanDelete        bool        `json:"can_delete"`
+	LifecycleVersion int64       `json:"lifecycle_version"`
 }
 type CreationGroup struct {
 	ID   string `json:"group_id"`

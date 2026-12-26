@@ -1,0 +1,168 @@
+//go:build integration
+
+package project
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestWorkbenchMedia(t *testing.T) {
+	f, content, _, restart := setupPublicationIntegration(t)
+	s := restart()
+	ctx := t.Context()
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	wire := newEntryWire(t, s)
+	var project Result
+	if status, e := wire.call(p, "project.create", CreateRequest{CommitID: newID(), Name: "图像", Category: "image", ProductionFormat: "poster", EntryPath: "brief.md", EntryText: "图片"}, true, &project); e != nil || status != 200 {
+		t.Fatal(status, e)
+	}
+	ref := ContentRef{newID(), newID(), newID()}
+	media := "vfa1_" + ref.VersionID
+	v := ContentVersion{SchemaVersion: 2, ContentRef: ref, Size: 120, MIME: "image/png", OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, SHA256: strings.Repeat("a", 64), Source: Source{ProjectID: project.ProjectID, Kind: "user_import"}}
+	op := []WorkbenchChange{{Object: "main", Field: "reference", Action: "attach", Value: &media, SHA256: v.SHA256}}
+	r := CommitRequest{ProjectID: project.ProjectID, ExpectedRevisionID: project.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &op}}
+	other := v
+	other.CreatedBy = newID()
+	content.versions[ref] = other
+	if _, err := s.DashboardEdit(ctx, p, r); !errors.Is(err, ErrForbidden) {
+		t.Fatal("wrong owner", err)
+	}
+	content.versions[ref] = v
+	if _, err := s.Commit(ctx, p, r); !errors.Is(err, ErrForbidden) {
+		t.Fatal("machine attached", err)
+	}
+	saved, err := s.DashboardEdit(ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, e := restart().DashboardEdit(ctx, p, r); e != nil || replay.RevisionID != saved.RevisionID {
+		t.Fatal("replay", e)
+	}
+	w, _ := readWorkbench(saved.Manifest)
+	if len(saved.Manifest.Files) != 2 || w["main"]["reference"].FileVersion != ref.VersionID {
+		t.Fatal("reference missing")
+	}
+	ref.VersionID = newID()
+	media = "vfa1_" + ref.VersionID
+	v.ContentRef = ref
+	v.Source.Kind = "task_output"
+	v.Source.ServiceID = "image"
+	v.Source.RunID = "imgtask-1234567890123456"
+	content.versions[ref] = v
+	op[0].Field = "selected"
+	op[0].TaskID = "other"
+	r.ExpectedRevisionID = saved.RevisionID
+	r.CommitID = newID()
+	if _, e := s.DashboardEdit(ctx, p, r); !errors.Is(e, ErrForbidden) {
+		t.Fatal("different task", e)
+	}
+	op[0].TaskID = v.Source.RunID
+	adopted, err := s.DashboardEdit(ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ = readWorkbench(adopted.Manifest)
+	if len(adopted.Manifest.Files) != 3 || len(adopted.Manifest.RunRefs) != 1 || w["main"]["selected"].FileVersion != ref.VersionID {
+		t.Fatal("lost task or selected file")
+	}
+}
+
+func TestWorkbenchScriptPreviewMCP(t *testing.T) {
+	f, _, _, restart := setupPublicationIntegration(t)
+	s := restart()
+	p := f.principal
+	calls := 0
+	s.rewriter = &textRewriter{org: p.OrganizationID, model: "test", endpoint: "https://example.invalid/v1", client: &http.Client{Transport: rewriteTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		input, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(input), "故事大纲") || strings.Contains(string(input), "另一稿的台词") {
+			t.Fatal("scope")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"试写结果"}}]}`))}, nil
+	})}}
+	wire := newEntryWire(t, s)
+	call := func(tool string, args, out any, want int) {
+		t.Helper()
+		p.RequestID = newID()
+		status, err := wire.call(p, "project."+tool, args, true, out)
+		if status != want || err != nil {
+			t.Fatal(tool, status, err)
+		}
+	}
+	var created, saved Result
+	call("create", CreateRequest{CommitID: newID(), Name: "试写", Category: "script", ProductionFormat: "batch", EntryPath: "brief.md", EntryText: "文字"}, &created, 200)
+	a, b, c := "故事大纲", "第二稿", "另一稿的台词"
+	ops := []WorkbenchChange{{Object: "main", Field: "outline", Action: "draft", Value: &a}, {Object: "draft/two", Field: "title", Action: "draft", Value: &b}, {Object: "draft/three", Field: "prompt", Action: "draft", Value: &c}}
+	call("commit", CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}, &saved, 200)
+	req := rewriteRequest{ProjectID: saved.ProjectID, Revision: saved.RevisionID, Operation: newID(), Instruction: "写第一场"}
+	req.Target.Kind = "script_draft"
+	req.Target.Key = "draft/two"
+	var preview struct{ Text string }
+	call("drama_rewrite", req, &preview, 200)
+	if preview.Text != "试写结果" || calls != 1 {
+		t.Fatal("missing preview")
+	}
+	var opened OpenResult
+	call("open", OpenRequest{ProjectID: created.ProjectID}, &opened, 200)
+	if opened.RevisionID != saved.RevisionID {
+		t.Fatal("preview mutated draft")
+	}
+	req.Revision = created.RevisionID
+	call("drama_rewrite", req, nil, 409)
+	if calls != 1 {
+		t.Fatal("stale model request")
+	}
+}
+
+func TestWorkbenchFinalHandoffMCP(t *testing.T) {
+	f, _, _, restart := setupPublicationIntegration(t)
+	s := restart()
+	p := f.principal
+	wire := newEntryWire(t, s)
+	call := func(name string, args, out any) {
+		t.Helper()
+		p.RequestID = newID()
+		if status, e := wire.call(p, "project."+name, args, true, out); e != nil || status != 200 {
+			t.Fatal(name, status, e)
+		}
+	}
+	var script Result
+	call("create", CreateRequest{CommitID: newID(), Name: "独立稿", Category: "script", ProductionFormat: "original", EntryPath: "review.md", EntryText: "故事"}, &script)
+	text := "正文第一版"
+	ops := []WorkbenchChange{{Object: "main", Action: "draft", Field: "prompt", Value: &text}}
+	draft := CommitRequest{ProjectID: script.ProjectID, ExpectedRevisionID: script.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}
+	call("commit", draft, &script)
+	ops = []WorkbenchChange{{Object: "main", Action: "edit", Field: "final", Value: &draft.CommitID}}
+	approval := CommitRequest{ProjectID: script.ProjectID, ExpectedRevisionID: script.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}
+	if _, err := s.DashboardEdit(t.Context(), p, approval); !errors.Is(err, ErrForbidden) {
+		t.Fatal("human origin required", err)
+	}
+	p.ReviewOrigin = "human_interactive"
+	final, err := s.DashboardEdit(t.Context(), p, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := SourceWork{ProjectID: script.ProjectID, RevisionID: final.RevisionID, Object: "main"}
+	create := CreateRequest{CommitID: newID(), Category: "ai_short_drama", Name: "影视项目", EntryPath: "review.md", EntryText: "试拍", ProductionFormat: "film", SourceWork: &source}
+	var film, replay Result
+	call("create", create, &film)
+	call("create", create, &replay)
+	if film.ProjectID != replay.ProjectID || film.RevisionID != replay.RevisionID {
+		t.Fatal("duplicate handoff")
+	}
+	var page struct {
+		Items []ListItem `json:"items"`
+	}
+	call("list", ListRequest{Category: "ai_short_drama", Limit: 100}, &page)
+	for _, item := range page.Items {
+		if item.ProjectID == film.ProjectID && item.SourceWork != nil && *item.SourceWork == source {
+			return
+		}
+	}
+	t.Fatal("fixed source missing on list")
+}

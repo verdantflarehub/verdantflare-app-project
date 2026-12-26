@@ -133,6 +133,21 @@ func validProjectNavigation(schema int, route string, children *[]navigationChil
 	if schema != 2 || route != "" || children == nil || (len(*children) != 4 && len(*children) != 5) {
 		return false
 	}
+	if len(*children) == 5 && (*children)[0].EntryID == "script" {
+		current := []navigationChild{
+			{"script", "剧本创作", "/script", "project-read", 0},
+			{"ai_short_drama", "影视剧制作", "/ai_short_drama", "project-read", 1},
+			{"video", "创意视频", "/video", "project-read", 2},
+			{"music", "音乐制作", "/music", "project-read", 3},
+			{"image", "图像创作", "/image", "project-read", 4},
+		}
+		for i, child := range *children {
+			if child != current[i] {
+				return false
+			}
+		}
+		return true
+	}
 	expected := []navigationChild{
 		{"character", "角色设计", "/projects?category=character", "project-read", 0},
 		{"music", "音乐制作", "/projects?category=music", "project-read", 1},
