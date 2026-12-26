@@ -116,22 +116,26 @@ func filmPlan(old Manifest, req CommitRequest, st filmState, document contentObj
 		data := filmJSON(v)
 		files = append(files, FileUpdate{Path: root + name, Role: role, Text: &data, MIME: mime})
 	}
+	visible := st
+	if strings.HasPrefix(st.Shot.Frame.Artifact, "vfa1_") {
+		visible.Shot.Frame.Ref = ContentRef{}
+	}
 	switch st.Phase {
 	case "planned":
 		files = st.Sequence.files()
 	case "cut":
 		return planFilmCut(old, req, st, document, docID)
 	case "preview":
-		text("Shot.yaml", "script", st.Shot, "text/plain")
-		text("preview.json", "review", st, "application/json")
+		text("Shot.yaml", "script", visible.Shot, "text/plain")
+		text("preview.json", "review", visible, "application/json")
 		files = append(files, FileUpdate{Path: root + "start.png", Role: "reference", Content: &st.Shot.Frame.Ref})
 	case "approved":
-		text("approval.json", "review", st, "application/json")
+		text("approval.json", "review", visible, "application/json")
 	case "submitted", "failed":
-		text(st.Phase+".json", "review", st, "application/json")
+		text(st.Phase+".json", "review", visible, "application/json")
 	case "archived":
 		files = append(files, FileUpdate{Path: root + "take.mp4", Role: "video", Content: st.Media})
-		text("receipt.json", "review", st, "application/json")
+		text("receipt.json", "review", visible, "application/json")
 	default:
 		return preparePlan{}, ErrInvalid
 	}

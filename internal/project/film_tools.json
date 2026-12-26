@@ -75,7 +75,7 @@
   },
   {
     "name": "project.production_apply",
-    "description": "自然景物 24fps。导演多镜先 sequence 登记 2–3 镜共 360 帧，逐镜收齐再 cut 选段硬切。每镜 rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。cut 会在服务端导出候审片。",
+    "description": "自然景物 24fps。首图契约 fixed_frame_v1，frame 只传 image_task_id、artifact_id 和 sha256。导演多镜先 sequence 登记 2–3 镜共 360 帧，逐镜收齐再 cut 选段硬切。每镜 rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。cut 会在服务端导出候审片。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -267,55 +267,16 @@
                   "minLength": 1,
                   "maxLength": 800
                 },
-                "content_ref": {
-                  "type": "object",
-                  "properties": {
-                    "store_id": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 800
-                    },
-                    "artifact_id": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 800
-                    },
-                    "version_id": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 800
-                    }
-                  },
-                  "required": [
-                    "store_id",
-                    "artifact_id",
-                    "version_id"
-                  ],
-                  "additionalProperties": false
-                },
                 "sha256": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 800
-                },
-                "import_id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 800
+                  "pattern": "^[a-f0-9]{64}$"
                 },
                 "artifact_id": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 800
+                  "pattern": "^vfa1_[a-f0-9-]{36}$"
                 }
               },
-              "required": [
-                "image_task_id",
-                "content_ref",
-                "sha256",
-                "import_id",
-                "artifact_id"
-              ],
+              "required": ["image_task_id", "sha256", "artifact_id"],
               "additionalProperties": false
             },
             "composition": {

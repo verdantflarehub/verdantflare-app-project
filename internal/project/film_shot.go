@@ -13,9 +13,9 @@ import (
 
 type filmFrame struct {
 	Image    string     `json:"image_task_id"`
-	Ref      ContentRef `json:"content_ref"`
+	Ref      ContentRef `json:"content_ref,omitzero"`
 	Hash     string     `json:"sha256"`
-	Import   string     `json:"import_id"`
+	Import   string     `json:"import_id,omitempty"`
 	Artifact string     `json:"artifact_id"`
 }
 type filmBeat struct {
@@ -120,7 +120,9 @@ func naturePrompt(s filmShot) (string, error) {
 }
 func compileNature(project, draft string, s filmShot) (map[string]any, error) {
 	f := s.Frame
-	if !f.Ref.Valid() || !filmSHA.MatchString(f.Hash) || !filmKey.MatchString(f.Image) || !filmKey.MatchString(f.Import) || !filmKey.MatchString(f.Artifact) || !strings.HasPrefix(f.Import, "imp_") || !strings.HasPrefix(f.Artifact, "art_") {
+	legacy := filmKey.MatchString(f.Import) && filmKey.MatchString(f.Artifact) && strings.HasPrefix(f.Import, "imp_") && strings.HasPrefix(f.Artifact, "art_")
+	fixed := f.Import == "" && f.Artifact == "vfa1_"+f.Ref.VersionID
+	if !f.Ref.Valid() || !filmSHA.MatchString(f.Hash) || !filmKey.MatchString(f.Image) || (!legacy && !fixed) {
 		return nil, ErrInvalid
 	}
 	if s.Check == nil || !s.Check.Compatible || !validText(s.Check.State) || hasAny(s.Check.State, "首帧冲突", "首图冲突", "不相容", "起势不符", "无法起步", "未过审") {
@@ -271,7 +273,32 @@ func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, k
 	if cur.Revision != op.Expected {
 		return nil, ErrConflict
 	}
-	st, e := makeFilm(p, key, op, cur.State)
+	// Resolve only after replay. Preserve the submitted operation for its commit
+	// digest and put the verified coordinates only in the internal snapshot.
+	bound := op
+	if op.Action == "draft" && op.Shot != nil && strings.HasPrefix(op.Shot.Frame.Artifact, "vfa1_") {
+		shot := *op.Shot
+		f := &shot.Frame
+		if f.Ref != (ContentRef{}) || f.Import != "" || !ValidID(strings.TrimPrefix(f.Artifact, "vfa1_")) {
+			return nil, ErrInvalid
+		}
+		resolver, ok := s.content.(interface {
+			ResolveDeliveryMedia(context.Context, Principal, string, string) (ContentVersion, error)
+		})
+		if !ok {
+			return nil, ErrDependency
+		}
+		v, err := resolver.ResolveDeliveryMedia(ctx, p, op.Project, f.Artifact)
+		if err != nil {
+			return nil, err
+		}
+		if !v.ContentRef.Valid() || "vfa1_"+v.VersionID != f.Artifact || v.OrganizationID != p.OrganizationID || v.SHA256 != f.Hash {
+			return nil, ErrForbidden
+		}
+		f.Ref = v.ContentRef
+		bound.Shot = &shot
+	}
+	st, e := makeFilm(p, key, bound, cur.State)
 	if e != nil {
 		return nil, e
 	}
@@ -291,4 +318,43 @@ func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, k
 		}
 	}
 	return s.saveFilm(ctx, p, op.Project, op.Expected, op.Operation, op, st)
+}
+
+// The authenticated production_resolve endpoint retains the approved snapshot.
+func publicFilmResponse(data json.RawMessage) json.RawMessage {
+	var body map[string]any
+	if json.Unmarshal(data, &body) != nil {
+		return data
+	}
+	state, _ := body["production"].(map[string]any)
+	if state == nil {
+		return data
+	}
+	shot, _ := state["shot"].(map[string]any)
+	frame, _ := shot["frame"].(map[string]any)
+	if frame != nil {
+		ref, _ := frame["content_ref"].(map[string]any)
+		version, _ := ref["version_id"].(string)
+		delete(frame, "content_ref")
+		delete(frame, "import_id")
+		delete(frame, "artifact_id")
+		if ValidID(version) {
+			frame["artifact_id"] = "vfa1_" + version
+		}
+		request, _ := state["request"].(map[string]any)
+		if request != nil {
+			delete(request, "references")
+			if ValidID(version) {
+				request["references"] = map[string]any{"images": []any{map[string]any{"artifact_id": frame["artifact_id"], "purpose": "first frame"}}}
+			}
+		}
+	}
+	if media, ok := state["media"].(map[string]any); ok {
+		delete(state, "media")
+		if version, _ := media["version_id"].(string); ValidID(version) {
+			state["artifact_id"] = "vfa1_" + version
+		}
+	}
+	out, _ := json.Marshal(body)
+	return out
 }

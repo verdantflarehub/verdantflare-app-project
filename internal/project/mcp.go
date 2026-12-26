@@ -121,6 +121,15 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 				quoteFailure(w, request, 400, "unsupported_parameter", field)
 				return
 			}
+			if name == "project.production_apply" && values["action"] == "draft" {
+				shot, _ := values["shot"].(map[string]any)
+				frame, _ := shot["frame"].(map[string]any)
+				id, _ := frame["artifact_id"].(string)
+				if len(frame) != 3 || frame["image_task_id"] == nil || frame["sha256"] == nil || !strings.HasPrefix(id, "vfa1_") || !ValidID(id[5:]) {
+					mcprpc.Reject(w, r, request, 400, -32602, "Fixed image version required")
+					return
+				}
+			}
 			if name == "project.budget" {
 				s.quoteProject(w, r, p, request, quotes, values)
 				return
@@ -137,6 +146,9 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 				mcprpc.Reject(w, r, request, 503, -32603, "Service response unavailable")
 				return
 			}
+			if out.status < 400 && (name == "project.production_apply" || name == "project.production_read") {
+				data = publicFilmResponse(data)
+			}
 			// Preserve the business HTTP status from the internal handler. The
 			// structured MCP result remains available to callers, while the
 			// aggregate gateway can keep authentication, conflict and dependency
@@ -145,7 +157,7 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(out.status)
 			}
-			mcprpc.Result(w, request, map[string]any{"content": []map[string]string{{"type": "text", "text": out.body.String()}}, "structuredContent": data, "isError": out.status >= 400})
+			mcprpc.Result(w, request, map[string]any{"content": []map[string]string{{"type": "text", "text": string(data)}}, "structuredContent": data, "isError": out.status >= 400})
 		default:
 			mcprpc.Reject(w, r, request, 404, -32601, "Method not found")
 		}

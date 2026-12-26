@@ -62,6 +62,10 @@ func TestFilmProofHTTP(t *testing.T) {
 	shot.Frame, shot.Check = fixture.Shot.Frame, fixture.Shot.Check
 	f := shot.Frame
 	content.versions[f.Ref] = ContentVersion{ContentRef: f.Ref, OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, MIME: "image/png", SHA256: f.Hash, Size: 64, Source: Source{ProjectID: op.Project, Kind: "task_output", ServiceID: "image", RunID: f.Image}}
+	call("production_apply", op, nil, 400)
+	shot.Frame.Artifact = "vfa1_" + f.Ref.VersionID
+	shot.Frame.Ref = ContentRef{}
+	shot.Frame.Import = ""
 	call("production_apply", op, nil, 409)
 	op.Receipt = rehearsal.Receipt
 	shot.Beats[1].Action = "她先松手，钥匙落地。"
@@ -75,7 +79,7 @@ func TestFilmProofHTTP(t *testing.T) {
 	}
 	var draft filmResult
 	call("production_apply", op, &draft, 200)
-	if draft.State == nil || draft.State.Phase != "preview" || strings.Contains(filmJSON(draft), op.Receipt) {
+	if draft.State == nil || draft.State.Shot.Frame.Artifact != "vfa1_"+f.Ref.VersionID || draft.State.Shot.Frame.Ref.Valid() || draft.State.Phase != "preview" || strings.Contains(filmJSON(draft), op.Receipt) {
 		t.Fatal("bad public preview")
 	}
 	saved, err := s.Open(ctx, p, op.Project, draft.Revision)
