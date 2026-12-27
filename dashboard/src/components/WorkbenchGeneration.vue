@@ -84,7 +84,8 @@ const invalid = computed(() => {
   if (ref?.value) {
     const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
     if (!file || file.content_ref.version_id !== ref.file_version) return '原参考已变化，请重新选择。'
-    if (music.value || !/[.](jpe?g|png|webp)$/i.test(file.path))
+    if (music.value) return 'Music3 仅使用歌词和编配。生成前请在「参考资料」中选择「不使用参考」，原件仍保留在项目中。'
+    if (!/[.](jpe?g|png|webp)$/i.test(file.path))
       return '该参考仅供项目内查看，生成前请切换为支持的图片或不使用参考。'
   }
   if (music.value) {

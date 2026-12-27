@@ -646,3 +646,31 @@ test('a pending model catalog cannot report no models or offer submission', asyn
   assert.match(other.html(), /当前镜头不能直接生成/)
   assert.doesNotMatch(other.html(), /正在读取可用模型|data-testid="generate"/)
 })
+
+test('Music3 distinguishes project references from generation inputs and checks their pinned version first', async (t) => {
+  const calls = []
+  const ui = renderer({ capability: async (_, args) => {
+    calls.push(args.action)
+    return { accepting: true, style: 1000, lyrics: 1000, seconds: { min: 10, max: 120 } }
+  } })
+  const files = [{ file_id: id(4), path: 'reference.wav', content_ref: { version_id: id(5) } }]
+  const project = { project_id: id(1), revision_id: id(2), manifest: { category: 'music', files } }
+  for (const version of [id(5), id(6), '']) {
+    const fields = {
+      prompt: { value: '编配', version: id(3) },
+      lyrics: { value: '测试', version: id(7) },
+      ...(version ? { reference: { value: id(4), file_version: version, version: id(8) } } : {}),
+    }
+    const view = await ui.mount('components/WorkbenchGeneration.vue', {
+      project, medium: 'music', object: 'main', fields, disabled: false,
+    })
+    t.after(() => view.unmount())
+    const html = view.html()
+    assert.doesNotMatch(html, /支持的图片/)
+    assert.equal(html.includes('原参考已变化'), version === id(6))
+    assert.equal(html.includes('不使用参考'), version === id(5))
+    assert.match(html, /data-testid="generate"/)
+    assert.equal(/<button[^>]*disabled="true"[^>]*data-testid="generate"/.test(html), !!version, html)
+  }
+  assert.deepEqual(calls, ['catalog', 'catalog', 'catalog'])
+})
