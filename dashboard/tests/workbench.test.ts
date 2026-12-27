@@ -804,3 +804,50 @@ test('a denied director plan may only hand off the saved request and shows no fa
   assert.doesNotMatch(view.html(),/保存本次安排|请导演建议分工/)
   assert.deepEqual(calls,['catalog','plan'])
 })
+
+test('video modes on the same model and channel stay distinct through confirmation, submission and reload', async (t) => {
+  const prev = globalThis.window, storage = globalThis.localStorage, values = new Map()
+  const confirmations = [], requests = [], receipts = []
+  globalThis.localStorage = {
+    getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k),
+  }
+  globalThis.window = { localStorage, confirm: text => { confirmations.push(text); return confirmations.length > 1 } }
+  t.after(() => { globalThis.window = prev; globalThis.localStorage = storage })
+  const ui = renderer({ capability: async (_, req) => {
+    if (req.action === 'catalog') return ['text_to_video','image_to_video','reference_to_video'].map((mode, i) => ({
+      label: '同名', model: 'same', path: 'channel', mode, revision: id(i + 10), referenceCount: i ? 1 : 0,
+      personalBlockers: [], aspectRatios: ['16:9'], resolutions: [], qualityProfiles: [], durations: [5],
+    }))
+    requests.push(req)
+    return { status: 'queued', taskId: 'example' }
+  } })
+  const files = [{ file_id: id(4), path: 'reference.png', content_ref: { version_id: id(5) } }]
+  const props = {
+    project: { project_id: id(1), revision_id: id(2), manifest: { category: 'creative_video', files } },
+    object: 'main', medium: 'video', disabled: false, onRecord: ([op]) => receipts.push(op),
+    fields: { prompt: { value: '试拍', version: id(3) } },
+  }
+  const mount = () => ui.mount('components/WorkbenchGeneration.vue', props)
+  const plain = await mount()
+  assert.match(plain.html(), /文生视频 · 同名 · channel/)
+  assert.doesNotMatch(plain.html(), /图生视频|参考生视频/)
+  plain.unmount()
+  props.fields.reference = { value: id(4), file_version: id(5), version: id(8) }
+  const ref = await mount()
+  assert.doesNotMatch(ref.html(), /文生视频/)
+  assert.match(ref.html(), /图生视频 · 同名 · channel/)
+  assert.match(ref.html(), /参考生视频 · 同名 · channel/)
+  await ref.click('generate')
+  assert.match(confirmations[0], /图生视频 · 同名 · channel/)
+  assert.equal(requests.length, 0)
+  await ref.fill('generation-model', 1)
+  await ref.click('generate')
+  assert.match(confirmations[1], /参考生视频 · 同名 · channel/)
+  assert.deepEqual(requests.map(r => r.revision), [id(12)])
+  assert.equal(JSON.parse(receipts[0].value).model, '参考生视频 · 同名 · channel · 16:9 · 5 秒')
+  ref.unmount()
+  props.fields.generation = { value: receipts[0].value, version: id(20) }
+  const again = await mount()
+  t.after(() => again.unmount())
+  assert.match(again.html(), /参考生视频 · 同名 · channel · 16:9 · 5 秒/)
+})

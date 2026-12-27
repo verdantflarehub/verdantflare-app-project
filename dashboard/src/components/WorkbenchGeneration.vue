@@ -63,6 +63,15 @@ const choices = computed(() =>
         : !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
   ),
 )
+function modelLabel(m: Model) {
+  const mode = video.value && videoModes.get(m.mode)
+  return [mode, m.label, m.path].filter(Boolean).join(' · ')
+}
+const videoModes = new Map([
+  ['text_to_video', '文生视频'],
+  ['image_to_video', '图生视频'],
+  ['reference_to_video', '参考生视频'],
+])
 const option = computed(() => choices.value[selected.value])
 const message = ref(''),
   busy = ref(false),
@@ -302,7 +311,7 @@ async function run(submit: boolean) {
   if (submit) {
     const detail = music.value
       ? 'Music3 · ' + seconds.value + ' 秒'
-      : [m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
+      : [video.value ? modelLabel(m) : m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
           .filter(Boolean)
           .join(' · ')
     if (!window.confirm('提交 ' + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
@@ -447,7 +456,7 @@ async function run(submit: boolean) {
     </template>
     <template v-else-if="option">
       <select data-testid="generation-model" aria-label="生成模型" v-model="selected">
-        <option v-for="(m, i) in choices" :key="i" :value="i">{{ m.label }} · {{ m.path }}</option>
+        <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
       <select data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
@@ -513,6 +522,9 @@ async function run(submit: boolean) {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+select {
+  max-width: 100%;
 }
 input {
   width: 70px;
