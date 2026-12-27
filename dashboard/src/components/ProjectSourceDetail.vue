@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { ProjectReader, readerError } from '../platform/project-reader'
 import { projectSourceRoute, type ProjectSource } from '../platform/project-source'
 import { useHost } from '../platform/host'
-import { musicSourceEntry } from '../platform/music-production'
+import MusicFixedSource from './MusicFixedSource.vue'
 import ProjectMedia from './ProjectMedia.vue'
 
 const props = defineProps<{ reader: ProjectReader; source: ProjectSource }>()
@@ -14,14 +14,13 @@ const target = computed(() => projectSourceRoute(props.reader.project!, props.so
 let generation = 0, alive = true, hidden = false
 function clear() { generation++; sourceReader.value?.dispose(); sourceReader.value = undefined; busy.value = false }
 async function load() {
-  clear(); error.value = ''; if (hidden || !alive) return
+  clear(); error.value = ''; if (hidden || !alive || props.source.musicInput) return
   const token = generation, source = props.source, next = new ProjectReader(source.project_id, source.revision_id)
   busy.value = true; sourceReader.value = next
   try {
     await next.load()
     if (next.project?.manifest.category !== source.category) throw Error('来源项目类型与固定引用不一致。')
-    if (source.musicInput) musicSourceEntry(next.content?.music, source.musicInput)
-    else if (source.category === 'music' && !next.content?.music?.songs.some(s => s.key === source.sourceItem)) throw Error('来源固定修订没有这首歌曲。')
+    if (source.category === 'music' && !next.content?.music?.songs.some(s => s.key === source.sourceItem)) throw Error('来源固定修订没有这首歌曲。')
   } catch (cause) {
     next.dispose()
     if (alive && token === generation) { sourceReader.value = undefined; error.value = readerError(cause) }
@@ -37,9 +36,10 @@ onBeforeUnmount(() => { alive = false; clear(); stop() })
 </script>
 
 <template>
-  <section class="panel"><h2>{{ source.name }}</h2><dl><dt>来源类型</dt><dd>{{ source.category === 'music' ? '音乐' : '角色' }}项目固定修订</dd><dt>用途</dt><dd>{{ source.purpose }}</dd><dt>来源项目</dt><dd>{{ source.project_id }}</dd><dt>固定修订</dt><dd>{{ source.revision_id }}</dd><template v-if="source.sourceItem"><dt>固定业务对象</dt><dd>{{ source.sourceItem }}</dd></template></dl>
+  <section class="panel"><h2>{{ source.name }}</h2><dl><dt>来源类型</dt><dd>{{ source.category === 'music' ? '音乐' : '角色' }}项目固定修订</dd><dt>用途</dt><dd>{{ source.purpose }}</dd><template v-if="!source.musicInput"><dt>来源项目</dt><dd>{{ source.project_id }}</dd><dt>固定修订</dt><dd>{{ source.revision_id }}</dd><template v-if="source.sourceItem"><dt>固定业务对象</dt><dd>{{ source.sourceItem }}</dd></template></template></dl>
     <ProjectMedia v-if="source.preview_file_id" :reader="reader" :file-id="source.preview_file_id" kind="image" :label="source.name" />
-    <p v-if="busy" class="muted" role="status">正在核对来源固定修订…</p>
+    <MusicFixedSource v-if="source.musicInput" :source="source.musicInput" />
+    <p v-else-if="busy" class="muted" role="status">正在核对来源固定修订…</p>
     <div v-else-if="error" role="alert"><p>来源不可访问</p><p class="muted">{{ error }}</p><button class="btn" @click="load">重试来源读取</button></div>
     <template v-else-if="sourceReader?.project">
       <ProjectMedia v-if="!source.preview_file_id && source.sourceReferenceFileIds?.length" :reader="sourceReader" :file-id="source.sourceReferenceFileIds[0]" kind="image" :label="source.name" />

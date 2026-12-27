@@ -92,3 +92,66 @@ test('rejected versions stay in history but disappear from current listening and
   assert.match(empty, /暂无可试听版本/); assert.doesNotMatch(empty, /历史成果|尚未登记制作版本|Archived candidate/)
   assert.equal(detail.production!.versions.length, 2)
 })
+
+for (const entry of ['MusicFixedSource', 'ProjectSourceDetail']) {
+  test(entry + ' keeps a historical song on the source revision, then clears on denied reopen', async t => {
+    const f = fixture(), ui = renderer()
+    const source = { project_id: id(1), revision_id: id(2), kind: 'song', item_key: 'song', version_key: 'demo1', file_id: null }
+    const opened = []
+    let denied = false
+    const Reader = ui.module('platform/project-reader.ts').ProjectReader
+    Reader.prototype.load = async function () {
+      opened.push([this.projectID, this.revisionID])
+      if (denied) throw Error('来源不可访问')
+      this.project = { ...f.project, head_revision_id: id(8) }
+      this.content = f.parse()
+    }
+    const props = entry === 'MusicFixedSource' ? { source } : {
+      reader: { project: { ...f.project, project_id: id(6) } },
+      source: { ...source, category: 'music', key: 'ref', name: '片尾', purpose: '音乐来源', musicInput: source },
+    }
+    const view = await ui.mount('components/' + entry + '.vue', props)
+    t.after(() => view.unmount())
+    assert.deepEqual(opened, [[id(1), id(2)]])
+    assert.match(view.html(), /Demo 第一版/)
+    assert.match(view.html(), /demo.wav/)
+    assert.match(view.html(), /播放音频/)
+    assert.doesNotMatch(view.html(), /查看固定来源|打开来源详情|选用当前版本/)
+    ui.lifecycle('hidden')
+    await view.settle()
+    assert.doesNotMatch(view.html(), /播放音频|第一首|demo.wav/)
+    denied = true
+    ui.lifecycle('active')
+    await view.settle()
+    assert.match(view.html(), /重试/)
+    assert.doesNotMatch(view.html(), /播放音频|第一首|demo.wav/)
+    assert.deepEqual(opened, [[id(1), id(2)], [id(1), id(2)]])
+  })
+}
+
+test('fixed music sources never use model output as a sample or substitute for an archived version', async t => {
+  const f = fixture(), ui = renderer()
+  const model = { ...f.v, kind: 'model', key: 'voice1', label: '演唱样例' }
+  const song = f.parse().music!.songs[0]
+  const source = { project_id: id(1), revision_id: id(2), kind: 'model', item_key: 'voice', version_key: 'voice1', file_id: null }
+  ui.module('platform/project-reader.ts').ProjectReader.prototype.load = async function () {
+    this.project = f.project
+    this.content = { music: { voice: { models: [{ ...song, key: 'voice', production: { versions: [model] } }] } } }
+  }
+  const view = await ui.mount('components/MusicFixedSource.vue', { source })
+  t.after(() => view.unmount())
+  assert.match(view.html(), /未登记可试听/)
+  assert.doesNotMatch(view.html(), /播放音频/)
+  const sample = { ...f.project.manifest.files[0], file_id: id(30), path: 'sample.wav' }
+  f.project.manifest.files.push(sample)
+  model.file_refs.push({ file_id: sample.file_id, content_ref: sample.content_ref, purpose: 'sample' })
+  ui.lifecycle('active')
+  await view.settle()
+  assert.equal(view.html().match(/播放音频/g)?.length, 1)
+  assert.match(view.html(), /sample.wav/)
+  model.review.state = 'rejected'
+  ui.lifecycle('active')
+  await view.settle()
+  assert.match(view.html(), /此版本已归档/)
+  assert.doesNotMatch(view.html(), /播放音频|下载原件|sample.wav/)
+})
