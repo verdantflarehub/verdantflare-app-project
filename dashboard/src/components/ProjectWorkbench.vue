@@ -34,6 +34,7 @@ import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
 import ScriptWriting from './ScriptWriting.vue'
+import WorkbenchContinuity from './WorkbenchContinuity.vue'
 import WorkbenchGeneration from './WorkbenchGeneration.vue'
 
 const props = defineProps<{
@@ -659,6 +660,13 @@ async function upload(event: Event, song = false) {
     uploader.dispose()
   }
 }
+function prepareRetake(advice?: string) {
+  if (!writer.value || skill.value !== '检查前后镜' || busy.value || generating.value || recovery.value) return
+  if (advice && !dirty.value && !fields.value.retake && !Object.hasOwn(changes.value, 'retake')) {
+    edit('retake', advice)
+  }
+  skill.value = '补拍这一镜'
+}
 const shotScope = computed(() =>
   ['检查前后镜', '补拍这一镜'].includes(skill.value)
     ? shotContext(props.reader.content, current.value, project.value, data.value)
@@ -1095,15 +1103,17 @@ function exportText() {
                 <button class="btn" :disabled="dirty || !read(requestField).trim()" @click="copyHandoff">
                   复制委托
                 </button>
-                <button
-                  v-if="skill === '检查前后镜'"
-                  data-testid="prepare-retake"
-                  class="btn"
-                  :disabled="dirty"
-                  @click="skill = '补拍这一镜'"
-                >
-                  准备补拍
-                </button></template
+                <WorkbenchContinuity
+                  v-if="skill === '检查前后镜' && writer"
+                  :key="JSON.stringify([project.project_id, project.revision_id, current.key])"
+                  :project="project.project_id"
+                  :revision="project.revision_id"
+                  :position="current.position"
+                  :disabled="busy || generating || !!recovery"
+                  :has-retake="!!fields.retake || dirty"
+                  @prepare="prepareRetake"
+                  @denied="emit('denied')"
+                /></template
               >
             </div>
             <template v-else>

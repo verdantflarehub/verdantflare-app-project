@@ -29,7 +29,7 @@ export interface WorkItem {
   waiting_run?: RunRef
   target_kind?: string
   target_key?: string
-  opinion?: { note: string }
+  opinion?: { note: string; generation?: string }
 }
 export type WorkPage = { project_id?:string;head_revision_id?:string; items: WorkItem[]; next_cursor?: string }
 export async function readProduction(fetch: (cursor: string) => Promise<WorkPage>, expected?: {project:string;revision:string}) {
