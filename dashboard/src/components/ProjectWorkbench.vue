@@ -721,7 +721,7 @@ function selectVersion() {
   void save()
 }
 function savePlan() {
-  if (planBase.value !== project.value.revision_id || dirty.value || generating.value || !plan.value) return
+  if (allowPlanCopy.value || planBase.value !== project.value.revision_id || dirty.value || generating.value || !plan.value) return
   edit('plan', plan.value)
   if (dirty.value) void save()
 }
@@ -914,7 +914,19 @@ watch([() => current.value.key, skill, () => project.value.revision_id], () => {
   plan.value = ''
   allowPlanCopy.value = false
 })
+const stageNames: Record<string, string> = {
+  story: '剧本', board: '分镜', frame: '关键帧', shoot: '拍摄', review: '审看', consult: '工艺咨询',
+}
 const roleNames: Record<string, string> = {
+  'craft-acting': '表演工艺专家',
+  'craft-camera': '摄影工艺专家',
+  'craft-character': '角色造型工艺专家',
+  'craft-dialogue': '叙事工艺专家',
+  'craft-editing': '剪辑工艺专家',
+  'craft-lighting': '光影工艺专家',
+  'craft-sound': '声音工艺专家',
+  'craft-stage': '舞台工艺专家',
+  'craft-music': '音乐工艺专家',
   'director-film': '电影总导演',
   'director-commercial': '广告总导演',
   'director-mv': '音乐 MV 导演',
@@ -962,21 +974,26 @@ async function requestPlan() {
       medium: 'video',
       object: key,
       action: 'plan',
-    })) as { director: string; tasks: { question: string; role: string; stage: string }[] }
+    })) as { director: string; tasks: { question: string; role: string; stage: string; routine?: boolean }[] }
     if (!alive || skill.value !== '导演安排' || current.value.key !== key || revision !== project.value.revision_id) return
-    planBase.value = revision
-    plan.value = result.tasks.length
-      ? [
-          roleNames[result.director] || result.director,
-          ...result.tasks.map((t, i) => i + 1 + ' · ' + (roleNames[t.role] || t.role) + '　' + t.question),
-        ].join('\n')
-      : ''
-    note.value = result.tasks.length ? '分工建议，尚未派发。' : '没有匹配的分工建议，请补充本次要求。'
+    const proposed = result.tasks.some(t => !t.routine)
+    const lines = result.tasks.map((t, i) => {
+      const stage = stageNames[t.stage] || t.stage
+      const role = roleNames[t.role] || t.role
+      return [i + 1, t.routine && '例行检查', stage, role].filter(Boolean).join(' · ') + '　' + t.question
+    })
+    planBase.value = proposed ? revision : ''
+    plan.value = lines.length ? [roleNames[result.director] || result.director, ...lines].join('\n') : ''
+    allowPlanCopy.value = !proposed
+    note.value = proposed ? '分工建议，尚未派发。'
+      : lines.length ? '仅返回例行检查，原安排不变。' : '没有匹配的分工建议，请补充本次要求。'
   } catch (error) {
     if (!alive || skill.value !== '导演安排' || current.value.key !== key || revision !== project.value.revision_id) return
     const hint = creationAccessHint(error)
-    allowPlanCopy.value = !!error && typeof error === 'object' && 'code' in error && error.code === 'CAPABILITY_DENIED'
-    note.value = hint || '未取得导演分工，请核对服务与要求。原稿已保留。'
+    const tooLong = error instanceof Error && error.message === 'SCOPE_TOO_LARGE'
+    allowPlanCopy.value = tooLong || (!!error && typeof error === 'object' && 'code' in error && error.code === 'CAPABILITY_DENIED')
+    note.value = tooLong ? '本次要求或已确认的拍摄内容超过分工建议的 240 字限制。原稿已保留，未发送。'
+      : hint || '未取得导演分工，请核对服务与要求。原稿已保留。'
   } finally {
     generating.value = false
   }
@@ -1413,7 +1430,7 @@ function exportText() {
                 </template>
                 <p v-if="plan" class="copy">{{ plan }}</p>
                 <button
-                  v-if="plan && planBase === project.revision_id"
+                  v-if="plan && !allowPlanCopy && planBase === project.revision_id"
                   class="btn"
                   :disabled="generating || dirty"
                   @click="savePlan"

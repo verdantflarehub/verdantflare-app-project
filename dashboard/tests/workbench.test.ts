@@ -887,3 +887,69 @@ test('Music3 validates the saved song separately from an unfinished arrangement'
   t.after(() => long.unmount())
   assert.match(long.html(), /编配说明过长.*12 字以内/)
 })
+
+test('plans keep the original production stages and distinguish routine checks from assigned work', async t => {
+  const previous = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = previous })
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { category: 'creative_video', files: [], domain_documents: [], extensions: {
+      'studio.workbench': { main: {
+        requirement: { human: true, version: id(9), value: '安排接绳这镜' },
+        plan: { human: true, version: id(8), value: '原安排仍保留' },
+      } },
+    } },
+  }
+  const check = { role: 'crew-shot', stage: 'shoot', question: '核对接点', routine: true }
+  const tasks = [
+    { role: 'craft-camera', stage: 'consult', question: '机位取舍' },
+    { role: 'crew-lighting', stage: 'frame', question: '保住灯芯亮部' },
+    check,
+  ]
+  let response = tasks
+  const before = JSON.stringify(project)
+  const ui = renderer({ capability: async (_, args) => {
+    if (args.action === 'catalog') return []
+    assert.equal(args.action, 'plan')
+    return { director: 'director-film', tasks: response }
+  } })
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { reader: { project }, page: 'desk', focus: 'main', link: () => '/projects' }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  await view.fill('choose-skill', '导演安排')
+  await view.click('director-plan')
+  assert.match(view.html(), /工艺咨询 · 摄影工艺专家.*机位取舍.*关键帧 · 光影设计专员.*保住灯芯亮部.*例行检查 · 拍摄 · 单镜制作专员/s)
+  assert.match(view.html(), /保存本次安排/)
+  response = [check]
+  await view.click('director-plan')
+  assert.match(view.html(), /核对接点/)
+  assert.match(view.html(), /复制委托/)
+  assert.match(view.html(), /原安排仍保留/)
+  assert.doesNotMatch(view.html(), /保存本次安排|机位取舍|保住灯芯亮部/)
+  assert.equal(JSON.stringify(project), before)
+})
+
+test('overlong director input keeps the saved brief available for handoff only', async t => {
+  const previous = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = previous })
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { category: 'creative_video', files: [], domain_documents: [], extensions: {
+      'studio.workbench': { main: { requirement: { human: true, version: id(9), value: '保留风灯' } } },
+    } },
+  }
+  const ui = renderer({ capability: async (_, args) => {
+    if (args.action === 'catalog') return []
+    throw Error('SCOPE_TOO_LARGE')
+  } })
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { reader: { project }, page: 'desk', focus: 'main', link: () => '/projects' }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  await view.fill('choose-skill', '导演安排')
+  await view.click('director-plan')
+  assert.match(view.html(), /240/)
+  assert.match(view.html(), /复制委托/)
+  assert.doesNotMatch(view.html(), /保存本次安排|核对应用中心/)
+})
