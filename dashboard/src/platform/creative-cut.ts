@@ -230,7 +230,7 @@ export function fixedReplayAudio(
     file.content_ref.artifact_id !== ref.artifact_id ||
     file.content_ref.version_id !== ref.version_id
   )
-    throw Error('配乐与此版剪辑记录的原件不一致。')
+    throw Error('音源与登记的原件不一致。')
   return file.file_id
 }
 

@@ -8,6 +8,7 @@ import ShotOrder from '../ShotOrder.vue'
 import { workbench } from '../../platform/workbench'
 import { shootingList, takeTitles } from '../../platform/shot-order'
 import ProjectMedia from '../ProjectMedia.vue'
+import CreativeMusicMaterial from './CreativeMusicMaterial.vue'
 import CreativeVideoEditor from './CreativeVideoEditor.vue'
 import CreativePlanningEditor from './CreativePlanningEditor.vue'
 import CreativeExport from './CreativeExport.vue'
@@ -65,7 +66,7 @@ const emit = defineEmits<{ saved: [revision: string] }>()
       <section><h2>物料与授权</h2>
       <UnassignedSources :reader="reader" :to="link({tab:'references'})"/>
         <MaterialSource v-if="work.music_source?.kind==='world_asset'" :direct="work.music_source" label="配乐" />
-        <RouterLink v-else-if="work.music_source?.kind==='project_file'" :to="{path:route.path,query:{project:work.music_source.project_id,revision:work.music_source.revision_id,tab:'songs'}}">打开来源音乐项目</RouterLink>
+        <CreativeMusicMaterial v-else-if="work.music_source?.kind==='project_file'" :owner="reader.project!" :source="work.music_source" />
         <p v-for="(right,index) in work.rights" :key="right.key">授权材料 {{index+1}} · {{stateLabel(right.status)}}</p>
         <RouterLink :to="link({tab:'files'})">查看原始素材</RouterLink>
       </section>

@@ -595,3 +595,37 @@ test('music follows the cut timeline, independently of the source in-points and 
   ])
     await assert.rejects(checkReplayMusic(p, source, [{ ...right, ...change }]), /许可/)
 })
+
+for (const local of [false, true]) {
+  test('shooting materials read only the pinned ' + (local ? 'film import' : 'song') + ' and clear stale audio', async t => {
+    const reader = reorderedFilm()
+    const project = local ? reader.project.project_id : id(30)
+    const file = { ...media(32), path: '拍点.wav' }
+    const source = { kind: 'project_file', project_id: project, revision_id: id(31), file_id: file.file_id, content_ref: file.content_ref }
+    Object.assign(reader.content.creative_video, { music_source: source, rights: [] })
+    const ui = renderer(), opened: string[][] = []
+    let replaced = false
+    ui.module('platform/project-reader.ts').ProjectReader.prototype.load = async function () {
+      opened.push([this.projectID, this.revisionID])
+      this.project = { project_id: project, revision_id: id(31), head_revision_id: id(90),
+        manifest: { name: '原项目', category: local ? 'creative_video' : 'music',
+          files: [replaced ? { ...file, content_ref: { ...file.content_ref, version_id: id(88) } } : file] } }
+    }
+    const view = await ui.mount(filmPage, { reader, tab: 'cast' })
+    t.after(() => view.unmount())
+    assert.deepEqual(opened, [[project, id(31)]])
+    assert.match(view.html(), local ? /本片导入/ : /音乐项目/)
+    assert.match(view.html(), /拍点.wav/)
+    assert.match(view.html(), /播放音频/)
+    assert.doesNotMatch(view.html(), /打开来源音乐项目|tab=songs/)
+    ui.lifecycle('hidden')
+    await view.settle()
+    assert.doesNotMatch(view.html(), /播放音频|拍点.wav|原项目/)
+    replaced = true
+    ui.lifecycle('active')
+    await view.settle()
+    assert.match(view.html(), /重试/)
+    assert.doesNotMatch(view.html(), /播放音频|拍点.wav|原项目/)
+    assert.deepEqual(opened, [[project, id(31)], [project, id(31)]])
+  })
+}
