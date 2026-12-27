@@ -320,6 +320,21 @@ func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, k
 	return s.saveFilm(ctx, p, op.Project, op.Expected, op.Operation, op, st)
 }
 
+func publicFilmArtifact(item map[string]any, field string) string {
+	ref, _ := item[field].(map[string]any)
+	store, _ := ref["store_id"].(string)
+	artifact, _ := ref["artifact_id"].(string)
+	version, _ := ref["version_id"].(string)
+	delete(item, field)
+	delete(item, "artifact_id")
+	if !(ContentRef{StoreID: store, ArtifactID: artifact, VersionID: version}).Valid() {
+		return ""
+	}
+	id := "vfa1_" + version
+	item["artifact_id"] = id
+	return id
+}
+
 // The authenticated production_resolve endpoint retains the approved snapshot.
 func publicFilmResponse(data json.RawMessage) json.RawMessage {
 	var body map[string]any
@@ -332,29 +347,21 @@ func publicFilmResponse(data json.RawMessage) json.RawMessage {
 	}
 	shot, _ := state["shot"].(map[string]any)
 	frame, _ := shot["frame"].(map[string]any)
-	if frame != nil {
-		ref, _ := frame["content_ref"].(map[string]any)
-		version, _ := ref["version_id"].(string)
-		delete(frame, "content_ref")
-		delete(frame, "import_id")
-		delete(frame, "artifact_id")
-		if ValidID(version) {
-			frame["artifact_id"] = "vfa1_" + version
-		}
-		request, _ := state["request"].(map[string]any)
-		if request != nil {
-			delete(request, "references")
-			if ValidID(version) {
-				request["references"] = map[string]any{"images": []any{map[string]any{"artifact_id": frame["artifact_id"], "purpose": "first frame"}}}
-			}
-		}
+	delete(frame, "import_id")
+	first := publicFilmArtifact(frame, "content_ref")
+	request, _ := state["request"].(map[string]any)
+	delete(request, "references")
+	if request != nil && first != "" {
+		request["references"] = map[string]any{"images": []any{map[string]any{"artifact_id": first, "purpose": "first frame"}}}
 	}
-	if media, ok := state["media"].(map[string]any); ok {
-		delete(state, "media")
-		if version, _ := media["version_id"].(string); ValidID(version) {
-			state["artifact_id"] = "vfa1_" + version
-		}
+	publicFilmArtifact(state, "media")
+	takes, _ := state["takes"].([]any)
+	for _, item := range takes {
+		take, _ := item.(map[string]any)
+		publicFilmArtifact(take, "content_ref")
 	}
+	cut, _ := state["cut"].(map[string]any)
+	publicFilmArtifact(cut, "content_ref")
 	out, _ := json.Marshal(body)
 	return out
 }

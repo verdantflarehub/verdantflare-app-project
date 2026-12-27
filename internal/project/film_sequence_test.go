@@ -12,6 +12,26 @@ import (
 	"testing"
 )
 
+func TestPublicFilmUnfinishedCut(t *testing.T) {
+	ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+	state := &filmState{
+		Media:   &ref,
+		Takes:   []filmTake{{Ref: ContentRef{VersionID: newID()}}},
+		Cut:     &filmCut{ID: newID()},
+		Request: map[string]any{"references": map[string]any{"import_id": newID()}},
+	}
+	raw, err := json.Marshal(filmResult{State: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := publicFilmResponse(raw)
+	if bytes.Count(public, []byte(`"artifact_id"`)) != 1 || !bytes.Contains(public, []byte("vfa1_"+ref.VersionID)) ||
+		bytes.Contains(public, []byte(state.Takes[0].Ref.VersionID)) || bytes.Contains(public, []byte(`"references"`)) ||
+		!bytes.Contains(public, []byte(state.Cut.ID)) {
+		t.Fatal("incomplete media must not inherit an ID or retain old references")
+	}
+}
+
 // Use the real shot checks, document schema and edit references. Only the
 // storage writes and Video receipts are substituted by in-memory fixtures.
 func TestFilmSequence(t *testing.T) {
@@ -149,6 +169,33 @@ func TestFilmSequence(t *testing.T) {
 			}
 			if err = creativeNewEditTakes(cr, nil); err != nil {
 				t.Fatal(err)
+			}
+			raw, err := json.Marshal(filmResult{Project: op.Project, Revision: op.Expected, State: prior})
+			if err != nil {
+				t.Fatal(err)
+			}
+			public := publicFilmResponse(raw)
+			if bytes.Contains(public, []byte(`"content_ref"`)) || bytes.Contains(public, []byte(`"store_id"`)) {
+				t.Fatal("internal media reference in public production")
+			}
+			var result struct {
+				Production struct {
+					Takes []map[string]any
+					Cut   map[string]any
+				}
+			}
+			if json.Unmarshal(public, &result) != nil || len(result.Production.Takes) != len(prior.Takes) {
+				t.Fatal("missing public takes")
+			}
+			for i, take := range prior.Takes {
+				got := result.Production.Takes[i]
+				if got["artifact_id"] != "vfa1_"+take.Ref.VersionID || got["file_id"] != take.File || got["take_key"] != take.Key || got["shot_id"] != take.Shot {
+					t.Fatalf("wrong public take %d", i)
+				}
+			}
+			cut := result.Production.Cut
+			if cut["artifact_id"] != "vfa1_"+prior.Cut.Output.VersionID || cut["file_id"] != prior.Cut.File || cut["timeline_file_id"] != prior.Cut.Timeline {
+				t.Fatal("wrong public cut")
 			}
 			if _, e := makeFilm(p, "test", op, prior); e == nil {
 				t.Fatal("reopened finished cut")
