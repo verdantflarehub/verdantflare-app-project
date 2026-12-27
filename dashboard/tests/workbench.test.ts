@@ -4,6 +4,7 @@ import {
   generationPrompt,
   inputVersions,
   replaceSelection,
+  shotContext,
   orderWorkbench,
   verifyWorkbench,
   workbench,
@@ -500,4 +501,124 @@ test('SH003 keeps the current take but cannot adopt or directly select an obsole
   delete row.retake
   delete row.generation.candidate_inputs
   await check(true)
+})
+
+test('drama panorama offers the actual storyboard, character and stage progress without an extra overview', async (t) => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prev })
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { name: '渡口', category: 'ai_short_drama', files: [], domain_documents: [],
+      extensions: { 'studio.production_format': 'film' } },
+  }
+  const links = (tab, pos = {}) => '/' + [tab, pos.view].filter(Boolean).join('/')
+  const ui = renderer({ read: async () => ({ items: [] }) })
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { page: 'panorama', focus: '', reader: { project }, link: links }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  const html = view.html()
+  assert.match(html, /href="\/character"/)
+  for (const path of ['/production/boards','/production','/production/quality','/production/editing','/delivery'])
+    assert.ok(html.includes('href="' + path + '"'), path)
+  assert.match(html, /分镜设计/)
+  assert.doesNotMatch(html, /分集进度/)
+})
+
+test('switching between storyboards, shooting and quality preserves episode, scene and shot', async () => {
+  const html = await renderer().render('components/drama/DramaStageNav.vue', {
+    location: { projectId: id(1), tab: 'production', view: 'boards', episode: 'e2', scene: 's3', shot: 'SH003', query: {} },
+  })
+  for (const stage of ['boards','shots','quality'])
+    assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'),stage)
+  assert.doesNotMatch(html, /editing\/e2/)
+})
+
+test('VF skill mode retains the model and settings and cannot send a direct generation', async (t) => {
+  const prev = globalThis.window, storage = globalThis.localStorage
+  const values = new Map()
+  globalThis.localStorage = {getItem: k => values.get(k), setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k)}
+  globalThis.window = { localStorage, confirm: () => true }
+  t.after(() => { globalThis.window = prev; globalThis.localStorage = storage })
+  let catalogs = 0
+  const sent = []
+  const ui = renderer({ capability: async (_, args) => {
+    if (args.action === 'catalog') {
+      catalogs++
+      return ['one','two'].map(model => ({
+        label: model, model, path: model, mode: 'text_to_video', personalBlockers: [],
+        aspectRatios: ['16:9','9:16'], resolutions: ['720p','1080p'], qualityProfiles: [], durations: [5,10],
+      }))
+    }
+    sent.push(args)
+    return { status: 'not_sent', intentId: args.intentId }
+  }})
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { category: 'creative_video', files: [], domain_documents: [],
+      extensions: { 'studio.workbench': { main: { prompt: { value: '雨后', version: id(3), human: true } } } } },
+  }
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { reader: { project }, page: 'desk', focus: 'main', link: () => '/projects' }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  await view.fill('generation-model', 1)
+  await view.fill('generation-aspect', '9:16')
+  await view.fill('generation-resolution', '1080p')
+  await view.fill('generation-duration', 10)
+  await view.fill('choose-skill','检查前后镜')
+  await view.click('generate')
+  assert.equal(sent.length, 0)
+  await view.fill('choose-skill','')
+  assert.equal(catalogs, 1)
+  await view.click('generate')
+  assert.equal(sent.length, 1)
+  assert.deepEqual([sent[0].model,sent[0].aspectRatio,sent[0].resolution,sent[0].durationSeconds],['two','9:16','1080p',10])
+})
+
+test('continuity uses only fixed originals in the same scene and flags missing or replaced media', () => {
+  const project = { manifest: { files: [
+    { file_id: id(3), path: '开场.mp4', content_ref: { version_id: id(8) } },
+    { file_id: id(4), path: '转身.mp4', content_ref: { version_id: id(9) } },
+  ] } }
+  const current = { key: 'shot/E2/S1/SH003', position: { episode: 'E2', scene: 'S1', shot: 'SH003' } }
+  const content = { ai_short_drama: { episodes: [
+    { key: 'E1', scenes: [{key:'S1', shots:[{key:'SH003'}, {key:'SH099'}]}] },
+    { key: 'E2', scenes: [{key:'S1', shots:[
+      {key:'SH002', selected_result_file_id:id(3)}, {key:'SH003', selected_result_file_id:id(4)}, {key:'SH004'},
+    ]}] },
+  ] } }
+  const scope = shotContext(content, current, project, {})
+  assert.match(scope, /本镜 SH003 · 转身.mp4/)
+  assert.match(scope, /仅对照 SH002 · 开场.mp4/)
+  assert.match(scope, /仅对照 SH004 · 待补选原片/)
+  assert.doesNotMatch(scope, /SH099/)
+  const changed = { [current.key]: { selected: { human:true, value:id(4), file_version:id(7) } } }
+  assert.match(shotContext(content, current, project, changed), /本镜 SH003 · 待补选原片/)
+  assert.match(shotContext(null, current, project, {}), /尚无可核对的相邻镜顺序/)
+})
+
+test('director plan shows the existing roles and leaves dispatch and saving to the user', async (t) => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prev })
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { category: 'creative_video', files: [], domain_documents: [],
+      extensions: { 'studio.workbench': { main: { requirement: { value: '保留原走位', human: true, version: id(3) } } } } },
+  }
+  const calls = []
+  const ui = renderer({ capability: async (_, args) => {
+    calls.push(args.action)
+    if (args.action === 'catalog') return []
+    return { director: 'director-dance', tasks: ['crew-storyboard', 'crew-movement', 'crew-shot'].map(role => ({ role, question: '分工要求' })) }
+  } })
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { reader: { project }, page: 'desk', focus: 'main', link: () => '/projects' }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  await view.fill('choose-skill','导演安排')
+  assert.deepEqual(calls, ['catalog'])
+  await view.click('director-plan')
+  assert.deepEqual(calls, ['catalog', 'plan'])
+  for (const name of ['舞蹈总导演', '分镜与关键帧设计专员', '运镜设计专员', '单镜制作专员', '尚未派发']) assert.ok(view.html().includes(name), name)
+  assert.doesNotMatch(view.html(), /crew-shot/)
 })

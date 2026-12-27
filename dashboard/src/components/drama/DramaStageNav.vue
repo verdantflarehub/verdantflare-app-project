@@ -36,6 +36,10 @@ function path(key:string,tab=key) {
   if (key==='bio') { view.tab='script';view.kind='character' }
   if (['boards','quality','editing'].includes(key)) { view.tab='production';view.view=key }
   if (tab==='music' || groups.materials.some(([id])=>id===tab)) view.kind=tab
+  if (['boards', 'shoot', 'quality'].includes(key) && props.location.tab === 'production') {
+    const { episode, scene, shot } = props.location
+    Object.assign(view, { episode, scene, shot })
+  }
   return dramaHref(view)
 }
 </script>

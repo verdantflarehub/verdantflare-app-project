@@ -199,11 +199,11 @@ onBeforeUnmount(()=>{ ++sequence })
     </div>
     <div v-if="matrix.count" class="matrix">
       <table aria-label="制作阶段与专员">
-        <thead><tr><th>阶段 · {{matrix.count}} 项</th><th v-for="role in matrix.roles" :key="role">{{role}}</th></tr></thead>
+        <thead><tr><th>岗位 · {{matrix.count}} 项</th><th v-for="(label,k) in stageNames" :key="k" scope="col">{{label}} <small>{{ matrix.counts.get(k)||'—' }}</small></th></tr></thead>
         <tbody>
-          <tr v-for="(label,k) in stageNames" :key="k" :class="{occupied:matrix.counts.has(k)}">
-            <th scope="row">{{ label }} <small>{{ matrix.counts.get(k)||'—' }}</small></th>
-            <td v-for="role in matrix.roles" :key="role">
+          <tr v-for="role in matrix.roles" :key="role">
+            <th scope="row">{{ role }}</th>
+            <td v-for="(_,k) in stageNames" :key="k">
               <button v-for="row in matrix.cells.get(k+'/'+role)" :key="row.task_id" class="point"
                 :data-state="phase(row)" :aria-pressed="row.task_id===selectedTask"
                 :title="pointLabel(row)" :aria-label="pointLabel(row)" @click="selectTask(row)">
@@ -265,7 +265,7 @@ h2 { font-size:18px; margin:0 }
 button { color:var(--muted); background:none; border:0; border-bottom:2px solid transparent; padding:6px 0; cursor:pointer }
 button[aria-pressed=true] { color:var(--ink);border-color:var(--accent) }
 header span { margin-left:auto; font-variant-numeric:tabular-nums }
-.track { display:grid; grid-template-columns:repeat(7,minmax(112px,1fr)); overflow:auto; padding-block:12px }
+.track { display:grid; grid-template-columns:repeat(auto-fit,minmax(108px,1fr)); row-gap:20px; padding-block:12px }
 a { text-decoration:none;color:inherit }
 a:hover,.active { color:var(--accent) }
 .track a { position:relative; padding-top:18px; display:grid; gap:6px; border-top:2px solid var(--line) }
@@ -287,8 +287,7 @@ details span,small { margin-right:16px }
 .matrix th:first-child {position:sticky;left:0;z-index:1;text-align:left;background:var(--shell-panel)}
 .matrix thead th {position:sticky;top:0;z-index:2;background:var(--panel)}
 .matrix thead th:first-child {z-index:3;background:var(--panel)}
-.matrix tbody th {color:var(--muted);font-weight:400}
-.matrix .occupied th {color:var(--ink);font-weight:600}
+.matrix tbody th {color:var(--ink);font-weight:600}
 .matrix tbody tr:last-child>* {border-bottom:0}
 .matrix .point {font:inherit;font-size:12px;display:inline-flex;align-items:center;gap:6px;margin:1px 2px;padding:6px 10px;border:0;background:var(--panel);border-radius:7px}
 .point .location {max-width:18ch;overflow:hidden;text-overflow:ellipsis}

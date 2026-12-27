@@ -387,19 +387,19 @@ async function run(submit: boolean) {
       <small v-if="!fields.lyrics?.value">当前模型需要歌词。</small>
     </template>
     <template v-else-if="option">
-      <select aria-label="生成模型" v-model="selected">
+      <select data-testid="generation-model" aria-label="生成模型" v-model="selected">
         <option v-for="(m, i) in choices" :key="i" :value="i">{{ m.label }} · {{ m.path }}</option>
       </select>
-      <select v-model="aspect" aria-label="画幅">
+      <select data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
       </select>
-      <select v-if="option.resolutions.length" v-model="resolution" aria-label="分辨率">
+      <select data-testid="generation-resolution" v-if="option.resolutions.length" v-model="resolution" aria-label="分辨率">
         <option v-for="v in option.resolutions" :key="v">{{ v }}</option>
       </select>
       <select v-if="option.qualityProfiles.length" v-model="quality" aria-label="画质">
         <option v-for="v in option.qualityProfiles" :key="v">{{ v }}</option>
       </select>
-      <select v-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
+      <select data-testid="generation-duration" v-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
         <option v-for="n in option.durations" :key="n" :value="n">{{ n }} 秒</option>
       </select>
       <label v-else-if="option.seconds"

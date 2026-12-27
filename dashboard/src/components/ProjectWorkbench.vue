@@ -17,12 +17,16 @@ import {
   types,
   workbench,
   workObjects,
+  shotContext,
   type TextSelection,
   type Proposal,
   type WorkbenchChange,
   type WorkbenchDraft,
 } from '../platform/workbench'
 import { accessStatus } from '../platform/client'
+import ProductionBoard from './drama/ProductionBoard.vue'
+import { projectContentView } from '../platform/project-content'
+import { singleFilm } from '../platform/work-structure'
 import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
@@ -131,8 +135,22 @@ function selectText(e: Event) {
 }
 const editor = createProjectEditor(appSDK, window.localStorage, project.value.project_id)
 const recovery = ref(!!editor.pending()?.request.changes.workbench)
+const drama = computed(() => category.value === 'ai_short_drama'
+  ? projectContentView(project.value, props.reader.content)?.ai_short_drama : undefined)
+function stageLink({ tab, view, episode, scene, shot }: Record<string, string | undefined>) {
+  const position: Record<string, string> = {}
+  if (view) position.view = view
+  if (episode) position.episode = episode
+  if (scene) position.scene = scene
+  if (shot) position.shot = shot
+  return props.link(tab || 'production', position)
+}
 const menu = computed(() =>
-  projectMenus(category.value).filter((m) => !['desk', 'references', 'files', 'runs'].includes(m.key)),
+  projectMenus(category.value).filter((m) =>
+    drama.value
+      ? ['wardrobe', 'prop', 'sound', 'music', 'continuity'].includes(m.key)
+      : !['desk', 'references', 'files', 'runs'].includes(m.key),
+  ),
 )
 const labels = computed<Record<string, string>>(() =>
   Object.fromEntries([
@@ -568,6 +586,11 @@ async function upload(event: Event, song = false) {
     uploader.dispose()
   }
 }
+const shotScope = computed(() =>
+  ['检查前后镜', '补拍这一镜'].includes(skill.value)
+    ? shotContext(props.reader.content, current.value, project.value, data.value)
+    : '',
+)
 const plan = ref(''),
   planBase = ref('')
 const handoff = computed(() =>
@@ -582,6 +605,7 @@ const handoff = computed(() =>
       '，对象 ' +
       current.value.key,
     '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。沿用正式拍摄单和审核条件。',
+    ...(shotScope.value ? [shotScope.value] : []),
     '要求 ' + read(requestField.value),
   ].join('\n'),
 )
@@ -597,20 +621,36 @@ watch([() => current.value.key, skill, () => project.value.revision_id], () => {
   plan.value = ''
 })
 const roleNames: Record<string, string> = {
-  'director-film': '电影导演',
-  'director-commercial': '广告导演',
-  'director-mv': 'MV 导演',
-  'director-drama': '短剧导演',
-  'director-dance': '舞蹈导演',
-  'director-explainer': '解说导演',
-  'crew-storyboard': '分镜专员',
-  'crew-movement': '运镜专员',
-  'crew-camera': '摄影专员',
-  'crew-continuity': '场记专员',
-  'crew-lighting': '灯光专员',
-  'crew-editing': '审片专员',
-  'crew-acting': '表演专员',
-  'crew-story': '剧本专员',
+  'director-film': '电影总导演',
+  'director-commercial': '广告总导演',
+  'director-mv': '音乐 MV 导演',
+  'director-drama': '短剧总导演',
+  'director-dance': '舞蹈总导演',
+  'director-explainer': '解说与口播短视频总导演',
+  'director-episode': '本集执行导演',
+  'director-stage': '舞台执行导演',
+  'director-sequence': '剧情执行导演',
+  'director-game': '游戏过场总导演',
+  'crew-storyboard': '分镜与关键帧设计专员',
+  'crew-movement': '运镜设计专员',
+  'crew-camera': '摄影与机位设计专员',
+  'crew-continuity': '连续性与专业审片专员',
+  'crew-lighting': '光影设计专员',
+  'crew-editing': '剪辑与后期专员',
+  'crew-acting': '表演设计专员',
+  'crew-story': '剧本与叙事设计专员',
+  'crew-screenwriting': '影视编剧',
+  'crew-directing': '影视导演与分镜',
+  'crew-videoedit': '影视与创意视频剪辑',
+  'crew-choreography': '舞蹈编排与提示词专员',
+  'crew-shot': '单镜制作专员',
+  'crew-character': '角色设计专员',
+  'crew-costume': '服装与妆造设计专员',
+  'crew-dialogue': '台词指导专员',
+  'crew-props': '道具设计专员',
+  'crew-set': '场景与数字片场设计专员',
+  'crew-sound': '声音与音乐设计专员',
+  'crew-style': '视觉风格设计专员',
 }
 async function requestPlan() {
   if (!writer.value || dirty.value || busy.value || generating.value || !video.value) return
@@ -737,13 +777,40 @@ function exportText() {
           >任务与进度 · {{ project.manifest.run_refs?.length || 0 }}</RouterLink
         >
       </div>
+      <template v-if="drama">
+        <div class="tiles">
+          <RouterLink class="box stage" :to="link('script')">剧本正文 <span>›</span></RouterLink>
+          <RouterLink class="box stage" :to="link('character')">
+            人物 · {{ drama.globals.filter(g => g.kind === 'character').length }} <span>›</span>
+          </RouterLink>
+          <RouterLink class="box stage" :to="link('location')">
+            场景 · {{ drama.globals.filter(g => g.kind === 'location').length }} <span>›</span>
+          </RouterLink>
+        </div>
+        <nav class="row" aria-label="拍摄资料">
+          <RouterLink v-for="m in menu"
+            :key="m.key" :to="link(m.key)">{{ m.label }}</RouterLink>
+        </nav>
+        <ProductionBoard
+          :single="singleFilm(form, drama.episodes)"
+          :reader="reader"
+          :body="drama"
+          :files="project.manifest.files"
+          :link="stageLink"
+          :project-id="project.project_id"
+          :revision="project.revision_id"
+          :authorized="!!project.can_write && project.revision_id === project.head_revision_id"
+          @refresh="refresh"
+        />
+      </template>
       <ProjectCrewProgress
+        v-else
         :project="project"
         :content="reader.content"
         :link="link"
         @denied="emit('denied')"
       />
-      <div v-if="menu.length" class="tiles">
+      <div v-if="!drama && menu.length" class="tiles">
         <RouterLink v-for="m in menu" :key="m.key" :to="link(m.key)" class="box stage"
           >{{ m.label }} <span>›</span></RouterLink
         >
@@ -926,6 +993,7 @@ function exportText() {
               }}<template v-if="skill === '导演安排'">
                 <button
                   class="btn"
+                  data-testid="director-plan"
                   :disabled="generating || dirty || !read('requirement').trim()"
                   @click="requestPlan"
                 >
@@ -942,7 +1010,8 @@ function exportText() {
                 </button>
               </template>
               <template v-else-if="!script"
-                ><p>尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
+                ><p v-if="shotScope" class="copy">{{ shotScope }}</p>
+                <p>尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
                 <button class="btn" :disabled="dirty || !read(requestField).trim()" @click="copyHandoff">
                   复制委托
                 </button>
@@ -1063,7 +1132,7 @@ function exportText() {
               </button>
             </div>
           </div>
-          <template v-if="!skill && !script && (writer || project.production_phase)">
+          <div v-if="!script && (writer || project.production_phase)" :hidden="!!skill">
             <RouterLink
               v-if="formal || project.production_phase"
               class="btn"
@@ -1076,12 +1145,12 @@ function exportText() {
               :project="project"
               :object="current.key"
               :medium="generationMedium"
-              :disabled="busy || dirty || recovery || conflict"
+              :disabled="!!skill || busy || dirty || recovery || conflict"
               :fields="fields"
               @pending="generating = $event"
               @record="save($event)"
             />
-          </template>
+          </div>
         </div>
       </div>
     </template>
@@ -1149,6 +1218,9 @@ fieldset {
 .stage {
   justify-content: space-between;
   font-weight: 600;
+}
+.workbench > .board {
+  margin: 0;
 }
 .stage:hover,
 .btn[aria-pressed='true'] {

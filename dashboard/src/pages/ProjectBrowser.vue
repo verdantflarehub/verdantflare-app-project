@@ -136,6 +136,17 @@ watch([projectID,()=>query('target')],([id,key])=>{
   focusObject.value = id && query('tab')==='desk' && ['music','script'].includes(query('category')) &&
     /^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(key) ? key : ''
 },{immediate:true})
+// A shot number can repeat across episodes. Restore only the exact shot that is
+// still present in the same project when leaving its professional view.
+watch(dramaLocation, (next, from) => {
+  if (next?.tab !== 'desk' || from?.tab !== 'production' || !from.shot ||
+      from.projectId !== next.projectId || project.value?.project_id !== next.projectId) return
+  const scene = reader.value?.content?.ai_short_drama?.episodes.find(ep => ep.key === from.episode)
+    ?.scenes.find(sc => sc.key === from.scene)
+  if (scene?.shots.some(sh => sh.key === from.shot)) {
+    focusObject.value = ['shot', from.episode, from.scene, from.shot].join('/')
+  }
+})
 const desk = shallowRef<InstanceType<typeof ProjectWorkbench>>()
 let suspendedDraft: WorkbenchDraft | undefined
 function captureDraft() {

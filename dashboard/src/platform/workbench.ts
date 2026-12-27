@@ -362,3 +362,39 @@ export function mediaKind(path: string) {
         ? 'video'
         : 'file'
 }
+
+// Only an authored scene or sequence establishes adjacency. Workbench field order
+// and matching shot numbers in other episodes are not an editing timeline.
+export function shotContext(content: ProjectContent | null, current: WorkObject, project: ProjectOpen, rows: Workbench) {
+  const position = current.position
+  const files = project.manifest.files
+  function selected(object: string, original?: string | null) {
+    const choice = rows[object]?.selected
+    const file = files.find(f => choice
+      ? choice.human && f.file_id === choice.value && f.content_ref.version_id === choice.file_version
+      : f.file_id === original)
+    return file && mediaKind(file.path) === 'video' ? file.path : '待补选原片'
+  }
+  const scene = content?.ai_short_drama?.episodes.find(e => e.key === position?.episode)
+    ?.scenes.find(s => s.key === position?.scene)
+  let shots: { key: string; file: string }[] = []
+  if (scene && position) {
+    shots = scene.shots.map(s => ({
+      key: s.key,
+      file: selected(['shot', position.episode, scene.key, s.key].join('/'), s.selected_result_file_id),
+    }))
+  } else if (position?.shot && content?.creative_video) {
+    const groups = content.creative_video.sequences.filter(s => s.shot_keys.includes(position.shot))
+    if (groups.length === 1)
+      shots = groups[0].shot_keys.map(key => ({ key, file: selected('shot/' + key) }))
+  }
+  const i = shots.findIndex(s => s.key === position?.shot)
+  if (i < 0 || shots.filter(s => s.key === position?.shot).length !== 1)
+    return '本镜 · ' + selected(current.key) + '。尚无可核对的相邻镜顺序。'
+  const lines = ['本镜 ' + shots[i].key + ' · ' + shots[i].file]
+  for (const j of [i - 1, i + 1]) {
+    if (shots[j]) lines.push('仅对照 ' + shots[j].key + ' · ' + shots[j].file)
+  }
+  if (lines.length === 1) lines.push('当前范围没有相邻镜。')
+  return lines.join('\n')
+}
