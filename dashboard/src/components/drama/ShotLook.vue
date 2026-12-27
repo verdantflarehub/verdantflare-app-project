@@ -28,11 +28,27 @@ const current=computed(()=>entries.value.find(e=>shotId(e.target)===shotId(here)
 const initial=computed(()=>current.value?.rows[0])
 const scenes=computed(()=>new Map(entries.value.filter(e=>e.rows.length).map(e=>[sceneId(e.target),e.scene])))
 const versions=computed(()=>owner.value?.versions.filter(v=>v.state_key===state.value && v.review.state!=='rejected')||[])
+const selectedVersion=computed(()=>owner.value?.versions.find(v=>v.key===version.value))
+const reviewLabel={unreviewed:'未审核，仅作参考',in_review:'审核中，仅作参考',approved:'已审核',rejected:'已退回，请重新选择'}
 const preview=computed(()=>lookPreview(entries.value,here,mode.value==='one'?null:mode.value==='scene'?[sceneId(here)]:selected.value,state.value,version.value))
 const ready=computed(()=>!!owner.value?.states.some(s=>s.key===state.value) &&
   (!version.value || versions.value.some(v=>v.key===version.value)) && preview.value.update.length>0)
 const busy=ref(false), terminal=ref(false), retry=ref(false), blocked=ref(false)
 const message=ref(''), pending=ref<LookEdit>(), opened=ref(false)
+const pendingChoice=computed(()=>{
+  const op=pending.value
+  if(!op)return
+  const g=body.globals.find(g=>g.key===op.material)
+  const stateName=g?.states.find(s=>s.key===op.state)?.name
+  const versionName=op.version ? g?.versions.find(v=>v.key===op.version)?.label : '仅使用文字设定'
+  return [g?.name||'原素材待核对',stateName||'原造型待核对',versionName||'原版本待核对'].join(' · ')
+})
+const pendingShots=computed(()=>{
+  const op=pending.value
+  if(!op)return []
+  const labels=new Map(appearances(body,op.material).map(e=>[shotId(e.target),e.scene+' · '+e.title]))
+  return op.shots.map(t=>({key:shotId(t),title:labels.get(shotId(t)) || '原镜头待核对 · '+shotId(t)}))
+})
 let editor:ReturnType<typeof createProjectEditor>|undefined, alive=true
 
 function reset(){
@@ -119,9 +135,10 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
         <label v-if="versions.length || version">固定版本
           <select v-model="version" aria-label="造型版本">
             <option value="">仅使用文字设定</option>
-            <option v-for="v in versions" :key="v.key" :value="v.key">{{v.label}} · {{v.review.state==='approved'?'已审核':'未通过审核，仅作参考'}}</option>
+            <option v-for="v in versions" :key="v.key" :value="v.key">{{v.label}}</option>
           </select>
         </label>
+        <p v-if="selectedVersion" class="muted" role="status">{{reviewLabel[selectedVersion.review.state]}}</p>
         <label v-if="initial && !initial.segment && current?.rows.length===1">使用范围
           <select v-model="mode" aria-label="造型使用范围">
             <option value="one">仅本镜</option>
@@ -140,8 +157,8 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
         <small>只改出场记录，保留原片、共用设定和交付版本。</small>
       </fieldset>
       <div v-else class="list">
-        <p>待核对 · {{body.globals.find(g=>g.key===pending?.material)?.name || pending.material}} · {{pending.state}}</p>
-        <p v-for="t in pending.shots" :key="shotId(t)">{{shotId(t)}}</p>
+        <p>待核对 · {{pendingChoice}}</p>
+        <p v-for="t in pendingShots" :key="t.key">{{t.title}}</p>
       </div>
       <p v-if="message" role="status">{{message}}</p>
       <button class="btn primary" data-testid="save-shot-look" :disabled="busy||blocked||(!pending&&!ready)">
