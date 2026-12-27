@@ -1245,7 +1245,7 @@ function exportText() {
                   :disabled="!writer || busy || generating || recovery"
                   :rows="audition ? 8 : 15"
                   :value="read('lyrics')"
-                  placeholder="按段落写下歌词。纯音乐可留空。"
+                  placeholder="按段落写歌词。只保存编配时可留空。"
                   @input="input('lyrics', $event)"
                 />
               </label>
@@ -1581,6 +1581,7 @@ function exportText() {
               :object="current.key"
               :medium="generationMedium"
               :disabled="!!skill || busy || dirty || recovery || conflict"
+              :unsaved="dirty"
               :fields="fields"
               @pending="generating = $event"
               @record="save($event)"

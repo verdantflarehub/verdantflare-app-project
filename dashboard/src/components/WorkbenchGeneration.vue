@@ -39,6 +39,7 @@ const props = defineProps<{
   object: string
   medium: string
   disabled: boolean
+  unsaved?: boolean
   fields: Record<string, WorkField>
 }>()
 const emit = defineEmits<{ record: [ops: WorkbenchChange[]]; pending: [busy: boolean] }>()
@@ -91,6 +92,7 @@ const versions = computed(() => inputVersions(category.value, props.fields))
 const stale = computed(() => result.value && result.value.versions !== versions.value)
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const invalid = computed(() => {
+  if (music.value && props.unsaved) return '生成前请先保存本曲的修改。'
   const ref = props.fields.reference
   if (ref?.value) {
     const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
@@ -100,19 +102,24 @@ const invalid = computed(() => {
       return '该参考仅供项目内查看，生成前请切换为支持的图片或不使用参考。'
   }
   if (music.value) {
-    if (
-      musicLimits.value &&
-      (prompt.value.length > musicLimits.value.style ||
-        Array.from(props.fields.lyrics?.value || '').length > musicLimits.value.lyrics)
-    )
-      return '歌词或编配超出模型限制。'
+    const limits = musicLimits.value
+    if (!limits) return ''
+    const lyrics = props.fields.lyrics?.value || ''
+    const style = props.fields.prompt?.value?.trim()
+    if (!lyrics.trim()) return style
+      ? '编配可单独保存。用 Music3 生成歌曲还需填写歌词。'
+      : '用 Music3 生成歌曲需要填写歌词和「音乐风格与编配」。'
+    if (!style) return '用 Music3 生成歌曲还需填写「音乐风格与编配」。'
+    const maxLyrics = Math.min(5000, limits.lyrics)
+    if (Array.from(lyrics).length > maxLyrics) return `歌词过长，请缩短至 ${maxLyrics} 字以内。`
+    if (prompt.value.length > limits.style) return `编配说明过长，请将风格、段落、人声和混音要求合计缩短至 ${limits.style} 字以内。`
     if (
       musicBounds.value &&
       (!Number.isInteger(seconds.value) ||
         seconds.value < musicBounds.value.min ||
         seconds.value > musicBounds.value.max)
     )
-      return '请检查歌曲时长。'
+      return `最长秒数请填写 ${musicBounds.value.min} 至 ${musicBounds.value.max} 之间的整数。`
   } else if (
     option.value &&
     Array.from(prompt.value).length > Math.min(5000, option.value.promptLimit || 2000)
@@ -452,7 +459,6 @@ async function run(submit: boolean) {
       ><label
         >最长秒数 <input type="number" v-model.number="seconds" :min="musicBounds.min" :max="musicBounds.max"
       /></label>
-      <small v-if="!fields.lyrics?.value">当前模型需要歌词。</small>
     </template>
     <template v-else-if="option">
       <select data-testid="generation-model" aria-label="生成模型" v-model="selected">
@@ -480,7 +486,7 @@ async function run(submit: boolean) {
       /></label>
     </template>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
-    <small v-if="invalid">{{ invalid }}</small>
+    <small v-if="invalid && (!music || musicBounds)" role="status">{{ invalid }}</small>
     <button
       v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
       class="btn primary"

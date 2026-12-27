@@ -851,3 +851,36 @@ test('video modes on the same model and channel stay distinct through confirmati
   t.after(() => again.unmount())
   assert.match(again.html(), /参考生视频 · 同名 · channel · 16:9 · 5 秒/)
 })
+
+test('Music3 validates the saved song separately from an unfinished arrangement', async (t) => {
+  const ui = renderer({ capability: async () => ({
+    accepting: true, style: 12, lyrics: 4, seconds: { min: 15, max: 200 },
+  }) })
+  const project = { project_id: id(1), revision_id: id(2), manifest: { category: 'music', files: [] } }
+  const field = (value: string) => ({ value, version: id(3) })
+  for (const [prompt, lyrics, unsaved, hint] of [
+    ['', '', false, '需要填写歌词和'],
+    ['编配', '  ', false, '编配可单独保存'],
+    ['', '输入', false, '还需填写「音乐风格与编配」'],
+    ['编配', '', true, '生成前请先保存本曲的修改'],
+    ['编配', '一二三四五', false, '歌词过长，请缩短至 4 字以内'],
+    ['编配', '🌧️文字', false, ''],
+  ] as const) {
+    const view = await ui.mount('components/WorkbenchGeneration.vue', {
+      project, medium: 'music', object: 'main', disabled: unsaved, unsaved,
+      fields: { prompt: field(prompt), lyrics: field(lyrics) },
+    })
+    try {
+      const html = view.html()
+      assert.equal(/<button[^>]*disabled="true"[^>]*data-testid="generate"/.test(html), !!hint, html)
+      if (hint) assert.ok(html.includes(hint), html)
+      if (unsaved) assert.doesNotMatch(html, /还需填写歌词|编配可单独保存/)
+    } finally { view.unmount() }
+  }
+  const long = await ui.mount('components/WorkbenchGeneration.vue', {
+    project, medium: 'music', object: 'main', disabled: false,
+    fields: { prompt: field('编配'), lyrics: field('测试'), mix: field('保留手工混音调整') },
+  })
+  t.after(() => long.unmount())
+  assert.match(long.html(), /编配说明过长.*12 字以内/)
+})
