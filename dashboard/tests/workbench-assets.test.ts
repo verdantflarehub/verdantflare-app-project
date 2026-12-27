@@ -253,3 +253,67 @@ test('a batch shares only identical outline text, each link keeps the draft and 
   assert.equal(rows.find((r) => r.text === '改结尾').title, '第6稿 · 修改说明')
   assert.equal(rows.find((r) => r.text === '末班船已开').uses[0].object, 'draft/9')
 })
+
+function episodeAssets() {
+  const still = file(3, 'board/same.png')
+  const prompt = { ...file(4, 'notes/same.txt'), role: 'prompt' }
+  const change = { ...file(5, 'change.txt'), role: 'document' }
+  const other = { ...file(6, 'other/same.txt'), role: 'prompt' }
+  const project = manifest('ai_short_drama', [still, prompt, change, other, file(7, 'edit.xml')])
+  const episodes = ['接绳', '灭灯'].map((title, i) => ({
+    key: 'E' + (i + 1),
+    title: i ? '第二集' : '第一集',
+    edit_file_id: i ? id(7) : null,
+    scenes: [{
+      key: 'S1', title: '甲板',
+      shots: [{
+        key: 'SH003', title, reference_file_ids: [], result_file_ids: [], selected_versions: [],
+        versions: [{
+          key: 'v2', label: '分镜第二版', file_refs: [still], purpose: 'storyboard',
+          generation_record_file_ids: [prompt.file_id, id(99)],
+          change_record_file_id: i ? change.file_id : null,
+        }],
+      }],
+    }],
+  }))
+  const drama = { globals: [], usages: [], episodes, deliverables: [] }
+  return { project, rows: assets(project, {}, { ai_short_drama: drama }) }
+}
+
+test('a shared production record stays on its exact versions without adding missing or same-name files', () => {
+  const { rows } = episodeAssets()
+  assert.equal(rows.length, 5)
+  assert.equal(find(rows, 4).source, '提示词')
+  assert.deepEqual(find(rows, 4).uses.map(u => u.position), ['E1', 'E2'].map(episode => ({
+    episode, scene:'S1', shot:'SH003', version:'v2',
+  })))
+  assert.equal(find(rows, 6).uses.length, 0)
+  assert.equal(find(rows, 5).uses.length, 1)
+  assert.equal(find(rows, 5).uses[0].position.episode, 'E2')
+  assert.deepEqual(find(rows, 7).uses[0].position, {view:'editing',episode:'E2'})
+})
+
+test('the asset search pairs file purpose and title with one location, never two unrelated shots', async t => {
+  const previous = globalThis.document
+  globalThis.document = Object.assign(new EventTarget(), { activeElement: null })
+  let view
+  t.after(() => {
+    view?.unmount()
+    if (previous) globalThis.document = previous
+    else delete globalThis.document
+  })
+  const { project, rows } = episodeAssets()
+  view = await renderer({read:async()=>({items:[]})}).mount('components/WorkbenchAssets.vue', {
+    reader: { project }, rows, focus:'main', referenceFiles:[],
+    link:(tab,p)=>'/' + [tab,p?.episode,p?.scene,p?.shot,p?.version].filter(Boolean).join('/'),
+  })
+  await view.fill('asset-search','  接绳  提示词　分镜第二版  ')
+  assert.match(view.html(),/notes\/same.txt/)
+  assert.doesNotMatch(view.html(),/other\/same.txt|same.png/)
+  assert.match(view.html(),/production\/E1\/S1\/SH003\/v2/)
+  assert.match(view.html(),/production\/E2\/S1\/SH003\/v2/)
+  await view.fill('asset-search','提示词 第一集 灭灯')
+  assert.match(view.html(),/没有匹配的资产/)
+  await view.fill('asset-search','提示词 e2 sh003')
+  assert.match(view.html(),/notes\/same.txt/)
+})

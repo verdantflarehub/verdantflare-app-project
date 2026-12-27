@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
-import type { AssetEntry, AssetView } from '../platform/workbench-assets'
+import { matchingAssets, type AssetEntry, type AssetView } from '../platform/workbench-assets'
 import { collectProjects } from '../platform/project-management'
 import { ProjectReader, isProjectID, type ProjectItem } from '../platform/project-reader'
 import { callTool } from '../platform/mcp'
@@ -29,26 +29,7 @@ const filter = ref(saved?.kind || '')
 const search = ref(saved?.search || '')
 const selected = ref(saved?.key)
 const kinds = computed(() => [...new Set(props.rows.map((r) => r.kind))])
-const matching = computed(() => {
-  const q = search.value.trim().toLowerCase()
-  return props.rows.filter(
-    (r) =>
-      (!filter.value || filter.value === r.kind) &&
-      (!q ||
-        [
-          r.kind,
-          r.title,
-          r.source,
-          r.file?.path,
-          r.version,
-          r.text,
-          ...r.uses.flatMap((u) => [u.label, u.textVersion]),
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(q)),
-  )
-})
+const matching = computed(() => matchingAssets(props.rows, search.value, filter.value))
 const current = computed(
   () =>
     matching.value.find((r) => r.key === selected.value) ||

@@ -27,6 +27,21 @@ export type AssetEntry = {
 const kinds = { image: '图片', video: '视频', audio: '音频', file: '文件' }
 const attachmentLabels = { reference: '参考资料', candidate: '候选', selected: '当前选用' } as const
 
+export function matchingAssets(rows: AssetEntry[], search: string, kind = '') {
+  const terms = search.toLowerCase().match(/\S+/g) || []
+  return rows.filter((row) => {
+    if (kind && row.kind !== kind) return false
+    if (!terms.length) return true
+    const file = [row.kind, row.title, row.source, row.file?.path, row.version, row.text].join(' ').toLowerCase()
+    const remaining = terms.filter((term) => !file.includes(term))
+    // A single file can belong to many episodes. Never mix positions to satisfy a query.
+    return !remaining.length || row.uses.some((use) => {
+      const location = [use.label, use.textVersion, ...Object.values(use.position || {})].join(' ').toLowerCase()
+      return remaining.every((term) => location.includes(term))
+    })
+  })
+}
+
 // Index the current authorized manifest only. Two logical files can point to the
 // same artifact version, and the same logical file can change between revisions.
 export function projectAssets(
@@ -134,16 +149,25 @@ export function projectAssets(
     function versions(items: DramaVersion[], selected: (key: string) => boolean, use: AssetUse) {
       for (const v of items) {
         const label = [use.label, v.label, selected(v.key) ? '已选版本' : '制作版本'].join(' · ')
-        for (const f of v.file_refs)
-          add(
-            f.file_id,
-            {
-              ...use,
-              label,
-              position: { ...use.position, version: v.key, ...(v.state_key ? { state: v.state_key } : {}) },
-            },
-            f.content_ref,
-          )
+        const target = {
+          ...use,
+          label,
+          position: { ...use.position, version: v.key, ...(v.state_key ? { state: v.state_key } : {}) },
+        }
+        for (const f of v.file_refs) add(f.file_id, target, f.content_ref)
+        // These document IDs are scoped to this revision, just as in DramaVersions.
+        const linked = new Set(v.file_refs.map((f) => f.file_id))
+        function record(id: string | null | undefined, purpose: string) {
+          if (!id || linked.has(id)) return
+          linked.add(id)
+          add(id, { ...target, label: label + ' · ' + purpose })
+        }
+        for (const id of v.generation_record_file_ids || []) record(id, '制作记录')
+        record(v.change_record_file_id, '修改记录')
+        record(v.lighting_record_file_id, '灯光方案')
+        record(v.spatial_record_file_id, '白模空间与相机说明')
+        record(v.composition_file_id, '固定剪辑来源')
+        record(v.review?.record_file_id, '审核记录')
       }
     }
     add(drama.script_file_id, { tab: 'script', label: '剧本正文' })
@@ -174,7 +198,7 @@ export function projectAssets(
     for (const ep of drama.episodes) {
       add(ep.script_file_id, at('script', { episode: ep.key }, ep.title + ' · 剧本'))
       add(ep.output_file_id, at('delivery', {}, ep.title + ' · 成片'))
-      add(ep.edit_file_id, at('production', { view: 'editing' }, ep.title + ' · 剪辑'))
+      add(ep.edit_file_id, at('production', { view: 'editing', episode: ep.key }, ep.title + ' · 剪辑'))
       for (const sc of ep.scenes)
         for (const shot of sc.shots) {
           const position = { episode: ep.key, scene: sc.key, shot: shot.key }

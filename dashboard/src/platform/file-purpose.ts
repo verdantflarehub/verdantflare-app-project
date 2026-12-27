@@ -9,7 +9,7 @@ const roles = new Map(Object.entries({
   source: '原始素材', asset: '制作素材', output: '制作成果', deliverable: '交付成果',
   review: '审核记录', verification: '核验记录', report: '制作报告', document: '项目文档',
   doc: '项目文档', domain: '项目数据', domain_document: '项目数据', metadata: '文件信息',
-  thumbnail: '预览图', entry: '项目说明', cover: '项目封面',
+  thumbnail: '预览图', entry: '项目说明', cover: '项目封面', prompt: '提示词',
 }))
 export function filePurpose(role?: string) {
   return roles.get(role ?? '') || '其他资料'
