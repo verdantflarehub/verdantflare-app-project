@@ -698,8 +698,8 @@ async function upload(event: Event, song = false, original = false) {
     note.value = shotImagesOnly.value ? 'MV 镜头参考请使用 JPG、PNG 或 WebP 图片。' : '暂不支持该文件类型。'
     return
   }
-  const object = song ? mvAudioObject : original ? originalVideoObject : current.value.key
-  const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, object)
+  const slot = song ? mvAudioObject : original ? originalVideoObject : current.value.key
+  const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, slot)
   generating.value = true
   note.value = '正在核对原件…'
   try {
@@ -726,6 +726,7 @@ async function upload(event: Event, song = false, original = false) {
       )
     )
       return
+    const object = original ? slot + '/' + fileRef.sha256 : slot
     if (
       await save([
         {
@@ -741,7 +742,7 @@ async function upload(event: Event, song = false, original = false) {
       uploader.clear(fileRef)
       if (original) {
         savedCut.value = ''
-        preview.value = data.value[originalVideoObject]?.reference?.value || ''
+        preview.value = data.value[object]?.reference?.value || ''
         note.value = '原片已加入项目，可直接试剪。'
       }
     }

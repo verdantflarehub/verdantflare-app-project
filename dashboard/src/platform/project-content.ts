@@ -113,8 +113,27 @@ export interface DramaContinuity { key: string; name: string; kind: 'character' 
 export type CreativeMusicSource =
   | { kind: 'project_file'; project_id: string; revision_id: string; file_id: string; content_ref: ContentRef; selection_purpose?: string }
   | { kind: 'world_asset'; asset_id: string; asset_version_id: string; file_id: string }
+export const creativeDirections = {
+  promo: '宣传片', advertisement: '广告', brand_film: '品牌片', music_video: '音乐驱动视频',
+  dance: '舞蹈', talk: '解说口播',
+} as const
+export type CreativeDirection = keyof typeof creativeDirections
+export function defaultCreativeDirection(form: unknown): CreativeDirection {
+  if (form === 'mv') return 'music_video'
+  if (form === 'ad') return 'advertisement'
+  if (form === 'dance' || form === 'talk') return form
+  return 'promo'
+}
+export function briefLabels(form: unknown) {
+  switch (form) {
+    case 'dance': return { goal: '动作与节拍要求', action: '期望观众反应' }
+    case 'talk': return { goal: '讲述目标', action: '期望观众反应' }
+    case 'mv': return { goal: '画面与节奏要求', action: '期望观众反应' }
+    default: return { goal: '传播目标', action: '期望行动' }
+  }
+}
 export interface CreativeVideoContent {
-  direction: 'promo' | 'advertisement' | 'brand_film' | 'music_video'
+  direction: CreativeDirection
   brief: { key: string; file_id: string | null; goal: string; client: string | null; audience: string | null; message: string | null; action: string | null }
   music_source: CreativeMusicSource | null
   rights: { key: string; subject_kind: string; subject_key: string; status: string; evidence_file_id: string | null }[]
@@ -309,7 +328,7 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
       }
       return invalid()
     }
-    if (!['promo', 'advertisement', 'brand_film', 'music_video'].includes(String(body.direction))) invalid()
+    if (typeof body.direction !== 'string' || !Object.hasOwn(creativeDirections, body.direction)) invalid()
     result.creative_video = {
       direction: body.direction as CreativeVideoContent['direction'],
       brief: { key: required(b.key), file_id: reference(b.file_id), goal: required(b.goal), client: text(b.client), audience: text(b.audience), message: text(b.message), action: text(b.action) },

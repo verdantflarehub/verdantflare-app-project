@@ -11,6 +11,7 @@ import CreativeCutPlayer from './CreativeCutPlayer.vue'
 import CreativeEditEditor from './CreativeEditEditor.vue'
 import CreativeDeliveryEditor from './CreativeDeliveryEditor.vue'
 import CreativeCraftConsultation from './CreativeCraftConsultation.vue'
+import { briefLabels, creativeDirections } from '../../platform/project-content'
 import type { ProjectReader } from '../../platform/project-reader'
 
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
@@ -28,8 +29,7 @@ const selectedShot = computed(() => work.value.shots.find(s => s.key === query('
 const variantPackages = computed(() => work.value.packages.filter(p => p.variant_key === selectedVariant.value?.key))
 const variantPackage = computed(() => variantPackages.value.find(p => p.key === query('package')) || variantPackages.value[variantPackages.value.length - 1])
 const variantReviews = computed(() => work.value.reviews.filter(r => r.target_key === variantPackage.value?.key || r.target_key === selectedVariant.value?.edit_key))
-const formatLabel = computed(()=>({dance:'舞蹈',talk:'解说口播'} as Record<string,string>)[String(props.reader.project?.manifest.extensions?.['studio.production_format'])])
-const directionName: Record<string, string> = { promo: '宣传片', advertisement: '广告', brand_film: '品牌片', music_video: '音乐驱动视频' }
+const labels = computed(() => briefLabels(props.reader.project?.manifest.extensions?.['studio.production_format']))
 const reviewName: Record<string, string> = { pending: '待审核', in_review: '审核中', approved: '已通过', changes_requested: '需修改', rejected: '未通过' }
 const writable=computed(()=>props.reader.project?.can_write===true && props.reader.project.revision_id===props.reader.project.head_revision_id)
 const states:Record<string,string> = {...reviewName,planned:'计划中',candidate:'候选',ready:'已就绪',draft:'草案',rough:'试剪',review:'送审中',picture_locked:'已锁片',selected:'已选用',recorded:'已登记',cleared:'已授权',blocked:'受限',expired:'已过期',delivered:'已交付',exported:'已导出',locked:'已锁定',archived:'已归档',discarded:'未采用',failed:'未成功',pending_review:'待审核',superseded:'已替换',verified:'已确认',active:'有效',revoked:'已撤销',unknown:'待确认'}
@@ -51,8 +51,8 @@ const emit = defineEmits<{ saved: [revision: string] }>()
 <template>
   <div class="creative-work">
     <template v-if="tab === 'overview'">
-      <div class="summary"><div><small>创作方向</small><strong>{{ formatLabel || directionName[work.direction] }}</strong></div><div><small>计划镜头</small><strong>{{ work.shots.length }}</strong></div><div><small>交付版</small><strong>{{ work.delivery_variants.length }}</strong></div><div><small>待审核</small><strong>{{ work.reviews.filter(r => r.state === 'pending' || r.state === 'in_review').length }}</strong></div></div>
-      <div class="columns"><section><h2>传播目标</h2><p>{{ work.brief.goal }}</p><dl class="facts"><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>期望行动</dt><dd>{{ label(work.brief.action) }}</dd></dl></section><section><h2>交付进度</h2><div v-if="!work.delivery_variants.length" class="empty">尚未规划交付版。</div><div v-for="variant in work.delivery_variants" :key="variant.key" class="line"><RouterLink :to="link({ tab: 'delivery', variant: variant.key })">{{ variant.channel }} · {{ variant.language }}</RouterLink><span>{{ variant.width }} × {{ variant.height }} · {{ variant.target_frames }} 帧</span></div></section></div>
+      <div class="summary"><div><small>创作方向</small><strong>{{ creativeDirections[work.direction] }}</strong></div><div><small>计划镜头</small><strong>{{ work.shots.length }}</strong></div><div><small>交付版</small><strong>{{ work.delivery_variants.length }}</strong></div><div><small>待审核</small><strong>{{ work.reviews.filter(r => r.state === 'pending' || r.state === 'in_review').length }}</strong></div></div>
+      <div class="columns"><section><h2>{{labels.goal}}</h2><p>{{ work.brief.goal }}</p><dl class="facts"><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>{{labels.action}}</dt><dd>{{ label(work.brief.action) }}</dd></dl></section><section><h2>交付进度</h2><div v-if="!work.delivery_variants.length" class="empty">尚未规划交付版。</div><div v-for="variant in work.delivery_variants" :key="variant.key" class="line"><RouterLink :to="link({ tab: 'delivery', variant: variant.key })">{{ variant.channel }} · {{ variant.language }}</RouterLink><span>{{ variant.width }} × {{ variant.height }} · {{ variant.target_frames }} 帧</span></div></section></div>
     </template>
 
     <template v-else-if="tab === 'cast'">
@@ -66,7 +66,7 @@ const emit = defineEmits<{ saved: [revision: string] }>()
     </template>
     <template v-else-if="tab === 'brief'">
       <details v-if="writable"><summary>编辑任务书</summary><CreativeVideoEditor :reader="reader" @saved="emit('saved', $event)" /></details>
-      <div class="columns"><section><h2>作品任务书</h2><ObjectTextEdit :reader="reader" :target="{kind:'brief',key:work.brief.key,title:'任务书 · 传播目标',before:work.brief.goal}"/><dl class="facts"><dt>目标</dt><dd>{{ work.brief.goal }}</dd><dt>委托方</dt><dd>{{ label(work.brief.client) }}</dd><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>期望行动</dt><dd>{{ label(work.brief.action) }}</dd></dl><ProjectMedia v-if="work.brief.file_id" :reader="reader" :file-id="work.brief.file_id" kind="file" label="完整任务书" /></section></div>
+      <div class="columns"><section><h2>作品任务书</h2><ObjectTextEdit :reader="reader" :target="{kind:'brief',key:work.brief.key,title:'任务书 · '+labels.goal,before:work.brief.goal}"/><dl class="facts"><dt>目标</dt><dd>{{ work.brief.goal }}</dd><dt>委托方</dt><dd>{{ label(work.brief.client) }}</dd><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>{{labels.action}}</dt><dd>{{ label(work.brief.action) }}</dd></dl><ProjectMedia v-if="work.brief.file_id" :reader="reader" :file-id="work.brief.file_id" kind="file" label="完整任务书" /></section></div>
     </template>
 
     <template v-else-if="tab === 'story' || tab === 'storyboards'">

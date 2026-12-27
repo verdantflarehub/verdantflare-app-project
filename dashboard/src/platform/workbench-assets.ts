@@ -1,5 +1,5 @@
 import { filePurpose } from './file-purpose.ts'
-import { mediaKind, mvAudioObject, types, type Workbench, type WorkObject } from './workbench.ts'
+import { mediaKind, mvAudioObject, originalFiles, types, type Workbench, type WorkObject } from './workbench.ts'
 import type { ContentRef, DramaVersion, ProjectContent, ProjectFile, ProjectOpen } from './project-content.ts'
 
 export type AssetUse = {
@@ -277,12 +277,18 @@ export function projectAssets(
       for (const id of v.reference_file_ids) add(id, { ...target, label: label + ' · 参考' })
     }
   }
+  const originals = originalFiles(board)
   for (const row of files.values()) {
     const path = row.file!.path
     if (!/^workbench\/(reference|candidate|selected)\/[0-9a-f-]{36}\.\w+$/i.test(path)) continue
     const primary = row.uses.find((u) => u.label.endsWith(' · 当前选用')) || row.uses[0]
     const format = path.slice(path.lastIndexOf('.') + 1).toUpperCase()
     row.generatedPath = true
+    if (originals.has(row.key) && row.file!.role === 'reference' && mediaKind(path) === 'video') {
+      row.source = '原片'
+      row.title = [row.source, format, row.version.slice(-6)].join(' · ')
+      continue
+    }
     const role = row.source === '参考资料' ? '参考' : row.source
     row.title = [primary?.label || role + row.kind, format, row.version.slice(-6)].join(' · ')
   }

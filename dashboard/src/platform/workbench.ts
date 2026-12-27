@@ -40,6 +40,17 @@ export type WorkField = {
 export type Workbench = Record<string, Record<string, WorkField>>
 
 export const originalVideoObject = 'video/original'
+function originalKey(key: string) {
+  return key === originalVideoObject || /^video\/original\/[0-9a-f]{64}$/.test(key)
+}
+export function originalFiles(board: Workbench) {
+  const originals = new Set<string>()
+  for (const [key, { reference }] of Object.entries(board)) {
+    if (originalKey(key) && reference?.human && reference.file_version)
+      originals.add(reference.value + '/' + reference.file_version)
+  }
+  return originals
+}
 export const mvAudioObject = 'mv/soundtrack'
 export function importedTrack(project: ProjectOpen) {
   if (
@@ -344,7 +355,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     ),
   )
   for (const [key, fields] of Object.entries(w)) {
-    if (key === mvAudioObject || (key === originalVideoObject && Object.keys(fields).every(field => field === 'reference'))) continue
+    if (key === mvAudioObject || (originalKey(key) && Object.keys(fields).every(field => field === 'reference'))) continue
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))
     const item = items.get(key)!
     item.files = [

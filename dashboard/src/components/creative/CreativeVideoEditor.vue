@@ -3,7 +3,7 @@ import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useHost } from '../../platform/host'
 import { callTool } from '../../platform/mcp'
 import { createCreativeSaver } from '../../platform/creative-save'
-import type { CreativeMusicSource, ProjectItem, ProjectOpen } from '../../platform/project-content'
+import { briefLabels, creativeDirections, defaultCreativeDirection, type CreativeMusicSource, type ProjectItem, type ProjectOpen } from '../../platform/project-content'
 import { ProjectReader, isProjectID, type SourceWork } from '../../platform/project-reader'
 import { importedTrack, selectedAudio, workbench } from '../../platform/workbench'
 
@@ -16,17 +16,18 @@ let saver: ReturnType<typeof createCreativeSaver> | null = null, hasPending = fa
 try { saver = createCreativeSaver(appSDK, project.project_id, window.localStorage); hasPending = !!saver.pending() }
 catch (reason) { storageError.value = reason instanceof Error ? reason.message : '无法读取保存恢复记录。' }
 const original = shallowRef<Record<string, unknown>>()
-const isMV=project.manifest.extensions?.['studio.production_format']==='mv'
+const form = project.manifest.extensions?.['studio.production_format']
+const labels = briefLabels(form)
+const isMV = form === 'mv'
 const handoff=isMV ? project.manifest.extensions?.['studio.source_work'] as SourceWork|undefined : undefined
 const localTrack=importedTrack(project)
-const direction = ref(isMV?'music_video':'promo'), goal = ref(''), client = ref(''), audience = ref(''), message = ref(''), action = ref('')
+const direction = ref<string>(defaultCreativeDirection(form)), goal = ref(''), client = ref(''), audience = ref(''), message = ref(''), action = ref('')
 const source = shallowRef<CreativeMusicSource | null>(null)
 const pending = ref(hasPending), busy = ref(false), hidden = ref(false), error = ref(''), ready = ref(false)
 const musicProjects = ref<ProjectItem[]>([]), musicFiles = ref<{ file_id: string; path: string; source: CreativeMusicSource; selected: boolean }[]>([])
 const musicCursor = ref(''), selectedProject = ref(''), loadingMusic = ref(false), musicError = ref('')
 let alive = true, generation = 0
 const sourceName = ref('')
-const directions = [{ key: 'promo', label: '宣传片' }, { key: 'advertisement', label: '广告' }, { key: 'brand_film', label: '品牌片' }, { key: 'music_video', label: '音乐驱动视频' }]
 const valid = () => alive && !hidden.value
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
@@ -40,7 +41,7 @@ async function loadDocument() {
       if (!valid() || current !== generation) return
       original.value = value
       const work = value.creative_video as Record<string, unknown>, brief = work.brief as Record<string, unknown>
-      direction.value = text(work.direction) || 'promo'; goal.value = text(brief.goal)
+      direction.value = text(work.direction) || defaultCreativeDirection(form); goal.value = text(brief.goal)
       client.value = text(brief.client); audience.value = text(brief.audience)
       message.value = text(brief.message); action.value = text(brief.action)
       source.value = (work.music_source || null) as CreativeMusicSource | null
@@ -163,12 +164,12 @@ onBeforeUnmount(() => { alive = false; generation++; stopLifecycle(); dashboardH
     <p v-if="pending && !busy" class="notice">有一项保存结果待确认，请恢复原提交后再修改。</p>
     <div v-if="!ready && !error" class="notice" role="status">正在读取任务书…</div>
     <form v-if="ready" class="editor-fields" @submit.prevent="save()">
-      <label>创作方向<select v-model="direction" :disabled="busy || pending || !!handoff || !!localTrack"><option v-for="item in directions" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
-      <label>{{isMV?'画面与节奏要求':'传播目标'}}<input v-model="goal" :disabled="busy || pending" maxlength="256" required></label>
-      <label>委托方<input v-model="client" :disabled="busy || pending" maxlength="2000"></label>
+      <label>创作方向<select v-model="direction" :disabled="busy || pending || !!handoff || !!localTrack"><option v-for="(name, key) in creativeDirections" :key="key" :value="key">{{ name }}</option></select></label>
+      <label>{{labels.goal}}<input v-model="goal" :disabled="busy || pending" maxlength="256" required></label>
+      <label>委托方（选填）<input v-model="client" :disabled="busy || pending" maxlength="2000"></label>
       <label>目标受众<input v-model="audience" :disabled="busy || pending" maxlength="2000"></label>
       <label>核心信息<input v-model="message" :disabled="busy || pending" maxlength="2000"></label>
-      <label>期望行动<input v-model="action" :disabled="busy || pending" maxlength="2000"></label>
+      <label>{{labels.action}}<input v-model="action" :disabled="busy || pending" maxlength="2000"></label>
     </form>
     <div v-if="ready" class="music-source">
       <h3>{{localTrack?'本片音源':'音乐项目来源'}}</h3>

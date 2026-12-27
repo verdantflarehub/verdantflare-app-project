@@ -1,6 +1,7 @@
 import type { ContentRef, CreativeMusicSource, CreativeVideoContent, ProjectOpen } from './project-content.ts'
+import { defaultCreativeDirection } from './project-content.ts'
 import { creativeDraft } from './creative-save.ts'
-import { mediaKind, workbench } from './workbench.ts'
+import { mediaKind, originalFiles, workbench } from './workbench.ts'
 
 export type FrameRate = { num: number; den: number }
 export type CutClip = { file: string; take: string; start: number; end: number; frames: number }
@@ -39,7 +40,9 @@ export type CutSource = Pick<CutClip, 'file' | 'take'>
 // A formal shot decision supersedes workbench choices. Never give a rejected
 // take a second identity just because the same file is still in the project.
 export function cutSources(project: ProjectOpen, film?: Pick<Film, 'takes'>): CutSource[] {
-  const board = Object.values(workbench(project))
+  const data = workbench(project)
+  const board = Object.values(data)
+  const originals = originalFiles(data)
   return project.manifest.files.flatMap((f) => {
     if (mediaKind(f.path) !== 'video') return []
     const file = f.file_id
@@ -50,6 +53,7 @@ export function cutSources(project: ProjectOpen, film?: Pick<Film, 'takes'>): Cu
       (r) => r.selected?.human && r.selected.value === file && r.selected.file_version === version,
     )
     const original =
+      originals.has(file + '/' + version) &&
       f.role === 'reference' &&
       f.path.startsWith('workbench/reference/') &&
       !board.some((r) => r.generation?.candidate_inputs?.[version] !== undefined)
@@ -87,7 +91,7 @@ export function cutDocument(
     !rates.some((r) => r.num === fps.num && r.den === fps.den)
   )
     throw Error('请核对剪辑帧率和每段入点、出点。')
-  const direction = form === 'mv' ? 'music_video' : form === 'ad' ? 'advertisement' : 'promo'
+  const direction = defaultCreativeDirection(form)
   const doc = original
     ? structuredClone(original)
     : creativeDraft(

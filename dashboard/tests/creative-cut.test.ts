@@ -9,7 +9,12 @@ import {
   validClip,
 } from '../src/platform/creative-cut.ts'
 import { workbench, workObjects, originalVideoObject } from '../src/platform/workbench.ts'
-import { parseProjectContent, type ProjectOpen } from '../src/platform/project-content.ts'
+import { creativeDraft } from '../src/platform/creative-save.ts'
+import {
+  defaultCreativeDirection,
+  parseProjectContent,
+  type ProjectOpen,
+} from '../src/platform/project-content.ts'
 import { projectAssets } from '../src/platform/workbench-assets.ts'
 
 const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0')
@@ -32,6 +37,9 @@ function fixture(form = 'ad'): ProjectOpen {
       extensions: {
         'studio.production_format': form,
         'studio.workbench': {
+          [originalVideoObject + '/' + 'a'.repeat(64)]: {
+            reference: { value: id(4), version: id(72), file_version: id(14), human: true },
+          },
           [originalVideoObject]: {
             reference: { value: id(3), version: id(71), file_version: id(13), human: true },
           },
@@ -130,4 +138,57 @@ test('fractional frame rates round-trip and end is exclusive', () => {
   assert.equal(framesAt(1.001, rate), 30)
   for (const n of [0, 1, 30, 600, 6000]) assert.equal(framesAt(secondsAt(n, rate), rate), n)
   assert(validClip({ ...a, start: 74, end: 75 }))
+})
+test('project forms initialize the brief and first cut consistently without rewriting saved directions', () => {
+  for (const [form, direction] of Object.entries({
+    mv: 'music_video',
+    dance: 'dance',
+    talk: 'talk',
+    ad: 'advertisement',
+    legacy: 'promo',
+  })) {
+    const p = fixture(form)
+    assert.equal(defaultCreativeDirection(form), direction)
+    if (form !== 'mv')
+      assert.equal(parseProjectContent(JSON.stringify(first(p).doc), p).creative_video!.direction, direction)
+    const brief = { client: '', action: '', message: '', audience: '' }
+    for (const saved of [direction, 'promo', 'brand_film']) {
+      const doc = creativeDraft(saved, '原任务书', brief, null)
+      const edit = cutDocument(p, doc, [a], fps, null)
+      const film = parseProjectContent(JSON.stringify(edit.doc), p).creative_video!
+      assert.equal(film.direction, saved)
+      assert.equal(film.brief.goal, '原任务书')
+    }
+    assert.throws(() => creativeDraft('constructor', '创作要求', brief, null))
+  }
+})
+test('only human imports pinned to a current video version are originals, ordinary references stay separate', () => {
+  const p = fixture()
+  const board = workbench(p)
+  const key = originalVideoObject + '/' + 'b'.repeat(64)
+  board[key] = board[originalVideoObject]
+  delete board[originalVideoObject]
+  p.manifest.files.push(media(6))
+  board.main = { reference: { value: id(6), version: id(73), file_version: id(16), human: true } }
+  p.manifest.extensions!['studio.workbench'] = board
+  const objects = workObjects(null, board, '镜头')
+  assert(!objects.some((o) => o.key.startsWith(originalVideoObject)))
+  const assets = projectAssets(p, null, board, objects)
+  assert.equal(assets.filter((r) => r.source === '原片' && r.title.startsWith('原片 · MP4')).length, 2)
+  assert.equal(assets.find((r) => r.file?.file_id === id(6))?.source, '参考资料')
+  assert.deepEqual(
+    cutSources(p).map((s) => s.file),
+    [id(3), id(4)],
+  )
+  board[key].reference.human = false
+  assert.deepEqual(
+    cutSources(p).map((s) => s.file),
+    [id(4)],
+  )
+  board[key].reference.human = true
+  board[key].reference.file_version = id(91)
+  assert.deepEqual(
+    cutSources(p).map((s) => s.file),
+    [id(4)],
+  )
 })

@@ -3392,7 +3392,9 @@
               "promo",
               "advertisement",
               "brand_film",
-              "music_video"
+              "music_video",
+              "dance",
+              "talk"
             ]
           },
           "music_source": {

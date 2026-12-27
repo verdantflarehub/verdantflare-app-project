@@ -298,3 +298,16 @@ func TestCreativeMusicUseNeedsSourceBoundLocalClearance(t *testing.T) {
 		t.Fatal("music clearance without evidence was accepted")
 	}
 }
+
+func TestCreativeDirections(t *testing.T) {
+	for _, direction := range []string{"promo", "advertisement", "brand_film", "music_video", "dance", "talk", "unknown"} {
+		t.Run(direction, func(t *testing.T) {
+			root, m := creativeFixture(t)
+			objectOf(root["creative_video"])["direction"] = direction
+			_, err := creativeShape(dramaBytes(t, root), m)
+			if (err != nil) != (direction == "unknown") {
+				t.Fatalf("direction %q: %v", direction, err)
+			}
+		})
+	}
+}

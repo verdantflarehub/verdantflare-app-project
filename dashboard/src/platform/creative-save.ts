@@ -1,7 +1,7 @@
 import type { AppSDK, Json } from './types.ts'
 import { contentChanges, editHash, orderedEdit, type EditRequest } from './project-edit.ts'
 import { commitID } from './asset-import.ts'
-import type { CreativeMusicSource, ProjectOpen } from './project-content.ts'
+import { creativeDirections, type CreativeMusicSource, type ProjectOpen } from './project-content.ts'
 
 const id = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const scope = (sdk: AppSDK) => {
@@ -30,7 +30,7 @@ function result(value: unknown, projectID: string): ProjectOpen {
 }
 
 export function creativeDraft(direction: string, goal: string, brief: { client: string; audience: string; message: string; action: string }, musicSource: CreativeMusicSource | null, original?: Record<string, unknown>): Record<string, unknown> {
-  if (!['promo', 'advertisement', 'brand_film', 'music_video'].includes(direction) || !goal.trim() || goal.length > 256) throw new Error('请填写创作方向和 1 至 256 个字符的传播目标。')
+  if (typeof direction !== 'string' || !Object.hasOwn(creativeDirections, direction) || !goal.trim() || goal.length > 256) throw new Error('请填写创作方向和 1 至 256 个字符的创作要求。')
   const root = original ? structuredClone(original) : {
     schema_version: 1, kind: 'project-content', category: 'creative_video',
     creative_video: { direction, brief: { key: 'main', file_id: null, goal }, rights: [], concepts: [], selected_concept_key: null, sequences: [], shots: [], takes: [], edits: [], delivery_variants: [], reviews: [], packages: [] },
