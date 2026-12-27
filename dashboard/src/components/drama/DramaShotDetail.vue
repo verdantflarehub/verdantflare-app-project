@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
 import { useSceneScope } from '../../platform/scene-scope'
@@ -13,6 +13,8 @@ import {
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
 import { stagePreview } from '../../platform/drama-presentation'
 import { shotRunLink } from '../../platform/production-runs'
+import { mediaKind, reviewShots, workbench } from '../../platform/workbench'
+import ShotPlayback from '../ShotPlayback.vue'
 import ShotSheet from './ShotSheet.vue'
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
@@ -41,9 +43,28 @@ const preview = computed(() => {
   const paths = new Map(project.value.manifest.files.map(f => [f.file_id, f.path]))
   return stagePreview(shot.value, stage.value, id => paths.get(id))
 })
+const take = ref('')
+const scope = computed(() => JSON.stringify([project.value.project_id, project.value.revision_id,
+  episode.value?.key, scene.value?.key, shot.value?.key, stage.value]))
+watch(scope, () => { take.value = '' })
+const results = computed(() => {
+  if (!shot.value || !episode.value || !scene.value || stage.value === 'boards') return
+  const position = { episode: episode.value.key, scene: scene.value.key, shot: shot.value.key }
+  const key = ['shot', position.episode, position.scene, position.shot].join('/')
+  const shots = reviewShots(props.reader.content, { key, position }, project.value, workbench(project.value))
+  const paths = new Map(project.value.manifest.files.map(f => [f.file_id, f.path]))
+  const names = new Map(shot.value.versions.filter(v => v.purpose === 'shot_video')
+    .map(v => [v.file_refs.find(f => f.purpose === 'video')?.file_id, v.label]))
+  const files = shot.value.result_file_ids.filter(id => mediaKind(paths.get(id) || '') === 'video')
+    .map((id, i) => ({ id, label: (names.get(id) || '第 ' + (i + 1) + ' 条') +
+      (id === shots.current.file?.file_id ? ' · 已选用' : '') }))
+  const selected = files.find(f => f.id === take.value) || files.find(f => f.id === shots.current.file?.file_id) ||
+    files.find(f => f.id === preview.value?.fileId) || files[0]
+  if (selected) return { files, shots, selected }
+})
 const legacyResults = computed(() => {
   if (!shot.value || shot.value.versions.length || stage.value === 'boards') return []
-  return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId)
+  return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId && !results.value?.files.some(f => f.id === id))
 })
 const runLink = computed(() => shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref))
 const usages = computed(() => drama.value.usages.filter(u => shot.value ? u.target.episode_key === episode.value?.key && (!u.target.scene_key || u.target.scene_key === scene.value?.key) && (!u.target.shot_key || u.target.shot_key === shot.value.key) : false))
@@ -124,14 +145,25 @@ function usageMaterial(u: DramaUsage) {
         </RouterLink>
       </nav>
       <div class="stack">
+        <section v-if="results" class="panel">
+          <h2>{{ results.selected.id === results.shots.current.file?.file_id ? '整镜已选用' : '本镜审片' }}</h2>
+          <label v-if="results.files.length > 1">对照条次
+            <select data-testid="review-take" :value="results.selected.id"
+              @change="take = ($event.target as HTMLSelectElement).value">
+              <option v-for="item in results.files" :key="item.id" :value="item.id">{{ item.label }}</option>
+            </select>
+          </label>
+          <ShotPlayback :key="scope" :reader="reader" :shots="results.shots" :file="results.selected.id"
+            :label="results.selected.label" @preview="take = $event" />
+        </section>
         <DramaVersions v-if="preview?.version || (!scoped && shot.versions.length)" :reader="reader"
           :versions="shot.versions" :selections="shot.selected_versions" :preview-key="preview?.version?.key" />
-        <section v-else-if="preview?.fileId" class="panel">
+        <section v-else-if="preview?.fileId && !results?.files.some(f => f.id === preview?.fileId)" class="panel">
           <h2>{{ preview.badge }}</h2>
           <DramaFile :reader="reader" :file-id="preview.fileId" :label="shot.title" />
         </section>
-        <section v-else-if="scoped" class="panel"><p class="empty">{{ preview?.badge }}</p></section>
-        <section v-else class="panel">
+        <section v-else-if="scoped && !results" class="panel"><p class="empty">{{ preview?.badge }}</p></section>
+        <section v-else-if="!results" class="panel">
           <h2>制作准备</h2>
           <p class="empty">尚无制作候选，先核对素材选版、场景白模与灯光依据。</p>
           <div class="row">

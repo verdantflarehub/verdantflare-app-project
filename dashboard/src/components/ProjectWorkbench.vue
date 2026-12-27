@@ -19,6 +19,7 @@ import {
   workbench,
   workObjects,
   shotContext,
+  reviewShots,
   type TextSelection,
   type Proposal,
   type WorkbenchChange,
@@ -33,6 +34,7 @@ import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import WorkbenchAssets from './WorkbenchAssets.vue'
 import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
+import ShotPlayback from './ShotPlayback.vue'
 import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
@@ -299,8 +301,11 @@ const available = computed(() =>
     media.value.some((f) => id === f.file_id),
   ),
 )
+const shotReview = computed(() => video.value
+  ? reviewShots(props.reader.content, current.value, project.value, data.value)
+  : undefined)
 const visibleMedia = computed(() =>
-  [preview.value, selected.value, read('candidate'), ...current.value.files, read('reference')].find((id) =>
+  [preview.value, shotReview.value?.current.file?.file_id || '', selected.value, read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
 )
@@ -409,10 +414,17 @@ const audition = computed(
   () =>
     category.value === 'music' && visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'audio',
 )
+const inSequence = ref(false)
+const playback = computed(() =>
+  visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'video'
+    ? shotReview.value
+    : undefined,
+)
 const compareSelected = computed(
   () =>
     !second.value &&
     !audition.value &&
+    !playback.value &&
     !script.value &&
     chosenFile.value &&
     visibleMedia.value &&
@@ -1108,6 +1120,18 @@ function exportText() {
                 @preview="preview = $event"
                 @denied="emit('denied')"
               />
+              <ShotPlayback
+                v-else-if="playback && visibleMedia"
+                :key="JSON.stringify([project.project_id, project.revision_id, current.key])"
+                :reader="reader"
+                :shots="playback"
+                :standalone="!current.files.includes(visibleMedia)"
+                @sequence="inSequence = $event"
+                :file="visibleMedia"
+                :label="(playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
+                @preview="preview = $event"
+                @denied="emit('denied')"
+              />
               <ProjectMedia
                 v-else-if="visibleMedia && !script"
                 :key="visibleMedia"
@@ -1182,7 +1206,7 @@ function exportText() {
               生成依据已变化或无法核对，此版本仅供对照。当前选用保持不变。
             </small>
             <button
-              v-if="writer && !formal && canSelect && preview !== selected"
+              v-if="writer && !inSequence && !formal && canSelect && preview !== selected"
               class="btn"
               :disabled="busy || dirty || generating || recovery || conflict"
               @click="selectVersion"
@@ -1190,7 +1214,7 @@ function exportText() {
               选用当前版本
             </button>
             <button
-              v-if="cutFile"
+              v-if="cutFile && !inSequence"
               class="btn"
               data-testid="cut-source"
               :disabled="busy || dirty || generating || recovery || conflict"

@@ -380,35 +380,57 @@ export function mediaKind(path: string) {
 
 // Only an authored scene or sequence establishes adjacency. Workbench field order
 // and matching shot numbers in other episodes are not an editing timeline.
-export function shotContext(content: ProjectContent | null, current: WorkObject, project: ProjectOpen, rows: Workbench) {
-  const position = current.position
-  const files = project.manifest.files
-  function selected(object: string, original?: string | null) {
+export function reviewShots(content: ProjectContent | null, current: Pick<WorkObject, 'key' | 'position'>, project: ProjectOpen, rows: Workbench) {
+  const pos = current.position
+  const files = new Map(project.manifest.files.map(f => [f.file_id, f]))
+  function clip(key: string, id?: string | null) {
+    const file = id && files.get(id)
+    return { key, file: file && mediaKind(file.path) === 'video' ? file : undefined }
+  }
+  function chosen(object: string) {
     const choice = rows[object]?.selected
-    const file = files.find(f => choice
-      ? choice.human && f.file_id === choice.value && f.content_ref.version_id === choice.file_version
-      : f.file_id === original)
-    return file && mediaKind(file.path) === 'video' ? file.path : '待补选原片'
+    if (choice?.human && choice.file_version && files.get(choice.value)?.content_ref.version_id === choice.file_version)
+      return choice.value
   }
-  const scene = content?.ai_short_drama?.episodes.find(e => e.key === position?.episode)
-    ?.scenes.find(s => s.key === position?.scene)
-  let shots: { key: string; file: string }[] = []
-  if (scene && position) {
-    shots = scene.shots.map(s => ({
-      key: s.key,
-      file: selected(['shot', position.episode, scene.key, s.key].join('/'), s.selected_result_file_id),
-    }))
-  } else if (position?.shot && content?.creative_video) {
-    const groups = content.creative_video.sequences.filter(s => s.shot_keys.includes(position.shot))
-    if (groups.length === 1)
-      shots = groups[0].shot_keys.map(key => ({ key, file: selected('shot/' + key) }))
+  const scene = content?.ai_short_drama?.episodes.find(e => e.key === pos?.episode)
+    ?.scenes.find(s => s.key === pos?.scene)
+  const film = content?.creative_video
+  let shots: ReturnType<typeof clip>[] = []
+  if (scene && pos) {
+    shots = scene.shots.map(s => {
+      const object = ['shot', pos.episode, scene.key, s.key].join('/')
+      return clip(s.key, rows[object]?.selected ? chosen(object) : s.selected_result_file_id)
+    })
+  } else if (pos?.shot && film) {
+    const groups = film.sequences.filter(s => s.shot_keys.includes(pos.shot))
+    const formal = new Map<string, (string | null)[]>()
+    for (const t of film.takes) {
+      if (!formal.has(t.shot_key)) formal.set(t.shot_key, [])
+      if (t.status === 'selected') formal.get(t.shot_key)!.push(t.file_id)
+    }
+    function original(key: string) {
+      const ids = formal.get(key)
+      if (!ids) return chosen('shot/' + key)
+      return ids.length === 1 ? ids[0] : undefined
+    }
+    if (groups.length !== 1 || groups[0].shot_keys.filter(key => key === pos.shot).length !== 1)
+      return { current: clip('', original(pos.shot)) }
+    shots = groups[0].shot_keys.map(key => clip(key, original(key)))
   }
-  const i = shots.findIndex(s => s.key === position?.shot)
-  if (i < 0 || shots.filter(s => s.key === position?.shot).length !== 1)
-    return '本镜 · ' + selected(current.key) + '。尚无可核对的相邻镜顺序。'
-  const lines = ['本镜 ' + shots[i].key + ' · ' + shots[i].file]
-  for (const j of [i - 1, i + 1]) {
-    if (shots[j]) lines.push('仅对照 ' + shots[j].key + ' · ' + shots[j].file)
+  const index = shots.findIndex(s => s.key === pos?.shot)
+  if (index < 0 || shots.filter(s => s.key === pos?.shot).length !== 1)
+    return { current: clip('', chosen(current.key)) }
+  return { previous: shots[index - 1], current: shots[index], next: shots[index + 1] }
+}
+export type ReviewShots = ReturnType<typeof reviewShots>
+
+export function shotContext(content: ProjectContent | null, current: WorkObject, project: ProjectOpen, rows: Workbench) {
+  const { previous, current: shot, next } = reviewShots(content, current, project, rows)
+  const label = (item: typeof shot) => item.file?.path || '待补选原片'
+  if (!shot.key) return '本镜 · ' + label(shot) + '。尚无可核对的相邻镜顺序。'
+  const lines = ['本镜 ' + shot.key + ' · ' + label(shot)]
+  for (const item of [previous, next]) {
+    if (item) lines.push('仅对照 ' + item.key + ' · ' + label(item))
   }
   if (lines.length === 1) lines.push('当前范围没有相邻镜。')
   return lines.join('\n')
