@@ -215,3 +215,41 @@ test('one master can feed multiple MVs, a newer master never inherits those link
   assert.match(denied.html(), /暂时无法核对关联作品/)
   assert.doesNotMatch(denied.html(), /已关联/)
 })
+
+test('only the entry is the project description and generated filenames never replace a readable label', () => {
+  const entry = { ...file(7, 'entry.md'), role: 'review' }
+  const review = { ...file(8, 'review.md'), role: 'review' }
+  const project = manifest('music', [
+    entry,
+    review,
+    file(3, 'workbench/reference/' + id(92) + '.wav'),
+    file(4, 'mix.wav'),
+  ])
+  project.manifest.entry_document_id = entry.file_id
+  const rows = assets(project, {
+    main: { title: field('归航'), reference: selected(3), selected: selected(3) },
+  })
+  assert.equal(find(rows, 7).source, '项目说明')
+  assert.equal(find(rows, 8).source, '审核记录')
+  assert.equal(find(rows, 3).title, '归航 · 当前选用 · WAV · 000092')
+  assert.equal(find(rows, 4).title, 'mix.wav')
+  assert.equal(find(rows, 3).file.path, project.manifest.files[2].path)
+})
+
+test('a batch shares only identical outline text, each link keeps the draft and version', () => {
+  const drafts = Object.fromEntries(
+    Array.from({ length: 20 }, (_, n) => [
+      'draft/' + n,
+      { title: field('第' + n + '稿'), outline: field('末班船', n + 1) },
+    ]),
+  )
+  drafts['draft/6'].notes = field('改结尾')
+  drafts['draft/9'].outline = field('末班船已开', 21)
+  const rows = assets(manifest('script', []), drafts)
+  assert.equal(rows.length, 3)
+  const outline = rows.find((r) => r.text === '末班船')
+  assert.equal(outline.uses.length, 19)
+  assert.equal(outline.uses.find((u) => u.object === 'draft/6').textVersion, id(7))
+  assert.equal(rows.find((r) => r.text === '改结尾').title, '第6稿 · 修改说明')
+  assert.equal(rows.find((r) => r.text === '末班船已开').uses[0].object, 'draft/9')
+})

@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { accessStatus } from '../platform/client'
+import { readerError, type ProjectReader } from '../platform/project-reader'
+import { auditionRange, resumePosition } from '../platform/audition'
+
+const props = defineProps<{
+  reader: ProjectReader
+  file: string
+  chosen?: string
+  label: (id: string) => string
+}>()
+const emit = defineEmits<{ denied: []; preview: [id: string] }>()
+const audio = ref<HTMLAudioElement>()
+const source = ref(''),
+  problem = ref(''),
+  hint = ref('')
+const alternate = ref('')
+const lengths = ref(new Map<string, number>())
+const duration = computed(() => lengths.value.get(props.file) || 0)
+const comparison = computed(() =>
+  props.chosen && alternate.value
+    ? lengths.value.get(props.file === props.chosen ? alternate.value : props.chosen)
+    : undefined,
+)
+const start = ref(0),
+  end = ref(0),
+  looping = ref(false)
+const range = computed(() => auditionRange(duration.value, comparison.value, start.value, end.value))
+let position = 0,
+  playing = false
+watch(
+  () => [props.reader, props.file] as const,
+  async ([reader, id], _, cleanup) => {
+    let active = true
+    cleanup(() => {
+      active = false
+    })
+    const el = audio.value
+    if (el && el.readyState) {
+      position = el.currentTime
+      playing = !el.paused && !el.ended
+    }
+    el?.pause()
+    if (id !== props.chosen) alternate.value = id
+    hint.value = problem.value = source.value = ''
+    try {
+      const url = await reader.media(id, 'audio')
+      if (active) source.value = url
+    } catch (e) {
+      if (!active) return
+      playing = false
+      if (accessStatus(e)) emit('denied')
+      problem.value = readerError(e)
+    }
+  },
+  { immediate: true },
+)
+function loaded(event: Event) {
+  const el = event.currentTarget as HTMLAudioElement
+  if (el !== audio.value || !Number.isFinite(el.duration) || el.duration <= 0) return
+  lengths.value.set(props.file, el.duration)
+  if (!end.value) end.value = el.duration
+  if (looping.value && !range.value.valid) {
+    looping.value = false
+    playing = false
+    hint.value = '选段超出这一版，已暂停循环。'
+  } else if (position >= el.duration) hint.value = '此版较短，已定位到末尾。'
+  el.currentTime = resumePosition(
+    position,
+    el.duration,
+    looping.value ? { start: start.value, stop: range.value.stop } : undefined,
+  )
+  if (playing) play(el)
+}
+function play(el: HTMLAudioElement) {
+  el.play().catch(() => {
+    if (el === audio.value) hint.value = '请点播放继续试听。'
+  })
+}
+onBeforeUnmount(() => audio.value?.pause())
+function repeat(event: Event) {
+  const el = event.currentTarget as HTMLAudioElement
+  if (el !== audio.value || !looping.value || !range.value.valid || el.seeking) return
+  const ended = el.ended
+  if (ended || el.currentTime >= range.value.stop || el.currentTime < start.value) {
+    el.currentTime = start.value
+    if (ended) play(el)
+  }
+}
+function toggleLoop() {
+  looping.value = !looping.value
+  if (looping.value && audio.value) {
+    audio.value.currentTime = start.value
+    play(audio.value)
+  }
+}
+</script>
+<template>
+  <section class="listen" aria-label="段落试听" data-testid="track-audition">
+    <strong>{{ file === chosen ? '正在试听已选版' : '正在试听' }} · {{ label(file) }}</strong>
+    <div v-if="chosen && alternate && alternate !== chosen" class="switch">
+      <button class="btn" type="button" :aria-pressed="file === chosen" @click="emit('preview', chosen)">
+        A · 已选版
+      </button>
+      <button
+        class="btn"
+        type="button"
+        :aria-pressed="file === alternate"
+        @click="emit('preview', alternate)"
+      >
+        B · 试听版
+      </button>
+    </div>
+    <p v-if="problem" role="alert">{{ problem }}</p>
+    <span v-else-if="!source">正在读取音频…</span>
+    <template v-else>
+      <audio
+        :key="file"
+        ref="audio"
+        :src="source"
+        controls
+        preload="metadata"
+        :aria-label="label(file)"
+        @loadedmetadata="loaded"
+        @timeupdate="repeat"
+        @ended="repeat"
+        @error="problem = '无法播放此版本，请检查原件。'"
+      ></audio>
+      <div v-if="duration" class="switch">
+        <label
+          >从
+          <input
+            v-model.number="start"
+            aria-label="循环起点"
+            type="number"
+            min="0"
+            :max="duration"
+            step="0.01"
+            @input="looping = false"
+          />
+          秒</label
+        >
+        <label
+          >到
+          <input
+            v-model.number="end"
+            aria-label="循环终点"
+            type="number"
+            min="0"
+            :max="duration"
+            step="0.01"
+            @input="looping = false"
+          />
+          秒</label
+        >
+        <button
+          type="button"
+          class="btn"
+          :disabled="!range.valid"
+          :aria-pressed="looping"
+          @click="toggleLoop"
+        >
+          {{ looping ? '结束循环' : '循环试听' }}
+        </button>
+      </div>
+      <small v-if="comparison && comparison !== duration"
+        >共同试听范围 0 – {{ +range.limit.toFixed(3) }} 秒，按原速播放。</small
+      >
+      <small v-if="duration && !range.valid">请在可听范围内设置起点，终点须晚于起点。</small>
+      <small v-else-if="duration && end > range.stop"
+        >本次循环至 {{ +range.stop.toFixed(3) }} 秒，保留原选段。</small
+      >
+      <small v-if="hint" role="status">{{ hint }}</small>
+    </template>
+  </section>
+</template>
+<style scoped>
+.listen {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+audio {
+  width: 100%;
+}
+.switch {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+input {
+  width: 6.5em;
+  max-width: 100%;
+}
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+</style>

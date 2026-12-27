@@ -30,6 +30,7 @@ import { singleFilm } from '../platform/work-structure'
 import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import WorkbenchAssets from './WorkbenchAssets.vue'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
+import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
 import ScriptWriting from './ScriptWriting.vue'
@@ -246,6 +247,15 @@ watch([chosenFile, () => props.reader, () => current.value.key], cancelDownload)
 const assetRows = computed(() =>
   projectAssets(project.value, props.reader.content, data.value, objects.value),
 )
+const fileLabels = computed(
+  () =>
+    new Map(
+      assetRows.value.flatMap((row) =>
+        row.file && row.generatedPath ? [[row.file.file_id, row.title] as const] : [],
+      ),
+    ),
+)
+const fileLabel = (id: string) => fileLabels.value.get(id) || fileName(id)
 const router = useRouter()
 const referenceTarget = computed(() =>
   writer.value &&
@@ -321,9 +331,14 @@ const formal = computed(
     (current.value.formal ||
       project.value.manifest.domain_documents.some((d) => d.document_type === 'project-content')),
 )
+const audition = computed(
+  () =>
+    category.value === 'music' && visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'audio',
+)
 const compareSelected = computed(
   () =>
     !second.value &&
+    !audition.value &&
     !script.value &&
     chosenFile.value &&
     visibleMedia.value &&
@@ -561,7 +576,7 @@ function showValue(field: string, value: string) {
   }
   return value
     ? ['reference', 'selected', 'candidate'].includes(field)
-      ? fileName(value)
+      ? fileLabel(value)
       : value
     : '（清空）'
 }
@@ -921,14 +936,24 @@ function exportText() {
           <p v-if="current.description">{{ current.description }}</p>
           <div class="preview" :class="{ pair: second || compareSelected }">
             <div>
-              <h3 v-if="compareSelected">预览 · {{ fileName(visibleMedia!) }}</h3>
+              <h3 v-if="compareSelected">预览 · {{ fileLabel(visibleMedia!) }}</h3>
+              <TrackAudition
+                v-if="audition && visibleMedia"
+                :key="[project.project_id, project.revision_id, current.key].join('/')"
+                :reader="reader"
+                :file="visibleMedia"
+                :chosen="chosenFile?.file_id"
+                :label="fileLabel"
+                @preview="preview = $event"
+                @denied="emit('denied')"
+              />
               <ProjectMedia
-                v-if="visibleMedia && !script"
+                v-else-if="visibleMedia && !script"
                 :key="visibleMedia"
                 :reader="reader"
                 :file-id="visibleMedia"
                 :kind="mediaKind(fileName(visibleMedia))"
-                :label="fileName(visibleMedia)"
+                :label="fileLabel(visibleMedia)"
                 contain
                 @denied="emit('denied')"
               />
@@ -959,12 +984,12 @@ function exportText() {
               <p class="copy">{{ data[second.key]?.prompt?.value || second.description || '暂无正文' }}</p>
             </div>
             <div v-else-if="compareSelected && chosenFile">
-              <h3>已选用 · {{ chosenFile.path }}</h3>
+              <h3>已选用 · {{ fileLabel(chosenFile.file_id) }}</h3>
               <ProjectMedia
                 :reader="reader"
                 :file-id="chosenFile.file_id"
                 :kind="outputKind"
-                :label="chosenFile.path"
+                :label="fileLabel(chosenFile.file_id)"
                 contain
                 @denied="emit('denied')"
               />
@@ -972,8 +997,10 @@ function exportText() {
           </div>
           <div v-if="available.length && !script" class="row">
             <select v-model="preview" data-testid="preview-version" aria-label="预览版本">
-              <option value="">{{ chosenFile ? '已选用 · ' + chosenFile.path : '预览项目原件' }}</option>
-              <option v-for="id in available" :key="id" :value="id">{{ fileName(id) }}</option>
+              <option value="">
+                {{ chosenFile ? '已选用 · ' + fileLabel(chosenFile.file_id) : '预览项目原件' }}
+              </option>
+              <option v-for="id in available" :key="id" :value="id">{{ fileLabel(id) }}</option>
             </select>
             <small v-if="!formal && previewMatchesKind && preview !== selected && !canSelect">
               生成依据已变化或无法核对，此版本仅供对照。当前选用保持不变。
@@ -1069,7 +1096,9 @@ function exportText() {
               <label v-if="!script"
                 >参考资料<select :value="read('reference')" @change="input('reference', $event)">
                   <option value="">不使用参考</option>
-                  <option v-for="f in references" :key="f.file_id" :value="f.file_id">{{ f.path }}</option>
+                  <option v-for="f in references" :key="f.file_id" :value="f.file_id">
+                    {{ fileLabel(f.file_id) }}
+                  </option>
                 </select></label
               >
               <label v-if="!script && writer" class="btn"

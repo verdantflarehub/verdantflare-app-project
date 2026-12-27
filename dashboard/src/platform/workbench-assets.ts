@@ -1,9 +1,10 @@
 import { filePurpose } from './file-purpose.ts'
-import { mediaKind, mvAudioObject, type Workbench, type WorkObject } from './workbench.ts'
+import { mediaKind, mvAudioObject, types, type Workbench, type WorkObject } from './workbench.ts'
 import type { ContentRef, DramaVersion, ProjectContent, ProjectFile, ProjectOpen } from './project-content.ts'
 
 export type AssetUse = {
   label: string
+  textVersion?: string
   object?: string
   tab?: string
   position?: Record<string, string>
@@ -17,6 +18,7 @@ export type AssetEntry = {
   version: string
   file?: ProjectFile
   text?: string
+  generatedPath?: boolean
   scriptObject?: string
   uses: AssetUse[]
 }
@@ -34,13 +36,22 @@ export function projectAssets(
 ) {
   const files = new Map<string, AssetEntry>()
   const texts: AssetEntry[] = []
+  const outlines = new Map<string, AssetEntry>()
   for (const file of project.manifest.files) {
     const version = file.content_ref.version_id
+    const entry = file.file_id === project.manifest.entry_document_id
+    const purpose = entry
+      ? '项目说明'
+      : file.role === 'candidate'
+        ? '候选'
+        : file.role === 'selected'
+          ? '选用记录'
+          : filePurpose(file.role)
     files.set(file.file_id, {
       key: file.file_id + '/' + version,
-      title: file.path.split('/').pop() || file.path,
+      title: entry ? purpose : file.path.split('/').pop() || file.path,
       kind: kinds[mediaKind(file.path)],
-      source: filePurpose(file.role),
+      source: purpose,
       version,
       file,
       uses: [],
@@ -80,28 +91,35 @@ export function projectAssets(
       }
     }
     const writing = project.manifest.category === 'script'
-    const fields = writing ? ['prompt', 'idea', 'source', 'characters', 'scenes'] : ['lyrics']
     const labels: Record<string, string> = {
       prompt: row.final?.human && row.final.value === row.prompt?.version ? '定稿' : '正文',
       idea: '故事起点',
       source: '原作片段',
-      characters: '人物小传',
-      scenes: '分场',
-      lyrics: '歌词',
+      ...Object.fromEntries(types.script.sections),
     }
-    for (const field of fields) {
+    for (const [field, label] of Object.entries(writing ? labels : { lyrics: '歌词' })) {
       const value = row[field]
       if (!value?.value.trim()) continue
-      texts.push({
+      // Group matching outlines for display only. Each draft keeps its own version and link.
+      const use = { label: name + ' · ' + label, object: key, textVersion: value.version }
+      const same = field === 'outline' && outlines.get(value.value)
+      if (same) {
+        same.uses.push(use)
+        same.title = label + ' · ' + same.uses.length + ' 稿同文'
+        continue
+      }
+      const item: AssetEntry = {
         key: [key, field, value.version].join('/'),
-        title: name + ' · ' + labels[field],
+        title: use.label,
         kind: writing ? '剧本' : '歌词',
         version: value.version,
         source: '工作台',
         text: value.value,
         scriptObject: field === 'prompt' ? key : undefined,
-        uses: [{ label: name + ' · ' + labels[field], object: key }],
-      })
+        uses: [use],
+      }
+      texts.push(item)
+      if (field === 'outline') outlines.set(value.value, item)
     }
   }
   const track = board[mvAudioObject]?.reference
@@ -256,6 +274,15 @@ export function projectAssets(
       for (const f of v.file_refs) add(f.file_id, target, f.content_ref)
       for (const id of v.reference_file_ids) add(id, { ...target, label: label + ' · 参考' })
     }
+  }
+  for (const row of files.values()) {
+    const path = row.file!.path
+    if (!/^workbench\/(reference|candidate|selected)\/[0-9a-f-]{36}\.\w+$/i.test(path)) continue
+    const primary = row.uses.find((u) => u.label.endsWith(' · 当前选用')) || row.uses[0]
+    const format = path.slice(path.lastIndexOf('.') + 1).toUpperCase()
+    row.generatedPath = true
+    const role = row.source === '参考资料' ? '参考' : row.source
+    row.title = [primary?.label || role + row.kind, format, row.version.slice(-6)].join(' · ')
   }
   return [...texts, ...files.values()]
 }

@@ -35,7 +35,15 @@ const matching = computed(() => {
     (r) =>
       (!filter.value || filter.value === r.kind) &&
       (!q ||
-        [r.kind, r.title, r.source, r.file?.path, r.version, ...r.uses.map((u) => u.label)]
+        [
+          r.kind,
+          r.title,
+          r.source,
+          r.file?.path,
+          r.version,
+          r.text,
+          ...r.uses.flatMap((u) => [u.label, u.textVersion]),
+        ]
           .join(' ')
           .toLowerCase()
           .includes(q)),
@@ -182,7 +190,7 @@ watch(
         aria-label="查找资产"
         data-testid="asset-search"
         type="search"
-        placeholder="搜索名称、来源、版本或使用位置"
+        placeholder="搜索名称、正文、版本或使用位置"
       />
     </div>
     <div v-if="current" class="inventory-body">
@@ -197,11 +205,19 @@ watch(
         >
           <span>{{ r.kind }} · {{ r.source }}</span>
           <strong>{{ r.title }}</strong>
-          <small>{{ r.text?.slice(0, 48) || r.uses[0]?.label || r.file?.path }}</small>
+          <small>{{
+            r.text?.slice(0, 48) ||
+            (r.uses.length > 1
+              ? r.uses.length + ' 个项目内使用位置'
+              : r.uses[0]?.label && !r.title.startsWith(r.uses[0].label)
+                ? r.uses[0].label
+                : '')
+          }}</small>
         </button>
       </div>
       <article :key="current.key" data-testid="asset-preview">
-        <span
+        <span v-if="current.text && current.uses.length > 1">同文稿件各自保留版本</span>
+        <span v-else
           >{{ current.source }} · 版本
           <code :title="current.version">{{ current.version.slice(-12) }}</code></span
         >
@@ -216,7 +232,10 @@ watch(
           @denied="emit('denied')"
         />
         <p v-if="current.text" class="manuscript">{{ current.text }}</p>
-        <p v-if="current.file">{{ current.file.path }}</p>
+        <details v-if="current.file">
+          <summary>项目文件路径</summary>
+          <code>{{ current.file.path }}</code>
+        </details>
         <button
           v-if="canReuse"
           type="button"
@@ -246,7 +265,9 @@ watch(
             :key="i"
             :to="link(use.tab || 'desk', use.position)"
             @click="use.object && emit('open', use.object, current.file?.file_id)"
-            >{{ use.label }} ›</RouterLink
+            >{{ use.label }}
+            <small v-if="use.textVersion && current.uses.length > 1">· {{ use.textVersion.slice(-8) }}</small>
+            ›</RouterLink
           >
         </div>
       </article>
