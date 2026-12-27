@@ -958,7 +958,7 @@ function storyboardFixture() {
   const where = ep.key + '/' + sc.key + '/'
   const value = (text: string) => ({ value: text, version: id(34), human: true })
   Object.assign(reader.project.manifest, {extensions: {'studio.workbench': {
-    ['shot/' + where + 'SH003']: { board: value('接住绳子再回头'), camera: value('低机位跟拍'), lighting: value('风灯亮着'), retake: value('保留手写走位') },
+    ['shot/' + where + 'SH003']: { first: value('1'), priority: value('绳结必须接上'), board: value('接住绳子再回头'), camera: value('低机位跟拍'), lighting: value('风灯亮着'), retake: value('保留手写走位') },
     ['shot/other/' + sc.key + '/SH003']: { lighting: value('另一集的指示') },
   }}})
   const r = renderer()
@@ -971,6 +971,8 @@ test('storyboard selection keeps scene order and human directions on both sides 
   sc.shots[1].segments = [{key:'b',order:2,label:'回头看'}, {key:'a',order:1,label:'手接绳'}]
   const board = await view('boards/' + where + 'SH003')
   assert.match(board, /shot-wall-grid/)
+  assert.match(r.css(), /dialog[^{}]*\{[^}]*position:\s*fixed[^}]*margin:\s*auto/)
+  assert.match(board, /关键镜[^]*首拍/)
   assert.match(board, /aria-current="true"/)
   assert.match(board, /进入拍摄/)
   assert.ok(board.includes('production/shots/' + where + 'SH003'))
@@ -981,7 +983,7 @@ test('storyboard selection keeps scene order and human directions on both sides 
   assert.match(shoot, /本场镜头/)
   assert.ok(shoot.includes('production/boards/' + where + 'SH003'))
   for (const html of [board, shoot]) {
-    for (const text of ['接住绳子再回头','低机位跟拍','风灯亮着','保留手写走位']) assert.ok(html.includes(text), text)
+    for (const text of ['接住绳子再回头','低机位跟拍','风灯亮着','保留手写走位','绳结必须接上','本场首拍']) assert.ok(html.includes(text), text)
     assert.doesNotMatch(html, /另一集的指示/)
   }
 })

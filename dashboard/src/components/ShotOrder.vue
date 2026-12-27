@@ -57,6 +57,7 @@ function start(){
     }
   }catch{blocked.value=true;error.value='请检查本地保存记录。'}
   modal.value?.showModal()
+  void nextTick(()=>list.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest'}))
 }
 function move(key:string,to:number){
   order.value=moveShot(order.value,key,to)
@@ -163,7 +164,7 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
 </template>
 
 <style scoped>
-dialog {width:min(490px,90vw);max-height:85vh;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:0;overflow:auto;overflow-wrap:anywhere}
+dialog {position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(490px,90vw);max-height:85vh;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:0;overflow:auto;overflow-wrap:anywhere}
 dialog::backdrop {background:rgb(0 0 0 / .48)}
 form,fieldset {display:grid;gap:15px;min-width:0;margin:0;border:0;padding:0}
 form {padding:22px}
