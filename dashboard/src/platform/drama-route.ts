@@ -25,6 +25,15 @@ export interface DramaView {
   query: DramaQuery
 }
 
+// Legacy shot-only links are safe only when the shot occurs once in the entire work.
+// Include shots without a linked chapter when checking for ambiguity.
+export function continuityTargets<T extends { key: string; episode: { key: string }; scene: { key: string } }>(
+  rows: readonly T[], key: string, episode: string, scene: string,
+): T[] {
+  if (!key || Boolean(episode) !== Boolean(scene)) return []
+  return rows.filter(row => row.key === key && (!episode || row.episode.key === episode && row.scene.key === scene))
+}
+
 export function isDramaKey(value: string) { return keyPattern.test(value) && value.length <= 64 }
 function one(params: URLSearchParams, key: string) { const values = params.getAll(key); return values.length === 1 ? values[0] : undefined }
 function keep(value: string | undefined, pattern: RegExp) { return value && pattern.test(value) ? value : undefined }

@@ -21,7 +21,7 @@ import DramaEditingView from './DramaEditingView.vue'
 import DramaDeliveryView from './DramaDeliveryView.vue'
 import DramaProductionView from './DramaProductionView.vue'
 import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
-import { dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
+import { continuityTargets, dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
 
 const emit = defineEmits<{ saved: [] }>()
 const props = defineProps<{ reader: ProjectReader; tab: string; hideCrumb?: boolean }>()
@@ -103,9 +103,9 @@ const continuityShots = computed(() => drama.value.episodes.flatMap(episode =>
     key: sh.key, title: sh.title, episode, scene,
     refs: sh.definition_refs.filter(r => continuityFiles.value.has(r.file_id) && r.anchor),
   })))))
-const continuityMatches = computed(() => continuityShots.value.filter(entry =>
-  entry.key === q('continuity') && (!q('episode') && !q('scene') ||
-    entry.episode.key === q('episode') && entry.scene.key === q('scene'))))
+const continuityMatches = computed(() => continuityTargets(
+  continuityShots.value, q('continuity'), q('episode'), q('scene'),
+))
 const continuityEntry = computed(() => {
   const rows = continuityMatches.value
   return rows.length === 1 && rows[0].refs.length ? rows[0] : undefined
@@ -308,7 +308,7 @@ const crumbs = computed(() => dramaBreadcrumb(currentView(), {
   material: material.value?.name,
   episode: episode.value?.title,
   scene: scene.value?.title,
-  shot: shot.value?.title || continuityEntry.value?.title,
+  shot: q('continuity') ? (continuityMatches.value.length === 1 ? continuityMatches.value[0].title : undefined) : shot.value?.title,
   deliverable: delivery.value?.title,
   state: state.value?.name,
   setup: activeSetup.value?.label || q('setup') || undefined,
@@ -490,7 +490,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
             </template>
 
             <div v-else class="setting-grid">
-              <p v-if="q('continuity')" role="status">多个场次使用同一镜号，请选择集和场次。</p>
+              <p v-if="q('continuity')" role="status" class="continuity-choice">多个场次使用同一镜号，请选择集和场次。</p>
               <RouterLink v-for="entry in visibleContinuity" :key="`${entry.episode.key}/${entry.scene.key}/${entry.key}`" class="setting-card"
                 :to="link({ episode: entry.episode.key, scene: entry.scene.key, continuity: entry.key })">
                 <div class="material-copy">
@@ -560,6 +560,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 </template>
 
 <style scoped>
+.continuity-choice { grid-column: 1 / -1; }
 .material-grid.kind-character .material-card {border-radius:12px;box-shadow:var(--vf-shadow-card)}
 .material-grid.kind-character .media-thumb {aspect-ratio:1}
 .material-grid.kind-character .media-thumb :deep(img) {object-fit:contain;object-position:center}

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canonicalRoute, legacyStudioTarget, nativeRunTarget, projectTarget, worldTarget, useAssetTarget } from '../src/platform/route-links.ts'
-import { dramaBreadcrumb, dramaBrowserTarget, parseDramaPath, rememberDramaListContext } from '../src/platform/drama-route.ts'
+import { continuityTargets, dramaBreadcrumb, dramaBrowserTarget, parseDramaPath, rememberDramaListContext } from '../src/platform/drama-route.ts'
 import { reviewPath } from '../src/platform/set-review.ts'
 const a = '01900000-0000-7000-8000-000000000001', b = '01900000-0000-7000-8000-000000000002'
 test('fixed review path is canonical before host echo and keeps state outside the reserved review suffix', () => {
@@ -144,4 +144,15 @@ test('incomplete or invalid continuity scopes never become legacy shot links', (
     assert.equal(parseDramaPath(base + '/' + suffix)?.continuity, undefined)
   }
   assert.equal(dramaBrowserTarget(base + '/SH003', {episode:'E2'})?.path, base)
+})
+
+test('continuity headings and chapters share the same matches including unlinked shots', () => {
+  const shot = (episode: string, scene: string, title: string, key = 'SH003') =>
+    ({episode:{key:episode}, scene:{key:scene}, key, title})
+  const rows = [shot('E1','S1','放绳'), shot('E2','S1','接绳'), shot('E2','S2','收绳'), shot('E2','S3','无章节'), shot('E2','S1','灯灭','SH004')]
+  for (const row of rows) assert.deepEqual(continuityTargets(rows, row.key, row.episode.key, row.scene.key), [row])
+  assert.equal(continuityTargets(rows, 'SH003', '', '').length, 4)
+  assert.deepEqual(continuityTargets(rows, 'SH004', '', ''), [rows[4]])
+  assert.deepEqual(continuityTargets(rows, 'SH003', 'E2', ''), [])
+  assert.deepEqual(continuityTargets(rows, 'SH003', 'E1', 'S2'), [])
 })
