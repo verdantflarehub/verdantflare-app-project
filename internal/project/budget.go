@@ -71,7 +71,8 @@ func schemaRequired(schema map[string]any) []any { keys, _ := schema["required"]
 func budgetControl(a map[string]any) string {
 	for k := range a {
 		switch strings.ToLower(strings.ReplaceAll(k, "_", "")) {
-		case "budget", "budgetlimit", "budgetunit", "budgetpercall", "totalbudget", "priceceiling", "maxcost", "maxprice", "costlimit", "points", "platformpoints", "quoteid":
+		case "budget", "budgetlimit", "budgetunit", "budgetpercall", "totalbudget", "priceceiling", "maxcost", "maxprice", "costlimit", "points", "platformpoints", "quoteid",
+			"approval", "approved", "approvalid", "budgetapproved":
 			return k
 		}
 	}

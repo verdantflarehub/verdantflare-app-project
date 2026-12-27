@@ -79,7 +79,8 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 	quote("project.creation_space", registration, 400, "INVALID_ARGUMENT")
 	quote("project.open", map[string]any{}, 400, "arguments.project_id")
 	quote("project.open", map[string]any{"project_id": id(4)}, 503, "DEPENDENCY")
-	for _, field := range []string{"budget_limit", "budget_unit", "budget_per_call", "total_budget", "price_ceiling", "points", "platform_points"} {
+	for _, field := range []string{"budget_limit", "budget_unit", "budget_per_call", "total_budget", "price_ceiling", "points", "platform_points",
+		"budget", "quote_id", "approval", "approved", "approval_id", "budget_approved", "budgetApproved"} {
 		for _, value := range []any{nil, 0} {
 			args := map[string]any{field: value}
 			for _, tc := range []struct {
