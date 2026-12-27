@@ -76,6 +76,9 @@ test('mounted writer keeps the seventh instruction across a failure, rename, reo
     view.mount('components/ScriptWriting.vue', { project, data, object, save, disabled: false, skill: '' })
   let writer = await mount('main')
   await writer.click('write-batch')
+  // Under concurrent test load the initial render can settle before all twenty asynchronous writes finish.
+  const deadline = Date.now() + 5000
+  while (!writer.html().includes('19 稿，1 稿未完成') && Date.now() < deadline) await writer.settle(1)
   assert.equal(calls.length, 20)
   assert.match(writer.html(), /19 稿，1 稿未完成/)
   const key = calls[6].target.key

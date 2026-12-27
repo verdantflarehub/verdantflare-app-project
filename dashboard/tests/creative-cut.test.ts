@@ -300,6 +300,8 @@ test('delivery keeps the exact package on a shared variant and rejects mismatche
     assert.doesNotMatch(view.html(), /成片 · 客户|编辑交付与审核|studio · und/)
     assert.match(view.html(), /下载成片/)
     assert.match(view.html(), /回到剪辑 · 方案 2/)
+    assert.doesNotMatch(view.html(), /<a[^>]*aria-current="page"[^>]*>回到剪辑/)
+    assert.equal(view.html().match(/aria-current="page"/g)?.length, 2)
     await view.navigate('/projects?variant=' + id(50) + '&package=' + id(61))
     assert.match(view.html(), /请重新选择交付版/)
     assert.doesNotMatch(view.html(), /下载成片|播放视频/)

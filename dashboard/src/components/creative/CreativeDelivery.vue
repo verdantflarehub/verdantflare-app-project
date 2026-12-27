@@ -51,7 +51,7 @@ watch(() => [props.reader.project?.revision_id, pack.value?.key, pack.value?.med
   <section class="delivery">
     <div v-if="!work.delivery_variants.length" class="empty">
       <p>尚无成片。</p>
-      <RouterLink :to="source">{{ work.edits.length ? '选择剪辑方案生成成片' : '前往剪辑' }}</RouterLink>
+      <RouterLink :to="source" aria-current-value="false">{{ work.edits.length ? '选择剪辑方案生成成片' : '前往剪辑' }}</RouterLink>
     </div>
     <div v-else class="layout">
       <nav aria-label="交付版">
@@ -100,7 +100,7 @@ watch(() => [props.reader.project?.revision_id, pack.value?.key, pack.value?.med
         />
         <p v-else>此交付版尚未登记成片。</p>
         <div class="bar">
-          <RouterLink :to="source">{{
+          <RouterLink :to="source" aria-current-value="false">{{
             variant.edit_key ? '回到剪辑 · ' + editName(work.edits, variant.edit_key) : '选择剪辑方案'
           }}</RouterLink>
           <span v-if="pack">{{ deliveryState(pack.state) }}</span>
@@ -175,7 +175,7 @@ nav a {
 a {
   color: var(--accent);
 }
-a[aria-current] {
+a[aria-current="page"] {
   border-color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 4px;
