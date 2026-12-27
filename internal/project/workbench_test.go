@@ -390,16 +390,78 @@ func TestPreviewReceiptReadsFixedInputs(t *testing.T) {
 			"generation": {Human: true, Version: newID(), workValue: workValue{Value: string(raw)}},
 		}), nil
 	}
-	stamp, err := resolvePreviewInputs(rev, op, lookup)
+	src := Source{Kind: "task_output", ServiceID: "image", RunID: op.TaskID}
+	stamp, err := resolvePreviewInputs(rev, op, src, lookup)
 	if err != nil || stamp != versions {
 		t.Fatal("did not archive late result under original inputs", stamp, err)
 	}
 	for k, v := range map[string]any{"taskId": "another", "status": "running", "versions": "spoof", "revision": rev, "outputs": []map[string]string{{"artifactId": media, "sha256": "different"}}} {
 		old := receipt[k]
 		receipt[k] = v
-		if _, e := resolvePreviewInputs(rev, op, lookup); e != ErrConflict {
+		if _, e := resolvePreviewInputs(rev, op, src, lookup); e != ErrConflict {
 			t.Fatal(k, e)
 		}
 		receipt[k] = old
+	}
+}
+
+func TestWorkbenchOrderOrigin(t *testing.T) {
+	const suffix = "0123456789abcdef0123456789abcdef"
+	for _, provider := range []string{"image", "video"} {
+		task := "imgtask-0123456789abcdef"
+		if provider == "video" {
+			task = "video_task_" + suffix
+		}
+		order := provider + "_order_" + suffix
+		receipt := previewReceipt{Task: task, Order: order}
+		src := Source{Kind: "task_output", ServiceID: provider, RunID: order, TaskID: newID()}
+		if !receipt.matchesSource(src) {
+			t.Fatal(provider, "did not match order")
+		}
+		for _, bad := range []previewReceipt{{Task: task}, {Task: task, Order: provider + "_order_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, {Task: order, Order: order}, {Task: "unrelated", Order: order}} {
+			if bad.matchesSource(src) {
+				t.Fatal(provider, "accepted wrong receipt")
+			}
+		}
+		src.ServiceID = "music"
+		if receipt.matchesSource(src) {
+			t.Fatal("wrong service")
+		}
+		src.ServiceID = provider
+		src.Kind = "user_import"
+		if receipt.matchesSource(src) {
+			t.Fatal("wrong source kind")
+		}
+		src.Kind = "task_output"
+		src.RunID = task
+		if receipt.matchesSource(src) {
+			t.Fatal("order mismatch fell back to task id")
+		}
+		receipt.Order = ""
+		if !receipt.matchesSource(src) {
+			t.Fatal("legacy task")
+		}
+	}
+}
+
+func TestRequestedPlanUsesProjectFormat(t *testing.T) {
+	for format, want := range map[string]string{
+		"dance": "director-dance", "ad": "director-commercial", "mv": "director-mv", "talk": "director-explainer",
+		"short_drama": "director-drama", "short_film": "director-film", "film": "director-film", "series": "director-film",
+	} {
+		q := filmQuery{Stage: "plan", Problem: "舞者从广告牌前经过，拉远后才看见队伍。", productionFormat: format}
+		result, err := filmAnswer(Principal{}, q, "test")
+		if err != nil || result.(map[string]any)["director"] != want {
+			t.Fatalf("%s: %v %v", format, result, err)
+		}
+	}
+	q := filmQuery{Stage: "plan", Problem: "请广告总导演安排舞者动作", productionFormat: "dance"}
+	if projectPlanDirector(q) != "director-commercial" {
+		t.Fatal("explicit request lost")
+	}
+	q.productionFormat = ""
+	q.Problem = "舞蹈镜头，最后才发现整支队伍"
+	if projectPlanDirector(q) != "director-dance" {
+		t.Fatal("legacy project routing lost")
 	}
 }

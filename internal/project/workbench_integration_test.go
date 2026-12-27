@@ -12,6 +12,11 @@ import (
 )
 
 func TestWorkbenchMedia(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { checkWorkbenchMedia(t, "") })
+	t.Run("order", func(t *testing.T) { checkWorkbenchMedia(t, "image_order_"+strings.Repeat("c", 32)) })
+}
+
+func checkWorkbenchMedia(t *testing.T, order string) {
 	f, content, _, restart := setupPublicationIntegration(t)
 	s := restart()
 	ctx := t.Context()
@@ -77,15 +82,29 @@ func TestWorkbenchMedia(t *testing.T) {
 	}
 	basis := edit(saved, "main", "prompt", "初稿", "")
 	b, _ := readWorkbench(basis.Manifest)
+	if order != "" {
+		v.Source.RunID = order
+		content.versions[ref] = v
+	}
 	receipt, _ := json.Marshal(map[string]any{
-		"revision": basis.RevisionID, "versions": generationInputs("image", b["main"]),
-		"status": "completed", "taskId": v.Source.RunID, "outputs": []map[string]string{{"artifactId": media, "sha256": v.SHA256}},
+		"orderId": order, "revision": basis.RevisionID, "versions": generationInputs("image", b["main"]),
+		"status": "completed", "taskId": op[0].TaskID, "outputs": []map[string]string{{"artifactId": media, "sha256": v.SHA256}},
 	})
 	recorded := edit(basis, "main", "generation", string(receipt), "")
 	otherObject := edit(recorded, "draft/another", "prompt", "其他画面", "")
 	op[0].Field = "candidate"
 	r.ExpectedRevisionID = otherObject.RevisionID
 	r.CommitID = newID()
+	if order != "" {
+		wrong := v
+		wrong.Source.RunID = "image_order_" + strings.Repeat("d", 32)
+		content.versions[ref] = wrong
+		if _, e := s.DashboardEdit(ctx, p, r); !errors.Is(e, ErrForbidden) {
+			t.Fatal("wrong order", e)
+		}
+		content.versions[ref] = v
+		r.CommitID = newID()
+	}
 	archived, e := s.DashboardEdit(ctx, p, r)
 	if e != nil {
 		t.Fatal(e)

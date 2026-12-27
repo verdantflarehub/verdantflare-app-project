@@ -316,7 +316,36 @@ func generationInputs(category string, row map[string]workField) string {
 	return strings.Join(keys, "|")
 }
 
+var (
+	imageOrder = regexp.MustCompile(`^image_order_[0-9a-f]{32}$`)
+	videoOrder = regexp.MustCompile(`^video_order_[0-9a-f]{32}$`)
+	imageTask  = regexp.MustCompile(`^imgtask-[0-9a-f]{16}$`)
+	videoTask  = regexp.MustCompile(`^(video_task_[0-9a-f]{32}|vec-[0-9]{14}-[0-9]{4,})$`)
+)
+
+// An order is the run stored by Artifact. Keep the public task for status
+// queries and require the exact order returned for that task and output.
+func (r previewReceipt) matchesSource(src Source) bool {
+	if src.Kind != "task_output" || src.RunID == "" || r.Task == "" {
+		return false
+	}
+	if r.Order == "" {
+		return !imageOrder.MatchString(src.RunID) && !videoOrder.MatchString(src.RunID) && (src.RunID == r.Task || src.TaskID == r.Task)
+	}
+	if src.RunID != r.Order {
+		return false
+	}
+	switch src.ServiceID {
+	case "image", "image-mcp":
+		return imageOrder.MatchString(r.Order) && imageTask.MatchString(r.Task)
+	case "video", "video-mcp":
+		return videoOrder.MatchString(r.Order) && videoTask.MatchString(r.Task)
+	}
+	return false
+}
+
 type previewReceipt struct {
+	Order    string `json:"orderId"`
 	Task     string `json:"taskId"`
 	Revision string `json:"revision"`
 	Versions string `json:"versions"`
@@ -327,14 +356,14 @@ type previewReceipt struct {
 	} `json:"outputs"`
 }
 
-func (s *Service) previewInputs(ctx context.Context, p Principal, r CommitRequest, op WorkbenchChange) (string, error) {
-	return resolvePreviewInputs(r.ExpectedRevisionID, op, func(id string) (Manifest, error) {
+func (s *Service) previewInputs(ctx context.Context, p Principal, r CommitRequest, op WorkbenchChange, src Source) (string, error) {
+	return resolvePreviewInputs(r.ExpectedRevisionID, op, src, func(id string) (Manifest, error) {
 		m, _, err := revision(ctx, s.db, p.OrganizationID, r.ProjectID, id)
 		return m, err
 	})
 }
 
-func resolvePreviewInputs(expected string, op WorkbenchChange, load func(string) (Manifest, error)) (string, error) {
+func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load func(string) (Manifest, error)) (string, error) {
 	current, err := load(expected)
 	if err != nil {
 		return "", err
@@ -348,6 +377,9 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, load func(string)
 	if !field.Human || json.Unmarshal([]byte(field.Value), &receipt) != nil ||
 		receipt.Task != op.TaskID || !ValidID(receipt.Revision) || (receipt.Status != "completed" && receipt.Status != "succeeded") {
 		return "", ErrConflict
+	}
+	if !receipt.matchesSource(src) {
+		return "", ErrForbidden
 	}
 	for _, output := range receipt.Outputs {
 		if output.ID != *op.Value || output.SHA256 != op.SHA256 {
@@ -430,10 +462,10 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	var inputs string
 	generated := op.Field != "reference"
 	if generated {
-		if op.TaskID == "" || v.Source.Kind != "task_output" || v.Source.RunID != op.TaskID && v.Source.TaskID != op.TaskID || v.Source.RunID == "" {
+		if op.TaskID == "" || v.Source.Kind != "task_output" || v.Source.RunID == "" || (v.Source.RunID != op.TaskID && v.Source.TaskID != op.TaskID && !imageOrder.MatchString(v.Source.RunID) && !videoOrder.MatchString(v.Source.RunID)) {
 			return Result{}, ErrForbidden
 		}
-		inputs, err = s.previewInputs(ctx, p, r, op)
+		inputs, err = s.previewInputs(ctx, p, r, op, v.Source)
 		if err != nil {
 			return Result{}, err
 		}

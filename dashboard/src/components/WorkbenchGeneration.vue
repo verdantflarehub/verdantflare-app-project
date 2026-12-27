@@ -29,6 +29,7 @@ type Receipt = {
   status: string
   intentId: string
   taskId?: string
+  orderId?: string
   revision: string
   model: string
   outputs?: { artifactId: string; sha256: string }[]
@@ -149,6 +150,12 @@ const key =
     props.project.project_id,
     props.object,
   ])
+const statusLabel = computed(() => {
+  const receipt = result.value
+  if (!receipt) return ''
+  if (['completed', 'succeeded'].includes(receipt.status) && !receipt.outputs?.length) return '待取回结果'
+  return statusNames[receipt.status] || receipt.status
+})
 const statusNames: Record<string, string> = {
   busy: '服务繁忙，未受理',
   accepted: '已受理',
@@ -373,7 +380,9 @@ async function run(submit: boolean) {
       const output = (await call(
         music.value ? { action: 'result', taskId: raw.taskId } : { action: 'result', intentId },
       )) as unknown as Receipt & { artifact?: string; sha256?: string }
-      if (!active || output.taskId !== result.value.taskId) throw Error()
+      if (!active || !output.taskId || output.taskId !== result.value.taskId) throw Error()
+      if (result.value.orderId && output.orderId !== result.value.orderId) throw Error()
+      if (output.orderId) result.value.orderId = output.orderId
       result.value.outputs =
         output.artifact && output.sha256
           ? [{ artifactId: output.artifact, sha256: output.sha256 }]
@@ -466,7 +475,7 @@ async function run(submit: boolean) {
       生成{{ video ? '视频' : music ? '音乐' : '图像' }}
     </button>
     <p v-if="result">
-      {{ result.model }} · {{ statusNames[result.status] || result.status }}
+      {{ result.model }} · {{ statusLabel }}
       <button class="btn" :disabled="busy || disabled" data-testid="query-generation" @click="run(false)">
         查询原单
       </button>

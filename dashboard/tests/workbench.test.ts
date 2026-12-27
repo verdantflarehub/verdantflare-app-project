@@ -699,7 +699,7 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
       requests.push(req)
       if (req.action === 'submit') intent = req.intentId
       if (offline && (req.action === interruption || interruption === 'other editor')) throw Error('timeout')
-      if (req.action === 'result') return { taskId: 'second', outputs: [{ artifactId: 'vfa1_' + id(8), sha256: 'a'.repeat(64) }] }
+      if (req.action === 'result') return { taskId: 'second', orderId: 'image_order_' + 'b'.repeat(32), outputs: [{ artifactId: 'vfa1_' + id(8), sha256: 'a'.repeat(64) }] }
       return { status: 'completed', taskId: 'second' }
     } })
     const generation = (n) => ({ version: id(n), value: JSON.stringify({
@@ -715,6 +715,7 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
     await view.click('generate')
     assert.ok(intent)
     assert.doesNotMatch(view.html(), /data-testid="generate"|查看候选/)
+    if (interruption === 'result') assert.match(view.html(), /待取回结果/)
     assert.equal(receipts.length, interruption === 'save' ? 1 : 0)
     view.unmount()
     offline = false
@@ -738,6 +739,7 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
       assert.equal(op.base, id(4))
       assert.equal(op.field, 'generation')
       assert.equal(receipt.taskId, 'second')
+      assert.equal(receipt.orderId, 'image_order_' + 'b'.repeat(32))
       assert.equal(receipt.intentId, intent)
       assert.equal(receipt.revision, id(2))
       assert.ok(!('baseVersion' in receipt))

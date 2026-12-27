@@ -77,13 +77,14 @@ func init() {
 }
 
 type filmQuery struct {
-	Stage    string `json:"stage,omitempty"`
-	Locked   string `json:"locked,omitempty"`
-	Method   string `json:"method_id,omitempty"`
-	Project  string `json:"project_id"`
-	Revision string `json:"revision"`
-	Role     string `json:"role,omitempty"`
-	Problem  string `json:"problem"`
+	productionFormat string // From the authorized revision only.
+	Stage            string `json:"stage,omitempty"`
+	Locked           string `json:"locked,omitempty"`
+	Method           string `json:"method_id,omitempty"`
+	Project          string `json:"project_id"`
+	Revision         string `json:"revision"`
+	Role             string `json:"role,omitempty"`
+	Problem          string `json:"problem"`
 }
 
 func filmMAC(key string, p Principal, project, revision, role, hash string) string {
@@ -149,15 +150,55 @@ func (s *Service) filmGuide(ctx context.Context, p Principal, q filmQuery, key s
 	if q.Revision != open.HeadRevisionID {
 		return nil, ErrConflict
 	}
+	if q.Stage == "plan" {
+		if raw := open.Manifest.Extensions[productionFormatKey]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &q.productionFormat); err != nil {
+				return nil, ErrInvalid
+			}
+		}
+	}
 	return filmAnswer(p, q, key)
 }
+
+// The plan request is explicit. Use the project's production format so
+// incidental words in a shot description cannot change its director.
+func projectPlanDirector(q filmQuery) string {
+	request := strings.ToLower(strings.Join(strings.Fields(q.Problem), ""))
+	for _, director := range []struct{ title, id string }{
+		{"舞蹈总导演", "director-dance"}, {"音乐mv导演", "director-mv"}, {"mv导演", "director-mv"},
+		{"广告总导演", "director-commercial"}, {"解说与口播短视频总导演", "director-explainer"},
+		{"短剧总导演", "director-drama"}, {"电影总导演", "director-film"},
+	} {
+		for _, prefix := range []string{"", "请", "委托", "指定", "由"} {
+			if strings.HasPrefix(request, prefix+director.title) {
+				return director.id
+			}
+		}
+	}
+	switch q.productionFormat {
+	case "dance":
+		return "director-dance"
+	case "mv":
+		return "director-mv"
+	case "ad":
+		return "director-commercial"
+	case "talk":
+		return "director-explainer"
+	case "short_drama":
+		return "director-drama"
+	case "film", "short_film", "series":
+		return "director-film"
+	}
+	return filmDirector(q.Problem)
+}
+
 func filmAnswer(p Principal, q filmQuery, key string) (any, error) {
 	switch q.Stage {
 	case "plan":
 		if q.Role != "" || q.Method != "" {
 			return nil, ErrInvalid
 		}
-		return map[string]any{"director": filmDirector(q.Problem), "tasks": filmPlanFor(q), "version": filmIndex.Version}, nil
+		return map[string]any{"director": projectPlanDirector(q), "tasks": filmPlanFor(q), "version": filmIndex.Version}, nil
 	case "", "story", "board", "frame", "shoot", "review", "consult":
 	default:
 		return nil, ErrInvalid
