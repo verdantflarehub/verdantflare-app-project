@@ -13,6 +13,7 @@ import {
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
 import { stagePreview } from '../../platform/drama-presentation'
 import { shotRunLink } from '../../platform/production-runs'
+import ShotSheet from './ShotSheet.vue'
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
@@ -113,7 +114,15 @@ function usageMaterial(u: DramaUsage) {
 
   <template v-else-if="q('shot')">
     <p v-if="!shot" class="empty">当前修订没有这个镜头。</p>
-    <div v-else class="production-cols">
+    <div v-else-if="scene && episode" class="production-cols" :class="{ 'with-shots': !scoped }">
+      <nav v-if="!scoped" class="scene-shots" aria-label="本场镜头">
+        <RouterLink class="back" :to="link({view:'boards',find:undefined,status:undefined})">返回整场分镜</RouterLink>
+        <RouterLink v-for="item in scene.shots" :key="item.key" replace
+          :to="link({shot:item.key})" :aria-current="item.key===shot.key ? 'page' : undefined">
+          <small>{{ item.key }} · {{ item.duration_seconds == null ? '时长待定' : item.duration_seconds + ' 秒' }}</small>
+          {{ item.title }}
+        </RouterLink>
+      </nav>
       <div class="stack">
         <DramaVersions v-if="preview?.version || (!scoped && shot.versions.length)" :reader="reader"
           :versions="shot.versions" :selections="shot.selected_versions" :preview-key="preview?.version?.key" />
@@ -156,6 +165,7 @@ function usageMaterial(u: DramaUsage) {
       </div>
 
       <aside class="stack">
+        <ShotSheet class="panel" :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section class="panel">
           <h2>固定素材与场景状态</h2>
           <p v-if="!usages.length" class="muted">素材、白模与灯光输入尚未关联。</p>
@@ -216,6 +226,13 @@ h3 { font-size: 15px; margin: 8px 0; }
 .muted { color: var(--muted); font-size: 12px; line-height: 1.85; }
 .empty { color: var(--muted); padding: 0; border: 0; font-size: 13px; line-height: 1.8; }
 .production-cols { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 20px; align-items: start; }
+.production-cols.with-shots {grid-template-columns:minmax(145px,16%) minmax(0,1fr) minmax(254px,24%)}
+.scene-shots {display:flex;flex-direction:column;gap:5px;position:sticky;top:12px;max-height:80vh;overflow:auto}
+.scene-shots a {font-size:13px;text-decoration:none;color:var(--ink);padding:11px;border-radius:8px;overflow-wrap:anywhere}
+.scene-shots small {display:block;color:var(--muted);margin-bottom:4px}
+.scene-shots .back {color:var(--accent)}
+.scene-shots a[aria-current],.scene-shots a:hover {background:var(--subtle)}
+.scene-shots a[aria-current] {box-shadow:inset 0 0 0 1px var(--accent)}
 .production-cols > *, .stack { min-width: 0; }
 .stack { display: grid; gap: 18px; }
 .production-cols > aside { position: sticky; top: 16px; align-self: start; }
@@ -225,7 +242,10 @@ h3 { font-size: 15px; margin: 8px 0; }
 .row { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
 .row > a { font-size: 13px; line-height: 1.75; color: var(--accent); }
 @media (max-width: 1200px) {
-  .production-cols { grid-template-columns: minmax(0, 1fr); }
+  .production-cols, .production-cols.with-shots { grid-template-columns: minmax(0, 1fr); }
+  .scene-shots {position:static;flex-direction:row;overflow:auto}
+  .scene-shots a {flex:0 0 auto;max-width:190px}
+  .scene-shots .back {position:sticky;left:0;background:var(--panel);align-self:center}
   .production-cols > aside { grid-template-columns: repeat(2, minmax(0, 1fr)); position: static; }
 }
 @media (max-width: 800px) {

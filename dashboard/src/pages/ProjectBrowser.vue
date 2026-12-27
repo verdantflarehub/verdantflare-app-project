@@ -455,7 +455,14 @@ function creativeSaved() { reloadProject(); void router.replace(link({ tab: quer
 watch([projectID, filter, deletedFilter], ([id], [previous]) => {
   if (!id || id !== previous) void loadProject()
 }, { immediate: true })
-watch(() => route.fullPath, () => { catalogMessage.value=''; if (!loading.value && !listLoading.value) void restoreScroll() })
+watch(() => route.fullPath, (next, previous) => {
+  catalogMessage.value=''
+  const from = parseDramaPath(previous), to = parseDramaPath(next)
+  // Selecting a storyboard card changes its notes in place, not the page position.
+  if (to?.view === 'boards' && from?.view === 'boards' && to.shot && !to.query.version && !from.query.version &&
+      to.projectId === from.projectId && to.episode === from.episode && to.scene === from.scene) return
+  if (!loading.value && !listLoading.value) void restoreScroll()
+})
 const stopContext = appSDK.context.subscribe(next => { if (JSON.stringify([next.userId, next.organizationId, next.stationId, next.installationId, next.contextRevision]) !== JSON.stringify([scope.userId, scope.organizationId, scope.stationId, scope.installationId, scope.contextRevision])) logout() })
 const unsubscribe = appSDK.lifecycle.subscribe(event => {
   if (event === 'hidden' || event === 'dispose') {

@@ -105,7 +105,9 @@ const sources = computed(()=>manuscriptIndex(drama.value,project.value))
 const editableIds = computed(()=>new Set(editChoices.value.map(c=>c.documentId)))
 function canEditFile(id:string|null|undefined){return !!id&&!dialogPanel.value?.stale&&editableIds.value.has(id)}
 function openDocument(id:string){dialogPanel.value?.openDocument(id)}
+const board = computed(() => tab.value === 'production' && q('view') === 'boards' && !q('version'))
 const editChoices = computed<DramaChoice[]>(() => {
+  if (board.value) return []
   const current = project.value
   if (!current.can_write || current.revision_id !== current.head_revision_id || !props.reader.content ||
       q('version') || q('setup') || q('lighting') || q('package') || q('continuity')) return []
@@ -337,7 +339,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaShotDetail
-        v-else-if="q('shot')"
+        v-else-if="q('shot') && !board"
         :reader="reader"
         :q="q"
         :link="link"

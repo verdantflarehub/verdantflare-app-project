@@ -946,3 +946,65 @@ test('speech labels distinguish complete takes by episode and keep ambiguous fil
   assert.match(await files('生成记录'),/3 \/ 3/)
   assert.match(await files('partial'),/partial\/editing.wav/)
 })
+
+function storyboardFixture() {
+  const reader = dramaReader(), drama = reader.content.ai_short_drama!
+  const ep = drama.episodes[0], sc = ep.scenes[0], source = sc.shots[0]
+  sc.shots = ['看货', '接绳', '灯灭'].map((title, i) => ({
+    ...source, key: 'SH00' + (i + 2), title, overview: title + '的原始说明',
+    duration_seconds: [2, null, 3.5][i], segments: [], versions: [], selected_versions: [],
+  }))
+  const path = '/ai_short_drama/' + id(1) + '/production/'
+  const where = ep.key + '/' + sc.key + '/'
+  const value = (text: string) => ({ value: text, version: id(34), human: true })
+  Object.assign(reader.project.manifest, {extensions: {'studio.workbench': {
+    ['shot/' + where + 'SH003']: { board: value('接住绳子再回头'), camera: value('低机位跟拍'), lighting: value('风灯亮着'), retake: value('保留手写走位') },
+    ['shot/other/' + sc.key + '/SH003']: { lighting: value('另一集的指示') },
+  }}})
+  const r = renderer()
+  const view = (suffix: string) => r.render('components/drama/ShortDramaProject.vue', {reader,tab:'production'}, path + suffix)
+  return {path, where, sc, view, r}
+}
+
+test('storyboard selection keeps scene order and human directions on both sides of the shooting link', async () => {
+  const {where, sc, view, r} = storyboardFixture()
+  sc.shots[1].segments = [{key:'b',order:2,label:'回头看'}, {key:'a',order:1,label:'手接绳'}]
+  const board = await view('boards/' + where + 'SH003')
+  assert.match(board, /shot-wall-grid/)
+  assert.match(board, /aria-current="true"/)
+  assert.match(board, /进入拍摄/)
+  assert.ok(board.includes('production/shots/' + where + 'SH003'))
+  assert.match(board, /前镜[^]*看货[^]*后镜[^]*灯灭/)
+  assert.match(board, /手接绳[^]*回头看/)
+  assert.match(r.css(), /repeat\(3, minmax\(0, 1fr\)\)/)
+  const shoot = await view('shots/' + where + 'SH003')
+  assert.match(shoot, /本场镜头/)
+  assert.ok(shoot.includes('production/boards/' + where + 'SH003'))
+  for (const html of [board, shoot]) {
+    for (const text of ['接住绳子再回头','低机位跟拍','风灯亮着','保留手写走位']) assert.ok(html.includes(text), text)
+    assert.doesNotMatch(html, /另一集的指示/)
+  }
+})
+
+test('storyboard timings distinguish incomplete and unknown scenes', async () => {
+  const {sc, view} = storyboardFixture()
+  assert.match(await view('boards'), /已知 5.5 秒 · 1 镜时长未定/)
+  sc.shots.forEach(s => s.duration_seconds = null)
+  const unknown = await view('boards')
+  assert.match(unknown, /3 镜时长未定/)
+  assert.doesNotMatch(unknown, /0 秒预算|计划 0 秒/)
+  sc.shots.forEach(s => s.duration_seconds = 2)
+  assert.match(await view('boards'), /计划 6 秒/)
+})
+
+test('storyboard filters and invalid deep links never open another shot in place of the requested one', async () => {
+  const {where, view} = storyboardFixture()
+  const missing = await view('boards/' + where + 'gone')
+  assert.match(missing, /没有这个镜头/)
+  assert.doesNotMatch(missing, /进入拍摄/)
+  const filtered = await view('boards/' + where + 'SH003?q=灯灭')
+  assert.doesNotMatch(filtered, /风灯亮着|进入拍摄/)
+  const fixed = await view('boards/' + where + 'SH003?version=absent')
+  assert.match(fixed, /没有此镜头制作版本/)
+  assert.doesNotMatch(fixed, /进入拍摄|风灯亮着/)
+})
