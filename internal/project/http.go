@@ -432,6 +432,11 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			}
 			result, err = s.rewriteDrama(r.Context(), p, req)
 		case "/internal/v1/project/edit":
+			var look shotLookRequest
+			if strictjson.Decode(bytes.NewReader(data), 1<<20, &look) == nil && look.Changes.Look != nil {
+				result, err = s.dashboardShotLook(r.Context(), p, look)
+				break
+			}
 			var edit dramaEditRequest
 			if strictjson.Decode(bytes.NewReader(data), 1<<20, &edit) == nil && edit.Changes.Text.Kind != "" {
 				result, err = s.dashboardDramaEdit(r.Context(), p, edit)

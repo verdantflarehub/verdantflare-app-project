@@ -16,6 +16,8 @@ import { shotRunLink } from '../../platform/production-runs'
 import { mediaKind, reviewShots, workbench } from '../../platform/workbench'
 import ShotPlayback from '../ShotPlayback.vue'
 import ShotSheet from './ShotSheet.vue'
+import ShotLook from './ShotLook.vue'
+import { shotUses } from '../../platform/shot-looks'
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
@@ -67,7 +69,8 @@ const legacyResults = computed(() => {
   return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId && !results.value?.files.some(f => f.id === id))
 })
 const runLink = computed(() => shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref))
-const usages = computed(() => drama.value.usages.filter(u => shot.value ? u.target.episode_key === episode.value?.key && (!u.target.scene_key || u.target.scene_key === scene.value?.key) && (!u.target.shot_key || u.target.shot_key === shot.value.key) : false))
+const usages = computed(() => shot.value && episode.value && scene.value
+  ? shotUses(drama.value, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key}) : [])
 const availableSetPackages = computed(() => detectProjectSetPackages(project.value?.manifest.files))
 const viewerOutcome = ref<ViewerLaunchOutcome | 'idle'>('idle')
 const viewerBusy = ref(false)
@@ -200,6 +203,8 @@ function usageMaterial(u: DramaUsage) {
         <ShotSheet class="panel" :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section class="panel">
           <h2>固定素材与场景状态</h2>
+          <ShotLook v-if="!scoped && reader.content?.ai_short_drama" :key="scope" :reader="reader"
+            :target="{episode:episode.key,scene:scene.key,shot:shot.key}"/>
           <p v-if="!usages.length" class="muted">素材、白模与灯光输入尚未关联。</p>
           <div v-for="u in usages" :key="u.key" class="row">
             <RouterLink
@@ -215,7 +220,7 @@ function usageMaterial(u: DramaUsage) {
               {{ usageMaterial(u) }} →
             </RouterLink>
             <p class="muted">
-              {{ u.segment?.label || '场次／整镜使用' }}
+              {{ u.human ? '本镜人工指定' : u.segment?.label || '场次／整镜使用' }}
               <template v-if="u.setup_key"> · 机位 <code>{{ u.camera_key || setupOf(u)?.primary_camera_key || 'C1' }}</code></template>
             </p>
             <button
