@@ -55,9 +55,16 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
 function create() {
   if (missingSong.value || category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
   void task(async c => {
-    const original=destination.value, chosen=source.value
+    const original=destination.value
+    // The parent can recreate the source prop while showing the busy state.
+    const chosen = source.value && { ...source.value }
     await refreshDestinations()
-    if (!current(c) || hidden.value || !permitted.value || original!==destination.value || missingSong.value || chosen!==source.value) return
+    if (!current(c) || hidden.value || !permitted.value || original!==destination.value || missingSong.value) return
+    const latest = source.value
+    if (chosen?.project_id !== latest?.project_id || chosen?.revision_id !== latest?.revision_id || chosen?.object !== latest?.object) {
+      error.value = '制作来源已变化，请核对后重新创建。'
+      return
+    }
     await c.begin({ ...formatFields(), name: name.value, category: category.value, entry_path: entryPath.value, entry_text: entryText.value, ...(groupID.value?{group_id:groupID.value}:{}) })
     if (!current(c)) return
     sync(); const value = await c.submit(); if (current(c)) result.value = value.result

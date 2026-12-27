@@ -343,3 +343,27 @@ test('direct MV imports remain a project audio source, not an extra shot or mode
   }
   assert.equal(sent.length, 0)
 })
+for (const kind of ['script', 'music'] as const) {
+  test(kind + ' handoff keeps its fixed source while the parent shows the busy state', async (t) => {
+    const { ui, sent } = host(t, () => ({ items: [] }))
+    const project = kind === 'script' ? script(59, 71) : song()
+    const object = kind === 'script' ? draftKey : ref.object
+    const view = await ui.mount(
+      'components/ProjectHandoff.vue',
+      { project, object, fields: project.manifest.extensions['studio.workbench'][object], disabled: false },
+      '/projects',
+      { routerView: true },
+    )
+    t.after(() => view.unmount())
+    await view.click('begin-handoff')
+    await view.fill('project-name', '渡口')
+    await view.submit('submit-project')
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].body.category, kind === 'script' ? 'ai_short_drama' : 'creative_video')
+    assert.deepEqual(sent[0].body.source_work, {
+      project_id: project.project_id,
+      revision_id: project.revision_id,
+      object,
+    })
+  })
+}
