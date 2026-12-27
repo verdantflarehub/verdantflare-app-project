@@ -50,6 +50,12 @@ func (s *Service) EnabledMCPTools() []MCPTool {
 	return tools
 }
 
+func fixedFilmVersion(item map[string]any) bool {
+	id, _ := item["artifact_id"].(string)
+	version, ok := strings.CutPrefix(id, "vfa1_")
+	return ok && ValidID(version)
+}
+
 // MCPHandler shares HTTP parsing and persistent operations.
 func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 	h, e := s.HTTPHandler(token)
@@ -120,10 +126,25 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 			if name == "project.production_apply" && values["action"] == "draft" {
 				shot, _ := values["shot"].(map[string]any)
 				frame, _ := shot["frame"].(map[string]any)
-				id, _ := frame["artifact_id"].(string)
-				if len(frame) != 3 || frame["image_task_id"] == nil || frame["sha256"] == nil || !strings.HasPrefix(id, "vfa1_") || !ValidID(id[5:]) {
+				if len(frame) != 3 || frame["image_task_id"] == nil || frame["sha256"] == nil || !fixedFilmVersion(frame) {
 					mcprpc.Reject(w, r, request, 400, -32602, "Fixed image version required")
 					return
+				}
+			}
+			if name == "project.production_apply" && values["action"] == "cut" {
+				if raw, present := values["drama_clips"]; present {
+					clips, ok := raw.([]any)
+					if !ok || len(clips) < 2 || len(clips) > filmMaxClips {
+						mcprpc.Reject(w, r, request, 400, -32602, "Invalid drama clips")
+						return
+					}
+					for _, value := range clips {
+						clip, _ := value.(map[string]any)
+						if !fixedFilmVersion(clip) {
+							mcprpc.Reject(w, r, request, 400, -32602, "Fixed clip version required")
+							return
+						}
+					}
 				}
 			}
 			inner := r.Clone(r.Context())

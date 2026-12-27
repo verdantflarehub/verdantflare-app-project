@@ -10,6 +10,62 @@ import (
 	"testing"
 )
 
+func TestFilmFixedVersionDirectoryAndDispatch(t *testing.T) {
+	type obj = map[string]any
+	var schema obj
+	for _, tool := range MCPTools() {
+		if tool.Name == "project.production_apply" {
+			schema = tool.InputSchema
+		}
+	}
+	for _, path := range []string{"properties.shot.properties.frame", "properties.drama_clips.items"} {
+		node := schema
+		for _, part := range strings.Split(path+".properties.artifact_id", ".") {
+			node, _ = node[part].(obj)
+		}
+		if node["pattern"] != "^vfa1_"+strings.TrimPrefix(idPattern.String(), "^") {
+			t.Fatal("fixed version declaration differs from execution", path)
+		}
+	}
+	token := strings.Repeat("p", 32)
+	h, err := (&Service{}).MCPHandler(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(args obj, reject bool) {
+		t.Helper()
+		// Omit project and operation IDs so accepted media stops at business
+		// validation, without needing a database or starting an export.
+		b, _ := json.Marshal(obj{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": obj{"name": "project.production_apply", "arguments": args}})
+		r := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(b))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Organization-Id", id(1))
+		r.Header.Set("X-User-Id", id(2))
+		r.Header.Set("X-Request-Id", id(3))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var reply struct {
+			Error  struct{ Code int }
+			Result struct {
+				IsError           bool
+				StructuredContent struct{ Code string }
+			}
+		}
+		if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &reply) != nil ||
+			reject && reply.Error.Code != -32602 ||
+			!reject && (!reply.Result.IsError || reply.Result.StructuredContent.Code != "INVALID_ARGUMENT") {
+			t.Fatalf("%v reject=%v status=%d rpc=%d business=%s", args["action"], reject, w.Code, reply.Error.Code, reply.Result.StructuredContent.Code)
+		}
+	}
+	for _, version := range []string{"vfa1_" + id(4), "vfa1_" + strings.Repeat("-", 36), "vfa1_" + strings.Replace(id(4), "-7", "-4", 1), id(4)} {
+		reject := version != "vfa1_"+id(4)
+		check(obj{"action": "draft", "shot": obj{"frame": obj{"image_task_id": "image", "artifact_id": version, "sha256": strings.Repeat("a", 64)}}}, reject)
+		check(obj{"action": "cut", "drama_clips": []obj{{"artifact_id": "vfa1_" + id(5)}, {"artifact_id": version}}}, reject)
+	}
+	check(obj{"action": "cut", "clips": []obj{{"take_key": "first"}, {"take_key": "second"}}}, false)
+}
+
 // Check actual JSON-RPC discovery and dispatch without a server, DB, or model.
 // A closed input error proves that the advertised tool reached the business
 // decoder; a 404 or an RPC error instead indicates an unbound name.
