@@ -36,7 +36,7 @@ export function projectAssets(
 ) {
   const files = new Map<string, AssetEntry>()
   const texts: AssetEntry[] = []
-  const outlines = new Map<string, AssetEntry>()
+  const sharedText = new Map<string, AssetEntry>()
   for (const file of project.manifest.files) {
     const version = file.content_ref.version_id
     const entry = file.file_id === project.manifest.entry_document_id
@@ -94,15 +94,17 @@ export function projectAssets(
     const labels: Record<string, string> = {
       prompt: row.final?.human && row.final.value === row.prompt?.version ? '定稿' : '正文',
       idea: '故事起点',
+      direction: '固定条件与可变方向',
       source: '原作片段',
       ...Object.fromEntries(types.script.sections),
     }
     for (const [field, label] of Object.entries(writing ? labels : { lyrics: '歌词' })) {
       const value = row[field]
       if (!value?.value.trim()) continue
-      // Group matching outlines for display only. Each draft keeps its own version and link.
+      // Group matching source fields for display only. Each draft keeps its own version and link.
       const use = { label: name + ' · ' + label, object: key, textVersion: value.version }
-      const same = field === 'outline' && outlines.get(value.value)
+      const group = ['outline', 'direction', 'idea', 'characters'].includes(field) && field + ':' + value.value
+      const same = group && sharedText.get(group)
       if (same) {
         same.uses.push(use)
         same.title = label + ' · ' + same.uses.length + ' 稿同文'
@@ -119,7 +121,7 @@ export function projectAssets(
         uses: [use],
       }
       texts.push(item)
-      if (field === 'outline') outlines.set(value.value, item)
+      if (group) sharedText.set(group, item)
     }
   }
   const track = board[mvAudioObject]?.reference

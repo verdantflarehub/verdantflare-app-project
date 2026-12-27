@@ -29,6 +29,7 @@ import { projectContentView } from '../platform/project-content'
 import { singleFilm } from '../platform/work-structure'
 import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import WorkbenchAssets from './WorkbenchAssets.vue'
+import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
@@ -84,6 +85,8 @@ const placeholder = computed(() => prompts[String(form.value)] || '输入' + con
 const video = computed(() => ['video', 'creative_video', 'ai_short_drama'].includes(category.value))
 const script = computed(() => category.value === 'script')
 const song = computed(() => category.value === 'music' && form.value === 'song')
+const batch = computed(() => script.value && form.value === 'batch')
+const candidateFilter = ref('全部')
 const sections = computed(() => config.value.sections.filter(([key]) => !song.value || key !== 'lyrics'))
 const data = computed(() => workbench(project.value))
 const objects = computed(() => {
@@ -92,7 +95,23 @@ const objects = computed(() => {
   if (props.focus === 'main' && !items.some((item) => item.key === 'main')) {
     items.unshift({ key: 'main', name: config.value.noun + ' 1', files: [] })
   }
+  if (batch.value)
+    items.sort((a, b) => {
+      const left = slot(a.key),
+        right = slot(b.key)
+      if (!left || !right) return Number(!!left) - Number(!!right)
+      return a.key.localeCompare(b.key)
+    })
   return items
+})
+const candidates = computed(() => objects.value.filter((o) => slot(o.key)))
+const unfinished = computed(() => candidates.value.filter((o) => !candidateText(data.value, o.key)?.trim()))
+const shortlisted = computed(() =>
+  candidates.value.filter((o) => data.value[o.key]?.shortlist?.value === '入围'),
+)
+const visibleItems = computed(() => {
+  if (!batch.value || candidateFilter.value === '全部') return objects.value
+  return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
 const current = computed(() => objects.value.find((o) => o.key === props.focus) || objects.value[0])
 const fields = computed(() => data.value[current.value.key] || {})
@@ -181,6 +200,8 @@ const labels = computed<Record<string, string>>(() =>
     ['generation', '生成任务'],
     ['final', '剧本定稿'],
     ['title', '名称'],
+    ['direction', '固定条件与可变方向'],
+    ['shortlist', '入围状态'],
     ...config.value.sections,
   ]),
 )
@@ -661,7 +682,8 @@ async function upload(event: Event, song = false) {
   }
 }
 function prepareRetake(advice?: string) {
-  if (!writer.value || skill.value !== '检查前后镜' || busy.value || generating.value || recovery.value) return
+  if (!writer.value || skill.value !== '检查前后镜' || busy.value || generating.value || recovery.value)
+    return
   if (advice && !dirty.value && !fields.value.retake && !Object.hasOwn(changes.value, 'retake')) {
     edit('retake', advice)
   }
@@ -905,15 +927,30 @@ function exportText() {
     </template>
     <template v-else>
       <div v-if="!song || objects.length > 1" class="row scroll">
+        <select
+          v-if="batch && candidates.length"
+          v-model="candidateFilter"
+          aria-label="筛选稿件"
+          class="draft-filter"
+        >
+          <option value="全部">全部稿件</option>
+          <option value="未完成">未完成 {{ unfinished.length }}</option>
+          <option value="入围">入围 {{ shortlisted.length }}</option>
+        </select>
+        <small v-if="!visibleItems.length">暂无{{ candidateFilter }}稿件</small>
         <button
-          v-for="o in objects"
+          v-for="o in visibleItems"
           :key="o.key"
           class="btn"
           :data-testid="'object-' + o.key"
           :aria-pressed="o.key === current.key"
           @click="choose(o.key)"
         >
-          {{ o.name }}
+          {{ o.name
+          }}<template v-if="batch && slot(o.key)">
+            {{ data[o.key]?.shortlist?.value === '入围' ? '★' : ''
+            }}{{ candidateText(data, o.key)?.trim() ? '' : ' · 未完成' }}</template
+          >
         </button>
         <button v-if="writer" class="btn" :disabled="dirty || busy || recovery || generating" @click="add()">
           ＋ {{ config.noun }}
@@ -936,6 +973,25 @@ function exportText() {
               @input="input('title', $event)"
             />
             <h2 v-else>{{ current.name }}</h2>
+            <button
+              v-if="batch && writer && slot(current.key) && candidateText(data, current.key)?.trim()"
+              class="btn"
+              :disabled="dirty || busy || recovery || generating || conflict"
+              :aria-pressed="read('shortlist') === '入围'"
+              @click="
+                save([
+                  {
+                    object: current.key,
+                    action: 'edit',
+                    field: 'shortlist',
+                    base: fields.shortlist?.version,
+                    value: read('shortlist') === '入围' ? '未入围' : '入围',
+                  },
+                ])
+              "
+            >
+              {{ read('shortlist') === '入围' ? '取消入围' : '入围' }}
+            </button>
             <select v-if="objects.length > 1" v-model="compare" aria-label="对比对象">
               <option value="">对比{{ config.noun }}</option>
               <option v-for="o in objects.filter((x) => x.key !== current.key)" :key="o.key" :value="o.key">
@@ -967,6 +1023,9 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
+              <div v-if="batch && slot(current.key)?.story && read('scenes') && !read('prompt')" class="copy">
+                {{ read('scenes') }}
+              </div>
               <label v-if="script" class="manuscript"
                 >剧本正文<textarea
                   aria-label="剧本正文"
@@ -1003,7 +1062,7 @@ function exportText() {
                 :kind="mediaKind(fileName(second.files[0]))"
                 :label="second.name"
               />
-              <p class="copy">{{ data[second.key]?.prompt?.value || second.description || '暂无正文' }}</p>
+              <p class="copy">{{ candidateText(data, second.key) || second.description || '暂无正文' }}</p>
             </div>
             <div v-else-if="compareSelected && chosenFile">
               <h3>已选用 · {{ fileLabel(chosenFile.file_id) }}</h3>
@@ -1113,8 +1172,7 @@ function exportText() {
                   :has-retake="!!fields.retake || dirty"
                   @prepare="prepareRetake"
                   @denied="emit('denied')"
-                /></template
-              >
+              /></template>
             </div>
             <template v-else>
               <label v-if="!script"
@@ -1145,6 +1203,16 @@ function exportText() {
                           : '词曲与编配'
                   }}
                 </summary>
+                <label v-if="batch"
+                  >固定条件与可变方向
+                  <textarea
+                    rows="2"
+                    maxlength="3500"
+                    :value="read('direction')"
+                    @input="input('direction', $event)"
+                    placeholder="例如保留人物和地点，改变视角、冲突与结局"
+                  />
+                </label>
                 <label v-for="[k, label] in sections" :key="k"
                   >{{ label }}<textarea rows="2" :value="read(k)" @input="input(k, $event)" />
                 </label>
@@ -1352,6 +1420,13 @@ fieldset {
   flex-wrap: nowrap;
   overflow: auto;
   padding: 3px;
+}
+.draft-filter {
+  position: sticky;
+  left: 0;
+  width: auto;
+  flex: none;
+  background: var(--panel);
 }
 .scroll button {
   white-space: nowrap;
