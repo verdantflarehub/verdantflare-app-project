@@ -181,3 +181,25 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 	args := map[string]any{"project_id": id(4), "expected_revision_id": id(5), "task_id": id(6), "event_id": id(7), "generation": id(8), "action": "revise", "submission": map[string]any{"kind": "revision", "candidate_event_id": id(9), "note": "sample"}}
 	rpc(t, "tools/call", map[string]any{"name": "project.crew_task", "arguments": args}, 403)
 }
+
+func TestCrewDispatchInputPurpose(t *testing.T) {
+	for _, tool := range MCPTools() {
+		if tool.Name != "project.crew_task" {
+			continue
+		}
+		item := tool.InputSchema
+		for _, name := range []string{"properties", "assignment", "properties", "inputs", "items"} {
+			item, _ = item[name].(map[string]any)
+		}
+		if !reflect.DeepEqual(item["required"], []any{"file_id", "version_id", "purpose"}) {
+			t.Fatal("dispatch must declare the fixed file, version and purpose")
+		}
+		fields, _ := item["properties"].(map[string]any)
+		purpose, _ := fields["purpose"].(map[string]any)
+		if purpose["minLength"] != float64(1) {
+			t.Fatal("dispatch rejects empty purposes")
+		}
+		return
+	}
+	t.Fatal("missing project.crew_task")
+}

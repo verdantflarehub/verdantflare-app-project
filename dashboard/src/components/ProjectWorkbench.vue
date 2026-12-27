@@ -876,6 +876,29 @@ const shotScope = computed(() =>
 const allowPlanCopy = ref(false)
 const plan = ref(''),
   planBase = ref('')
+// Match the same authored coordinates and selected takes used by the reply reader.
+const continuityScope = computed(() => {
+  const position = current.value.position
+  const target = position?.shot || position?.item
+  if (skill.value !== '检查前后镜' || !target || !position) return []
+  const shots = shotReview.value
+  const clips = new Map<string, { file_id: string; version_id: string; purpose: string }>()
+  for (const [purpose, shot] of [['本镜', shots?.current], ['前镜对照', shots?.previous], ['后镜对照', shots?.next]] as const) {
+    const file = shot?.file
+    if (!file) continue
+    const prior = clips.get(file.file_id)
+    if (prior) prior.purpose += '、' + purpose
+    else clips.set(file.file_id, { file_id: file.file_id, version_id: file.content_ref.version_id, purpose })
+  }
+  const scope = {
+    kind: 'craft', specialists: ['continuity'], target_kind: 'shot', target_key: target,
+    episode_key: position.episode, scene_key: position.scene, input_revision_id: project.value.revision_id,
+  }
+  return [
+    '请原导演按此范围检查接戏，仅交回本轮意见，不补拍。回传时核对任务与轮次。范围 ' + JSON.stringify(scope),
+    ...(clips.size ? ['按以下固定原片核对，保留文件号、版本和用途 ' + JSON.stringify([...clips.values()])] : []),
+  ]
+})
 const handoff = computed(() =>
   [
     '请处理本次 VF 工作「' +
@@ -899,6 +922,7 @@ const handoff = computed(() =>
       '参考文件 ' + lookSource.value.file_id + '，固定版本 ' + lookSource.value.content_ref.version_id,
     ] : []),
     ...(shotScope.value ? [shotScope.value] : []),
+    ...continuityScope.value,
     ...(appearances.value ? ['本镜出场依据', appearances.value] : []),
     '要求 ' + read(requestField.value),
   ].join('\n'),
@@ -1292,7 +1316,7 @@ function exportText() {
                   @input="input('lyrics', $event)"
                 />
               </label>
-              <p v-else-if="!pictures || (!visibleMedia && !pictures.items.size)" class="copy">{{ basis || '在右侧输入创作要求，预览会随修改更新。' }}</p>
+              <p v-else-if="!pictures || (!visibleMedia && !pictures.items.size)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
               <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>本镜出场依据</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second">
@@ -1470,6 +1494,8 @@ function exportText() {
                   :revision="project.revision_id"
                   :position="current.position"
                   :disabled="busy || generating || !!recovery"
+                  :files="project.manifest.files"
+                  :shots="shotReview"
                   :has-retake="!!fields.retake || dirty"
                   @prepare="prepareRetake"
                   @denied="emit('denied')"
@@ -1644,6 +1670,7 @@ function exportText() {
 
 <style scoped>
 .workbench {
+  color: var(--ink);
   container: project-workbench / inline-size;
 }
 .stageview,

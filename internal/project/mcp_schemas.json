@@ -1497,12 +1497,14 @@
                     "format": "uuid"
                   },
                   "purpose": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
                   "file_id",
-                  "version_id"
+                  "version_id",
+                  "purpose"
                 ],
                 "additionalProperties": false
               },

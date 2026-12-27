@@ -72,7 +72,7 @@ const advice = {
   kind: 'craft', input_count: 0, specialists: ['continuity'], target_kind: 'shot',
   episode_key: 'E2', scene_key: 'S1', target_key: 'SH003', opinion: { generation: 'round', note: '接绳后再熄灯' },
 }
-async function workbenchView(t, read, retake?: string) {
+async function workbenchView(t, read, retake?: string, setup?: (project, episodes) => void) {
   const old = globalThis.window
   globalThis.window = { localStorage: { getItem: () => null } }
   t.after(() => { globalThis.window = old })
@@ -86,9 +86,10 @@ async function workbenchView(t, read, retake?: string) {
     } },
   }
   const episodes = ['E1','E2'].map(key => ({ key, title: key, scenes: [{ key:'S1', title:'渡口', shots:[
-    { key:'SH003', title:'接绳', result_file_ids:[], reference_file_ids:[] },
+    { key:'SH003', title:'接绳', result_file_ids:[], reference_file_ids:[], versions:[], selected_versions:[] },
   ] }] }))
-  const props = { page:'desk', reader:{ project, content:{ ai_short_drama:{ episodes } } }, focus:shot, link:()=>'/projects' }
+  setup?.(project, episodes)
+  const props = { page:'desk', reader:{ project, content:{ ai_short_drama:{ episodes, globals:[], usages:[], deliverables:[] } } }, focus:shot, link:()=>'/projects' }
   const ui = renderer({ read: async (name, args, scope) => {
     if (name !== 'project.crew_task_list' || args.project_id !== projectId || !args.include_production || scope !== projectId)
       throw Error('unexpected request')
@@ -170,4 +171,132 @@ test('a project revision change during preparation clears the note without chang
   await view.click('prepare-retake')
   assert.match(view.html(),/无法核对本镜接戏意见/)
   assert.doesNotMatch(view.html(),/接绳后再熄灯/)
+})
+
+async function mountCheck(t, load, props = {}) {
+  const prepared = []
+  const ui = renderer({ read: async () => ({
+    project_id: projectId, head_revision_id: revisionId, items: await load(),
+  }) })
+  const view = await ui.mount('components/WorkbenchContinuity.vue', {
+    project: projectId, revision: revisionId, files: [], position: { episode:'E2', scene:'S1', shot:'SH003' },
+    hasRetake: false, disabled: false, onPrepare: note => prepared.push(note), ...props,
+  })
+  t.after(() => view.unmount())
+  return { ui, view, prepared }
+}
+
+test('a late reply is visible on return without copying it, and disappears after losing task access', async t => {
+  let stage = 'assigned'
+  const { ui, view, prepared } = await mountCheck(t, () => {
+    if (stage === 'denied') throw { status:403 }
+    return stage === 'assigned' ? [{ ...advice, phase:stage, opinion:undefined }] : [advice]
+  })
+  assert.match(view.html(), /正在等待本镜接戏意见/)
+  ui.lifecycle('hidden')
+  stage = 'working'
+  ui.lifecycle('active')
+  await view.settle()
+  assert.match(view.html(), /接绳后再熄灯/)
+  ui.lifecycle('hidden')
+  await view.settle()
+  assert.doesNotMatch(view.html(), /接绳后再熄灯/)
+  stage = 'denied'
+  ui.lifecycle('active')
+  await view.settle()
+  assert.doesNotMatch(view.html(), /接绳后再熄灯/)
+  assert.match(view.html(), /没有读取接戏意见的权限/)
+  assert.deepEqual(prepared, [])
+})
+
+test('older revisions, incomplete pins and a different take are comparison only', async t => {
+  const file = { file_id:'a', path:'a.mp4', content_ref:{ version_id:'take-A' } }
+  const other = { file_id:'b', path:'b.mp4', content_ref:{ version_id:'take-B' } }
+  const ref = { file_id:'a', version_id:'take-A' }
+  const pins = { input_count:1, input_files:[ref] }
+  const previous = [
+    {input_revision_id:'01900000-0000-7000-8000-000000000009'},
+    {input_count:1}, {input_count:2, input_files:[ref, ref]},
+    {input_count:1, input_files:[{...ref, version_id:'old'}]},
+    {input_count:1, input_files:[{file_id:'b', version_id:'take-B'}]},
+  ].map((scope, i) => ({ ...advice, ...scope, task_id:'old'+i }))
+  let rows = previous
+  const { ui, view, prepared } = await mountCheck(t, () => rows, {
+    files:[file, other], shots:{current:{key:'SH003', file}},
+  })
+  assert.match(view.html(), /旧版意见 · 5/)
+  assert.doesNotMatch(view.html(), /本镜接戏意见|准备补拍/)
+  rows = [...previous, { ...advice, ...pins, opinion:{ generation:'round', note:'这次只改手势' } }]
+  ui.lifecycle('hidden')
+  ui.lifecycle('active')
+  await view.settle()
+  await view.click('prepare-retake')
+  assert.deepEqual(prepared, ['这次只改手势'])
+})
+
+test('a revoked preparation round cannot overwrite a later opinion or emit a draft on wake', async t => {
+  const late = Promise.withResolvers()
+  let reads = 0
+  const { ui, view, prepared } = await mountCheck(t, () => {
+    reads++
+    if (reads === 2) return late.promise
+    return reads === 1 ? [advice] : [{ ...advice, opinion:{ generation:'round', note:'新意见' } }]
+  })
+  await view.click('prepare-retake')
+  ui.lifecycle('hidden')
+  ui.lifecycle('active')
+  await view.settle()
+  late.resolve([advice])
+  await view.settle()
+  assert.match(view.html(), /新意见/)
+  assert.doesNotMatch(view.html(), /接绳后再熄灯/)
+  assert.deepEqual(prepared, [])
+})
+
+test('a stale note cannot become a retake when an input is withdrawn during confirmation', async t => {
+  const file = { file_id:'a', path:'a.mp4', content_ref:{ version_id:'v' } }
+  let reads = 0
+  const { view, prepared } = await mountCheck(t, () => [{
+    ...advice, input_count:1, input_files: ++reads === 1 ? [{file_id:'a', version_id:'v'}] : [],
+  }], { files:[file], shots:{current:{key:'SH003',file}} })
+  assert.match(view.html(), /本镜接戏意见/)
+  await view.click('prepare-retake')
+  assert.match(view.html(), /旧版意见 · 1/)
+  assert.doesNotMatch(view.html(), /data-testid="prepare-retake"/)
+  assert.deepEqual(prepared, [])
+})
+
+test('comparison never fills a retake even when a saved draft was deliberately cleared', async t => {
+  const view = await workbenchView(t, () => ({items:[{...advice,input_count:1}]}), '')
+  await openCheck(view)
+  assert.match(view.html(), /查看我的补拍要求/)
+  await view.click('prepare-retake')
+  assert.doesNotMatch(view.html(), /接绳后再熄灯/)
+})
+
+test('copied continuity work pins the saved shot and deduplicates shared takes with their purposes', async t => {
+  const prior = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  let copied = ''
+  Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{ writeText: async text => { copied = text } } })
+  t.after(() => {
+    if (prior) Object.defineProperty(navigator, 'clipboard', prior)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  })
+  const file_id = '01900000-0000-7000-8000-000000000008'
+  const version_id = '01900000-0000-7000-8000-000000000009'
+  const view = await workbenchView(t, () => ({items:[]}), undefined, (project, episodes) => {
+    project.manifest.files = [{ file_id, path:'turn.mp4', content_ref:{store_id:projectId,artifact_id:revisionId,version_id} }]
+    project.manifest.extensions['studio.workbench'][shot].continuity = { value:'只核对转身时点', human:true, version:revisionId }
+    const shots = episodes[1].scenes[0].shots
+    shots[0].selected_result_file_id = file_id
+    shots.push({ ...shots[0], key:'SH004', title:'回头' })
+  })
+  await openCheck(view)
+  await view.click('copy-handoff')
+  assert.match(copied, /只核对转身时点/)
+  assert.match(copied, /"episode_key":"E2","scene_key":"S1"/)
+  assert.match(copied, /"target_kind":"shot","target_key":"SH003"/)
+  assert.ok(copied.includes(JSON.stringify([{file_id,version_id,purpose:'本镜、后镜对照'}])))
+  assert.doesNotMatch(copied, /worker_id|lease_|collector_id/)
+  assert.match(view.html(), /尚未派发/)
 })

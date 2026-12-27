@@ -62,6 +62,14 @@ func TestCrewOpinionReassignmentMCP(t *testing.T) {
 			Revision: project.RevisionID, Inputs: []CrewFile{}, Brief: "检查接戏",
 			EpisodeKey: episode, SceneKey: scene, TargetKind: "shot", TargetKey: shot, Budget: 60,
 		}
+		if episode != "" {
+			file := project.Manifest.Files[0]
+			req.Assignment.Specialists = []string{"continuity"}
+			req.Assignment.Inputs = []CrewFile{{FileID: file.ID, VersionID: file.Content.VersionID}}
+			call(owner, "crew_task", req, true, 400, nil)
+			req.Event = newID()
+			req.Assignment.Inputs[0].Purpose = "剧本"
+		}
 		receipt := send(owner, req)
 		if receipt.Phase != "assigned" || generation == receipt.Generation || send(owner, req).Generation != receipt.Generation {
 			t.Fatal("unexpected assignment or replay")
@@ -90,7 +98,13 @@ func TestCrewOpinionReassignmentMCP(t *testing.T) {
 				if len(page.Items) != 1 || page.Items[0].TaskID != task || page.Items[0].TargetKey != shot || page.Items[0].Generation != generation {
 					t.Fatal("wrong task or shot")
 				}
-				op := page.Items[0].Opinion
+				row := page.Items[0]
+				if production && row.EpisodeKey != "" && (len(row.Specialists) != 1 || row.Specialists[0] != "continuity" ||
+					len(row.InputFiles) != 1 || row.InputFiles[0].FileID != project.Manifest.Files[0].ID ||
+					row.InputFiles[0].VersionID != project.Manifest.Files[0].Content.VersionID) {
+					t.Fatal("missing continuity scope or pinned input")
+				}
+				op := row.Opinion
 				if note == "" || production && source != generation {
 					if op != nil {
 						t.Errorf("another shot's opinion attached to %s (mcp=%t production=%t)", shot, mcp, production)
