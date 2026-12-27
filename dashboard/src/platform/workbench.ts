@@ -39,6 +39,7 @@ export type WorkField = {
 }
 export type Workbench = Record<string, Record<string, WorkField>>
 
+export const originalVideoObject = 'video/original'
 export const mvAudioObject = 'mv/soundtrack'
 export function importedTrack(project: ProjectOpen) {
   if (
@@ -343,7 +344,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     ),
   )
   for (const [key, fields] of Object.entries(w)) {
-    if (key === mvAudioObject) continue
+    if (key === mvAudioObject || (key === originalVideoObject && Object.keys(fields).every(field => field === 'reference'))) continue
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))
     const item = items.get(key)!
     item.files = [

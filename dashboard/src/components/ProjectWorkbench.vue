@@ -13,6 +13,7 @@ import {
   importedTrack,
   previewSelectable,
   mvAudioObject,
+  originalVideoObject,
   mediaKind,
   types,
   workbench,
@@ -35,6 +36,8 @@ import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
 import ScriptWriting from './ScriptWriting.vue'
+import CreativeCutPlayer from './creative/CreativeCutPlayer.vue'
+import { cutSources } from '../platform/creative-cut'
 import WorkbenchContinuity from './WorkbenchContinuity.vue'
 import WorkbenchGeneration from './WorkbenchGeneration.vue'
 
@@ -461,7 +464,7 @@ watch(
   { flush: 'sync' },
 )
 function canLeave() {
-  if (busy.value || generating.value) return false
+  if (busy.value || generating.value || trimming.value) return false
   if (!dirty.value) return true
   if (!window.confirm('还有未保存的修改，放弃这些修改并离开？')) return false
   changes.value = {}
@@ -638,7 +641,28 @@ function showValue(field: string, value: string) {
       : value
     : '（清空）'
 }
-async function upload(event: Event, song = false) {
+const trimming = ref('')
+const savedCut = ref('')
+const cutFile = computed(() => {
+  if (category.value !== 'creative_video' || !writer.value || !visibleMedia.value) return
+  return cutSources(project.value, props.reader.content?.creative_video).find(
+    (s) => s.file === visibleMedia.value,
+  )?.file
+})
+async function cutSaved(key: string) {
+  trimming.value = ''
+  busy.value = true
+  try {
+    await refresh()
+    if (alive && props.reader.content?.creative_video?.edits.some((e) => e.key === key)) {
+      savedCut.value = key
+      note.value = '试剪已保存，原片未改动。'
+    }
+  } finally {
+    busy.value = false
+  }
+}
+async function upload(event: Event, song = false, original = false) {
   const picker = event.target as HTMLInputElement,
     file = picker.files?.[0]
   picker.value = ''
@@ -666,11 +690,15 @@ async function upload(event: Event, song = false) {
     }
     if (!window.confirm('将「' + file.name + '」固定为本片音源？不会改动各镜的参考图。')) return
   }
-  if (!song && !referenceTypes.value.split(',').includes(file.type)) {
+  if (original && (category.value !== 'creative_video' || file.type !== 'video/mp4')) {
+    note.value = '请选择 MP4 原片。'
+    return
+  }
+  if (!original && !song && !referenceTypes.value.split(',').includes(file.type)) {
     note.value = shotImagesOnly.value ? 'MV 镜头参考请使用 JPG、PNG 或 WebP 图片。' : '暂不支持该文件类型。'
     return
   }
-  const object = song ? mvAudioObject : current.value.key
+  const object = song ? mvAudioObject : original ? originalVideoObject : current.value.key
   const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, object)
   generating.value = true
   note.value = '正在核对原件…'
@@ -691,7 +719,11 @@ async function upload(event: Event, song = false) {
     if (!alive || !fileRef.artifact_id) return
     if (
       fileRef.expected_revision_id !== project.value.revision_id &&
-      !window.confirm('项目已经更新，仍将此前上传的原件用作当前参考？')
+      !window.confirm(
+        original
+          ? '项目已经更新，仍要导入此前上传的原片？'
+          : '项目已经更新，仍将此前上传的原件用作当前参考？',
+      )
     )
       return
     if (
@@ -705,8 +737,14 @@ async function upload(event: Event, song = false) {
           sha256: fileRef.sha256,
         },
       ])
-    )
+    ) {
       uploader.clear(fileRef)
+      if (original) {
+        savedCut.value = ''
+        preview.value = data.value[originalVideoObject]?.reference?.value || ''
+        note.value = '原片已加入项目，可直接试剪。'
+      }
+    }
   } catch (e) {
     if (uploadAccessDenied(e)) emit('denied')
     else note.value = e instanceof Error ? e.message : '上传失败，请核对原文件。'
@@ -1129,6 +1167,26 @@ function exportText() {
               选用当前版本
             </button>
             <button
+              v-if="cutFile"
+              class="btn"
+              data-testid="cut-source"
+              :disabled="busy || dirty || generating || recovery || conflict"
+              @click="trimming = cutFile"
+            >
+              原片试剪
+            </button>
+            <RouterLink v-if="savedCut" :to="link('edit', { edit: savedCut })">查看试剪</RouterLink>
+            <CreativeCutPlayer
+              v-if="trimming"
+              :key="project.revision_id"
+              :reader="reader"
+              :file="trimming"
+              :label="fileLabel"
+              @close="trimming = ''"
+              @denied="emit('denied')"
+              @saved="cutSaved"
+            />
+            <button
               v-if="chosenFile"
               data-testid="download-selected"
               class="btn"
@@ -1225,6 +1283,17 @@ function exportText() {
                   :disabled="dirty"
                   @change="upload"
               /></label>
+              <label v-if="category === 'creative_video' && writer" class="btn"
+                >导入原片
+                <input
+                  type="file"
+                  hidden
+                  accept="video/mp4"
+                  data-testid="import-original"
+                  :disabled="dirty"
+                  @change="upload($event, false, true)"
+                />
+              </label>
               <details :open="script || category === 'music'">
                 <summary>
                   {{

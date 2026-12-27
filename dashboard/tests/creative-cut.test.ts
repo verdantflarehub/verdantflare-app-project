@@ -1,0 +1,133 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  cutDocument,
+  cutSources,
+  framesAt,
+  replayCut,
+  secondsAt,
+  validClip,
+} from '../src/platform/creative-cut.ts'
+import { workbench, workObjects, originalVideoObject } from '../src/platform/workbench.ts'
+import { parseProjectContent, type ProjectOpen } from '../src/platform/project-content.ts'
+import { projectAssets } from '../src/platform/workbench-assets.ts'
+
+const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0')
+const media = (n: number, role = 'reference') => ({
+  file_id: id(n),
+  role,
+  path: 'workbench/' + role + '/' + id(n + 10) + '.mp4',
+  content_ref: { store_id: id(100), artifact_id: id(n + 20), version_id: id(n + 10) },
+})
+function fixture(form = 'ad'): ProjectOpen {
+  return {
+    project_id: id(1),
+    revision_id: id(2),
+    head_revision_id: id(2),
+    can_write: true,
+    manifest: {
+      project_id: id(1),
+      category: 'creative_video',
+      name: '广告测试',
+      extensions: {
+        'studio.production_format': form,
+        'studio.workbench': {
+          [originalVideoObject]: {
+            reference: { value: id(3), version: id(71), file_version: id(13), human: true },
+          },
+        },
+      },
+      files: [media(3), media(4), media(5, 'candidate')],
+      domain_documents: [],
+    },
+  }
+}
+const a = { file: id(3), take: '', start: 5, end: 25, frames: 75 }
+const b = { ...a, start: 40, end: 65 }
+const fps = { num: 25, den: 1 }
+const first = (p = fixture()) => cutDocument(p, undefined, [a, b], fps, null)
+test('direct cut persists two ranges as a single chosen original and two asset uses', () => {
+  const p = fixture(),
+    prior = structuredClone(p)
+  const { doc, edit } = first(p)
+  const content = parseProjectContent(JSON.stringify(doc), p)
+  const film = content.creative_video!
+  assert.deepEqual(p, prior)
+  assert.equal(film.shots.length, 1)
+  assert.equal(film.takes.length, 1)
+  assert.equal(film.takes[0].status, 'selected')
+  assert.equal(film.edits[0].state, 'rough')
+  assert.deepEqual(
+    edit.items.map((i) => i.timeline_in_frame),
+    [0, 20],
+  )
+  assert.deepEqual(edit.items[1].media_ref.content_ref, p.manifest.files[0].content_ref)
+  const board = workbench(p),
+    items = workObjects(content, board, '镜头')
+  assert.equal(items.length, 1)
+  const asset = projectAssets(p, content, board, items).find((r) => r.file?.file_id === a.file)!
+  assert.equal(asset.uses.filter((u) => u.position?.edit === edit.key).length, 2)
+})
+test('new version can mix selected takes and new originals without changing earlier records or shot order', () => {
+  const p = fixture(),
+    { doc, edit } = first(p)
+  const old = structuredClone(doc)
+  const next = cutDocument(
+    p,
+    doc,
+    [
+      { ...a, take: edit.items[0].take_key },
+      { ...b, file: id(4) },
+    ],
+    fps,
+    null,
+  )
+  assert.deepEqual(doc, old)
+  assert.notEqual(edit.key, next.edit.key)
+  const v = parseProjectContent(JSON.stringify(next.doc), p).creative_video!
+  assert.equal(v.shots.length, 2)
+  assert.equal(v.edits.length, 2)
+  assert.equal(v.shots[0].take_keys[0], edit.items[0].take_key)
+  assert.equal(v.edits[1].items[1].timeline_in_frame, 20)
+})
+test('changing the selected take cannot silently change the old edit or re-admit its rejected source', () => {
+  const p = fixture(),
+    { doc, edit } = first(p)
+  const film = doc.creative_video as Parameters<typeof replayCut>[1]
+  const old = film.takes[0]
+  old.status = 'rejected'
+  film.takes.push({ ...old, key: 'B', status: 'selected', file_id: id(4) })
+  film.shots[0].take_keys.push('B')
+  assert.deepEqual(cutSources(p, film), [{ file: id(4), take: 'B' }])
+  assert.throws(() => cutDocument(p, doc, [a], fps, null))
+  const history = replayCut(p, film, edit.key)
+  assert.equal(history.clips[0].file, id(3))
+  assert.equal(history.clips[1].start, 40)
+  p.manifest.files[0].content_ref = { ...p.manifest.files[0].content_ref, version_id: id(88) }
+  assert.throws(() => replayCut(p, film, edit.key))
+})
+test('draft, out of range, candidate, old revision and active production cannot become direct edits', () => {
+  const p = fixture()
+  for (const c of [
+    { ...a, start: 25 },
+    { ...a, start: -1 },
+    { ...a, end: 76 },
+    { ...a, start: 1.5 },
+    { ...a, end: NaN },
+  ]) {
+    assert(!validClip(c))
+    assert.throws(() => cutDocument(p, undefined, [c], fps, null))
+  }
+  assert.throws(() => cutDocument(p, undefined, [{ ...a, file: id(5) }], fps, null))
+  assert.throws(() => first({ ...p, can_write: false }))
+  assert.throws(() => first({ ...p, production_phase: 'shoot' }))
+  assert.throws(() => first({ ...p, head_revision_id: id(8) }))
+  assert.throws(() => first(fixture('mv')))
+  assert.throws(() => cutDocument(p, undefined, [a], { num: 0, den: 1 }, null))
+})
+test('fractional frame rates round-trip and end is exclusive', () => {
+  const rate = { num: 30000, den: 1001 }
+  assert.equal(framesAt(1.001, rate), 30)
+  for (const n of [0, 1, 30, 600, 6000]) assert.equal(framesAt(secondsAt(n, rate), rate), n)
+  assert(validClip({ ...a, start: 74, end: 75 }))
+})

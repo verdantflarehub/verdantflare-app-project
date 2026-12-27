@@ -2,11 +2,12 @@
 import ObjectTextEdit from "../ObjectTextEdit.vue"
 import UnassignedSources from "../UnassignedSources.vue"
 import MaterialSource from "../MaterialSource.vue"
-import { computed, watchEffect } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import ProjectMedia from '../ProjectMedia.vue'
 import CreativeVideoEditor from './CreativeVideoEditor.vue'
 import CreativePlanningEditor from './CreativePlanningEditor.vue'
+import CreativeCutPlayer from './CreativeCutPlayer.vue'
 import CreativeEditEditor from './CreativeEditEditor.vue'
 import CreativeDeliveryEditor from './CreativeDeliveryEditor.vue'
 import CreativeCraftConsultation from './CreativeCraftConsultation.vue'
@@ -21,15 +22,17 @@ watchEffect(() => {
   props.reader.prepareShot(props.tab === 'shots' ? query('shot') : '')
 })
 const selectedVariant = computed(() => work.value.delivery_variants.find(v => v.key === query('variant')) || work.value.delivery_variants[0])
+const replay = ref(false)
 const selectedEdit = computed(() => work.value.edits.find(e => e.key === query('edit')) || work.value.edits[0])
 const selectedShot = computed(() => work.value.shots.find(s => s.key === query('shot')) || work.value.shots[0])
 const variantPackages = computed(() => work.value.packages.filter(p => p.variant_key === selectedVariant.value?.key))
 const variantPackage = computed(() => variantPackages.value.find(p => p.key === query('package')) || variantPackages.value[variantPackages.value.length - 1])
 const variantReviews = computed(() => work.value.reviews.filter(r => r.target_key === variantPackage.value?.key || r.target_key === selectedVariant.value?.edit_key))
+const formatLabel = computed(()=>({dance:'舞蹈',talk:'解说口播'} as Record<string,string>)[String(props.reader.project?.manifest.extensions?.['studio.production_format'])])
 const directionName: Record<string, string> = { promo: '宣传片', advertisement: '广告', brand_film: '品牌片', music_video: '音乐驱动视频' }
 const reviewName: Record<string, string> = { pending: '待审核', in_review: '审核中', approved: '已通过', changes_requested: '需修改', rejected: '未通过' }
 const writable=computed(()=>props.reader.project?.can_write===true && props.reader.project.revision_id===props.reader.project.head_revision_id)
-const states:Record<string,string> = {...reviewName,planned:'计划中',candidate:'候选',ready:'已就绪',draft:'草案',selected:'已选用',recorded:'已登记',cleared:'已授权',blocked:'受限',expired:'已过期',delivered:'已交付',exported:'已导出',locked:'已锁定',archived:'已归档',discarded:'未采用',failed:'未成功',pending_review:'待审核',superseded:'已替换',verified:'已确认',active:'有效',revoked:'已撤销',unknown:'待确认'}
+const states:Record<string,string> = {...reviewName,planned:'计划中',candidate:'候选',ready:'已就绪',draft:'草案',rough:'试剪',review:'送审中',picture_locked:'已锁片',selected:'已选用',recorded:'已登记',cleared:'已授权',blocked:'受限',expired:'已过期',delivered:'已交付',exported:'已导出',locked:'已锁定',archived:'已归档',discarded:'未采用',failed:'未成功',pending_review:'待审核',superseded:'已替换',verified:'已确认',active:'有效',revoked:'已撤销',unknown:'待确认'}
 const stateLabel=(key?:string|null)=>states[key||'']||'待确认'
 function editTitle(key?:string|null){
   const i=work.value.edits.findIndex(e=>e.key===key)
@@ -48,7 +51,7 @@ const emit = defineEmits<{ saved: [revision: string] }>()
 <template>
   <div class="creative-work">
     <template v-if="tab === 'overview'">
-      <div class="summary"><div><small>创作方向</small><strong>{{ directionName[work.direction] }}</strong></div><div><small>计划镜头</small><strong>{{ work.shots.length }}</strong></div><div><small>交付版</small><strong>{{ work.delivery_variants.length }}</strong></div><div><small>待审核</small><strong>{{ work.reviews.filter(r => r.state === 'pending' || r.state === 'in_review').length }}</strong></div></div>
+      <div class="summary"><div><small>创作方向</small><strong>{{ formatLabel || directionName[work.direction] }}</strong></div><div><small>计划镜头</small><strong>{{ work.shots.length }}</strong></div><div><small>交付版</small><strong>{{ work.delivery_variants.length }}</strong></div><div><small>待审核</small><strong>{{ work.reviews.filter(r => r.state === 'pending' || r.state === 'in_review').length }}</strong></div></div>
       <div class="columns"><section><h2>传播目标</h2><p>{{ work.brief.goal }}</p><dl class="facts"><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>期望行动</dt><dd>{{ label(work.brief.action) }}</dd></dl></section><section><h2>交付进度</h2><div v-if="!work.delivery_variants.length" class="empty">尚未规划交付版。</div><div v-for="variant in work.delivery_variants" :key="variant.key" class="line"><RouterLink :to="link({ tab: 'delivery', variant: variant.key })">{{ variant.channel }} · {{ variant.language }}</RouterLink><span>{{ variant.width }} × {{ variant.height }} · {{ variant.target_frames }} 帧</span></div></section></div>
     </template>
 
@@ -78,6 +81,8 @@ const emit = defineEmits<{ saved: [revision: string] }>()
     </template>
 
     <template v-else-if="tab === 'edit'">
+      <button v-if="selectedEdit" class="btn" @click="replay=true">回放{{editTitle(selectedEdit.key)}}</button>
+      <CreativeCutPlayer v-if="replay && selectedEdit" :key="selectedEdit.key" :reader="reader" :edit-key="selectedEdit.key" @close="replay=false" @denied="replay=false" />
       <details v-if="writable"><summary>编辑剪辑方案</summary><CreativeEditEditor :reader="reader" @saved="emit('saved', $event)" /></details>
       <div v-if="!work.edits.length" class="empty">尚未登记剪辑版本。</div><div v-else class="columns"><section><h2>剪辑方案</h2><div v-for="(edit,index) in work.edits" :key="edit.key" class="line"><RouterLink :to="link({ edit: edit.key })">方案 {{index+1}}</RouterLink><span>{{ edit.items.length }} 个片段 · {{ stateLabel(edit.state) }}</span></div></section><section v-if="selectedEdit"><h2>{{ editTitle(selectedEdit.key) }} · 时间线</h2><p v-if="selectedEdit.parent_key" class="muted">基于 {{ editTitle(selectedEdit.parent_key) }}</p><p v-if="selectedEdit.music_source?.kind === 'project_file'" class="muted">音乐来自固定项目版本</p><MaterialSource v-else-if="selectedEdit.music_source?.kind === 'world_asset'" :direct="selectedEdit.music_source" label="配乐" /><div v-for="item in selectedEdit.items" :key="`${item.take_key}:${item.timeline_in_frame}`" class="line"><span>{{ takeTitle(item.take_key) }}</span><span>{{ item.timeline_in_frame }} → {{ item.timeline_in_frame + item.source_out_frame - item.source_in_frame }} 帧</span></div><ProjectMedia v-if="selectedEdit.project_file_id" :reader="reader" :file-id="selectedEdit.project_file_id" kind="file" label="剪辑工程" /></section></div>
     </template>
