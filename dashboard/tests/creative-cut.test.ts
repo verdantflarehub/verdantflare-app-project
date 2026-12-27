@@ -1,6 +1,10 @@
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import {
+  checkReplayMusic,
+  fixedReplayAudio,
+  musicRightKey,
   cutDocument,
   cutSources,
   framesAt,
@@ -505,4 +509,89 @@ test('switching shots keeps independent drafts and writes only the displayed sho
   } finally {
     view.unmount()
   }
+})
+
+test('replay rejects gaps and overlaps instead of moving the next beat to the wrong frame', () => {
+  const p = fixture()
+  const { doc, edit } = first(p)
+  const film = doc.creative_video as Parameters<typeof replayCut>[1]
+  for (const frame of [0, 19, 21]) {
+    edit.items[1].timeline_in_frame = frame
+    assert.throws(() => replayCut(p, film, edit.key), /时间轴/)
+  }
+})
+
+test('music follows the cut timeline, independently of the source in-points and later song choice', async () => {
+  const p = fixture('mv')
+  const { doc, edit } = cutDocument(
+    p,
+    creativeDraft(
+      'music_video',
+      '对拍',
+      {
+        client: '',
+        audience: '',
+        message: '',
+        action: '',
+      },
+      null,
+    ),
+    [a, b],
+    { num: 30000, den: 1001 },
+    null,
+  )
+  const history = replayCut(p, doc.creative_video as Parameters<typeof replayCut>[1], edit.key)
+  assert.deepEqual(history.offsets, [0, (20 * 1001) / 30000])
+  assert.equal(edit.music_source, null)
+  const source = {
+    kind: 'project_file' as const,
+    project_id: id(30),
+    revision_id: id(31),
+    file_id: id(32),
+    content_ref: { store_id: id(33), artifact_id: id(34), version_id: id(35) },
+  }
+  const origin: ProjectOpen = {
+    ...fixture(),
+    project_id: id(30),
+    revision_id: id(31),
+    head_revision_id: id(90),
+    manifest: {
+      ...p.manifest,
+      category: 'music',
+      files: [{ file_id: id(32), path: 'mix.wav', content_ref: { ...source.content_ref } }],
+    },
+  }
+  assert.equal(fixedReplayAudio(p, source, origin), id(32))
+  for (const key of ['store_id', 'artifact_id', 'version_id']) {
+    const wrong = structuredClone(origin)
+    wrong.manifest.files[0].content_ref[key] = id(99)
+    assert.throws(() => fixedReplayAudio(p, source, wrong), /原件/)
+  }
+  assert.throws(() => fixedReplayAudio(p, source, { ...origin, revision_id: origin.head_revision_id! }))
+  const key = createHash('sha256')
+    .update(['project_file', id(30), id(31), '', '', id(32), id(33), id(34), id(35)].join('|'))
+    .digest('hex')
+  assert.equal(await musicRightKey(source), key)
+  const right = {
+    subject_kind: 'music',
+    subject_key: key,
+    status: 'cleared',
+    evidence_file_id: id(3),
+    uses: ['music_sync'],
+    channels: ['studio'],
+    territories: ['internal'],
+    expires_on: null,
+  }
+  assert.equal(await checkReplayMusic(p, source, [right]), source)
+  for (const change of [
+    { subject_key: 'old' },
+    { status: 'expired' },
+    { evidence_file_id: id(98) },
+    { uses: ['play'] },
+    { channels: ['web'] },
+    { territories: ['external'] },
+    { expires_on: '2020-01-01' },
+    { expires_on: '2099-02-31' },
+  ])
+    await assert.rejects(checkReplayMusic(p, source, [{ ...right, ...change }]), /许可/)
 })

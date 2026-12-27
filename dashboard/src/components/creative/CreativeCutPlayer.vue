@@ -12,6 +12,8 @@ import {
 import { selectedAudio, workbench, importedTrack } from '../../platform/workbench'
 import { createCreativeSaver } from '../../platform/creative-save'
 import {
+  checkReplayMusic,
+  fixedReplayAudio,
   cutDocument,
   cutSources,
   framesAt,
@@ -35,6 +37,10 @@ const project = props.reader.project!
 const film = props.reader.content?.creative_video
 const replay = !!props.editKey
 const sources = cutSources(project, film)
+const soundtrack = replay ? film?.edits.find((e) => e.key === props.editKey)?.music_source : null
+const audio = ref<HTMLAudioElement>()
+let musicReader: ProjectReader | undefined
+let offsets: number[] = []
 const dialog = ref<HTMLDialogElement>()
 const video = ref<HTMLVideoElement>()
 const clips = ref<CutClip[]>([])
@@ -69,15 +75,77 @@ function fail(e: unknown) {
   error.value = readerError(e)
   stop()
 }
-function stop() {
-  playback.value = false
+function pauseMedia() {
+  audio.value?.pause()
   cancelAnimationFrame(frame)
   video.value?.pause()
 }
-function advance() {
-  if (!playback.value) return
+function stop() {
+  playback.value = false
+  pauseMedia()
+  const el = audio.value
+  if (el?.hasAttribute('src')) {
+    el.removeAttribute('src')
+    el.load()
+  }
+  musicReader?.dispose()
+  musicReader = undefined
+}
+async function beginPlayback() {
   stop()
+  playback.value = true
+  error.value = ''
+  const request = ++serial
+  try {
+    if (soundtrack) {
+      const work = raw.value!.creative_video as { rights?: unknown }
+      const fixed = await checkReplayMusic(project, soundtrack, work.rights)
+      if (disposed || request !== serial || !playback.value) return
+      const reader = (musicReader = new ProjectReader(fixed.project_id, fixed.revision_id))
+      await reader.load()
+      if (disposed || request !== serial || !playback.value) return
+      const url = await reader.media(fixedReplayAudio(project, fixed, reader.project!), 'audio')
+      if (disposed || request !== serial || !playback.value) return
+      audio.value!.src = url
+    }
+    await show(0, true)
+  } catch (e) {
+    if (request === serial && playback.value) {
+      fail(accessStatus(e) ? Error('无法读取这版配乐，请核对来源权限。仍可单看原片。') : e)
+    }
+  }
+}
+function musicError() {
+  if (playback.value && audio.value?.hasAttribute('src')) fail(Error('此版配乐无法解码，请核对原件。'))
+}
+function timelineTime(seconds: number) {
+  return offsets[index.value] + Math.max(0, seconds - secondsAt(current.value.start, fps.value))
+}
+function syncMusic() {
+  const el = video.value,
+    track = audio.value
+  if (!playback.value || !loaded.value || !track?.hasAttribute('src') || !el || el.paused || el.seeking)
+    return
+  const time = timelineTime(el.currentTime)
+  // A short soundtrack can finish just before or after the video clock reaches
+  // its duration. Let it finish naturally and never restart it on later cuts.
+  if (track.ended || time >= track.duration) return
+  // A seek restarts audio decoding. Avoid repeated seeks for small clock differences.
+  if (track.paused || (!track.seeking && Math.abs(track.currentTime - time) > 0.15)) track.currentTime = time
+  if (track.currentTime >= offsets[index.value] && track.muted !== el.muted) track.muted = el.muted
+  if (track.volume !== el.volume) track.volume = el.volume
+  if (track.playbackRate !== el.playbackRate) track.playbackRate = el.playbackRate
+  if (track.paused) {
+    const request = serial
+    track.play().catch((e) => {
+      if (request === serial && playback.value && e.name !== 'AbortError') fail(Error('无法播放这版配乐。'))
+    })
+  }
+}
+function advance() {
+  if (!playback.value || !loaded.value) return
   if (index.value + 1 < clips.value.length) void show(index.value + 1, true)
+  else stop()
 }
 function tick() {
   const el = video.value
@@ -86,23 +154,62 @@ function tick() {
   position.value = framesAt(el.currentTime, fps.value)
   if (!playback.value) return
   if (el.currentTime >= secondsAt(c.end, fps.value) - 0.001 || el.ended) advance()
-  else frame = requestAnimationFrame(tick)
+  else {
+    if (el.readyState >= 3 && !el.seeking) syncMusic()
+    else audio.value?.pause()
+    frame = requestAnimationFrame(tick)
+  }
 }
-function play() {
+async function play() {
   const el = video.value!
-  playback.value = true
-  el.currentTime = secondsAt(current.value.start, fps.value)
+  // While the audio clock warms up, keep the picture inside the first frame.
+  const halfFrame = Math.min(0.02, secondsAt(0.5, fps.value))
+  el.currentTime = secondsAt(current.value.start, fps.value) + (soundtrack && !index.value ? halfFrame : 0)
   const request = serial
-  el.play()
-    .then(() => {
-      if (request === serial && playback.value) tick()
-    })
-    .catch(() => {
-      if (request === serial && playback.value) fail(Error('无法连播，请点播放或检查原片格式。'))
-    })
+  try {
+    const track = audio.value
+    const start = offsets[index.value]
+    if (
+      track &&
+      track.hasAttribute('src') &&
+      !track.ended &&
+      (isNaN(track.duration) || start < track.duration)
+    ) {
+      // On a cut the decoder needs a short preroll after seeking. Keep it
+      // inaudible until we reach the new segment's exact timeline offset.
+      track.currentTime = Math.max(0, start - 0.12)
+      track.muted = start > 0 || el.muted
+      track.volume = el.volume
+      track.playbackRate = el.playbackRate
+      await track.play()
+      // The first clock reading may stay frozen while the output device starts.
+      // Keep the in-frame visible until the clock is actually moving.
+      const began = performance.now()
+      const warmed = Math.max(0, start - halfFrame)
+      let previous = track.currentTime
+      while (!track.paused && performance.now() - began < 500) {
+        if (disposed || request !== serial || !playback.value) return
+        if (
+          start > 0 ? track.currentTime >= warmed : track.currentTime > previous && track.currentTime >= 0.04
+        )
+          break
+        previous = track.currentTime
+        await new Promise(requestAnimationFrame)
+      }
+      if (disposed || request !== serial || !playback.value) return
+      if (track.currentTime < warmed) track.currentTime = start
+      if (track.currentTime >= start) track.muted = el.muted
+    }
+    if (disposed || request !== serial || !playback.value) return
+    await el.play()
+    if (request === serial && playback.value) tick()
+  } catch {
+    if (request === serial && playback.value) fail(Error('无法连播，请检查原片和配乐格式。'))
+  }
 }
 async function show(i: number, auto = false) {
-  stop()
+  if (auto) pauseMedia()
+  else stop()
   const request = ++serial
   index.value = i
   error.value = ''
@@ -126,7 +233,7 @@ async function show(i: number, auto = false) {
         return
       }
       loaded.value = true
-      if (auto) play()
+      if (auto && playback.value) void play()
       else if (validClip(c)) el.currentTime = secondsAt(c.start, fps.value)
     }
     el.onerror = () => {
@@ -259,6 +366,7 @@ onMounted(async () => {
         raw.value!.creative_video as Parameters<typeof replayCut>[1],
         props.editKey,
       )
+      offsets = history.offsets
       clips.value = history.clips
       fps.value = history.fps
       await show(0)
@@ -276,7 +384,16 @@ onMounted(async () => {
 watch(changed, (v) => {
   if (!replay) dashboardHost.setDirty(v)
 })
+const unsubscribe = appSDK.lifecycle.subscribe((event) => {
+  if (event === 'hidden' || event === 'dispose') stop()
+})
+function onVisibility() {
+  if (document.hidden) stop()
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
 onBeforeUnmount(() => {
+  unsubscribe()
+  document.removeEventListener('visibilitychange', onVisibility)
   disposed = true
   serial++
   stop()
@@ -292,12 +409,15 @@ onBeforeUnmount(() => {
       ><button class="btn" :disabled="saving" @click="leave">关闭</button>
     </header>
     <p v-if="error" role="alert">{{ error }}</p>
+    <audio v-if="soundtrack" ref="audio" preload="auto" @error="musicError" />
     <video
       ref="video"
       :controls="!playback"
       playsinline
       preload="auto"
       @timeupdate="!playback && tick()"
+      @waiting="audio?.pause()"
+      @pause="audio?.pause()"
       @ended="advance"
     />
     <template v-if="current">
@@ -325,7 +445,14 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </template>
-        <span v-if="loaded">第 {{ position }} 帧 / {{ current.frames }}</span>
+        <span v-if="loaded">原片第 {{ position }} 帧 / {{ current.frames }}</span>
+        <span v-if="loaded && replay">
+          {{
+            position >= current.start && position < current.end
+              ? '试剪 ' + timelineTime(secondsAt(position, fps)).toFixed(2) + ' 秒'
+              : '当前画面在剪点之外'
+          }}
+        </span>
       </div>
       <fieldset v-if="!replay" :disabled="!loaded || saving || waiting || playback" @input="changed = true">
         <button class="btn" @click="mark('start')">设为入点</button>
@@ -382,11 +509,13 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="!replay && !film">保存后进入拍摄流程，新回片在拍摄页管理。</p>
       <footer>
-        <span v-if="complete">{{ clips.length }} 段 · 共 {{ total }} 帧</span>
+        <span v-if="complete"
+          >{{ clips.length }} 段 · 共 {{ total }} 帧{{ soundtrack ? ' · 连播含固定配乐' : '' }}</span
+        >
         <button
           class="btn"
-          :disabled="!loaded || !complete || saving"
-          @click="playback ? stop() : show(0, true)"
+          :disabled="!playback && (!loaded || !complete || saving)"
+          @click="playback ? stop() : beginPlayback()"
         >
           {{ playback ? '停止连播' : '连播试剪' }}
         </button>

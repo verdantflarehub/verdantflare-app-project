@@ -158,7 +158,11 @@ export function replayCut(project: ProjectOpen, film: Film, key: string) {
     ![edit.fps.num, edit.fps.den].every((n) => Number.isSafeInteger(n) && n > 0)
   )
     throw Error('剪辑版本或帧率不可用。')
+  let cursor = 0
   const clips = edit.items.map((i) => {
+    if (i.timeline_in_frame !== cursor) throw Error('剪辑时间轴有空隙或重叠，请核对剪点。')
+    cursor += i.source_out_frame - i.source_in_frame
+    if (!Number.isSafeInteger(cursor)) throw Error('剪辑时间轴超出范围。')
     const t = film.takes.find((t) => t.key === i.take_key)
     const f = project.manifest.files.find((f) => f.file_id === t?.file_id)
     const ref = i.media_ref.content_ref
@@ -179,5 +183,81 @@ export function replayCut(project: ProjectOpen, film: Film, key: string) {
     }
   })
   if (!clips.every(validClip)) throw Error('原剪辑区间不可用。')
-  return { clips, fps: edit.fps }
+  return { clips, fps: edit.fps, offsets: edit.items.map((i) => secondsAt(i.timeline_in_frame, edit.fps)) }
+}
+
+// Same identity as creativeMusicRightKey in Project. A new mix needs its own evidence.
+export async function musicRightKey(music: CreativeMusicSource) {
+  const parts =
+    music.kind === 'project_file'
+      ? [
+          music.kind,
+          music.project_id,
+          music.revision_id,
+          '',
+          '',
+          music.file_id,
+          music.content_ref.store_id,
+          music.content_ref.artifact_id,
+          music.content_ref.version_id,
+        ]
+      : [music.kind, '', '', music.asset_id, music.asset_version_id, music.file_id, '', '', '']
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('|')))
+  return [...new Uint8Array(hash)].map((value) => value.toString(16).padStart(2, '0')).join('')
+}
+
+export async function checkReplayMusic(project: ProjectOpen, music: CreativeMusicSource, rights: unknown) {
+  if (music.kind !== 'project_file') throw Error('此版配乐缺少可核对的固定文件。')
+  const identity = await musicRightKey(music)
+  const allowed = musicCleared(project, identity, rights, true)
+  if (!allowed) throw Error('这版配乐缺少有效的 Studio 内部使用许可。仍可单看原片。')
+  return music
+}
+
+export function fixedReplayAudio(
+  owner: ProjectOpen,
+  source: Extract<CreativeMusicSource, { kind: 'project_file' }>,
+  origin: ProjectOpen,
+) {
+  const file = origin.manifest.files.find((f) => f.file_id === source.file_id)
+  const ref = source.content_ref
+  if (
+    origin.project_id !== source.project_id ||
+    origin.revision_id !== source.revision_id ||
+    (origin.project_id !== owner.project_id && origin.manifest.category !== 'music') ||
+    !file ||
+    file.content_ref.store_id !== ref.store_id ||
+    file.content_ref.artifact_id !== ref.artifact_id ||
+    file.content_ref.version_id !== ref.version_id
+  )
+    throw Error('配乐与此版剪辑记录的原件不一致。')
+  return file.file_id
+}
+
+export function musicCleared(project: ProjectOpen, identity: string, rights: unknown, internal = false) {
+  const today = new Date().toISOString().slice(0, 10)
+  return (
+    !!identity &&
+    Array.isArray(rights) &&
+    rights.some((r) => {
+      if (r?.subject_kind !== 'music' || r.subject_key !== identity || r.status !== 'cleared') return false
+      const expiry = r.expires_on
+      if (expiry != null && expiry !== '') {
+        const time = Date.parse(expiry)
+        if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== expiry || expiry < today)
+          return false
+      }
+      return (
+        project.manifest.files.some((f) => f.file_id === r.evidence_file_id) &&
+        Array.isArray(r.uses) &&
+        r.uses.includes('music_sync') &&
+        Array.isArray(r.channels) &&
+        r.channels.length > 0 &&
+        (!internal || r.channels.includes('studio')) &&
+        Array.isArray(r.territories) &&
+        r.territories.length > 0 &&
+        (!internal || r.territories.includes('internal'))
+      )
+    })
+  )
 }
