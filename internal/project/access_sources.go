@@ -167,13 +167,15 @@ func (s *Service) currentOpenAccess(ctx context.Context, p Principal, project st
 	var owner, space bool
 	var groups []groupAccess
 	err := s.db.QueryRow(ctx, `
- SELECT p.creation_space,p.category,p.owner_id=$3::uuid,m.role,p.head_revision_id::text,p.lifecycle_version,COALESCE(d.role,''),
+ SELECT p.creation_space,p.category,p.owner_id=$3::uuid,COALESCE(m.role,'reader'),p.head_revision_id::text,p.lifecycle_version,COALESCE(d.role,''),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name',g.name,'member',g.members->>m.subject_id::text,'ceiling',g.grants->>p.project_id::text) ORDER BY g.name,g.group_id)
  FROM studio.project_groups g WHERE g.organization_id=p.organization_id
  AND g.members ? m.subject_id::text AND g.grants ? p.project_id::text),'[]'::jsonb)
- FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id)
+ FROM studio.projects p LEFT JOIN studio.project_members m
+ ON m.organization_id=p.organization_id AND m.project_id=p.project_id AND m.subject_id=$3
  LEFT JOIN studio.project_direct_roles d ON d.organization_id=m.organization_id AND d.project_id=m.project_id AND d.subject_id=m.subject_id
- WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted AND p.head_revision_id IS NOT NULL`,
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND (p.creation_space OR m.subject_id IS NOT NULL)
+ AND NOT p.deleted AND p.head_revision_id IS NOT NULL`,
 		p.OrganizationID, project, p.SubjectID).Scan(&space, &category, &owner, &member, &result.HeadRevisionID, &result.LifecycleVersion, &direct, &groups)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrForbidden

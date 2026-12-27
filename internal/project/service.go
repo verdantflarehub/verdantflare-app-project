@@ -818,8 +818,27 @@ func (s *Service) Status(ctx context.Context, p Principal, id, commit string) (C
 	}
 	return status, nil
 }
+// Creation projects partition the stored work, not its audience. Grant read
+// access only; membership, write, delete and collaboration checks still use role.
+func (s *Service) readable(ctx context.Context, p Principal, id string) error {
+	if !p.Valid() || !ValidID(id) {
+		return ErrForbidden
+	}
+	var allowed bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM studio.projects p
+		WHERE p.organization_id=$1 AND p.project_id=$2 AND NOT p.deleted
+		AND (p.creation_space OR EXISTS (
+			SELECT 1 FROM studio.project_members m WHERE m.organization_id=p.organization_id
+			AND m.project_id=p.project_id AND m.subject_id=$3)))`, p.OrganizationID, id, p.SubjectID).Scan(&allowed)
+	if err == nil && !allowed {
+		return ErrForbidden
+	}
+	return err
+}
+
 func (s *Service) Open(ctx context.Context, p Principal, id, selected string) (OpenResult, error) {
-	_, e := role(ctx, s.db, p, id)
+	e := s.readable(ctx, p, id)
 	if e != nil {
 		return OpenResult{}, e
 	}

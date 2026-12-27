@@ -183,8 +183,16 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 		if got, err := svc.creationSpace(ctx, who, lookup); err != nil || got.State != "absent" {
 			t.Fatal("foreign lookup", got, err)
 		}
-		if _, err := svc.Open(ctx, who, id, ""); !errors.Is(err, ErrForbidden) {
-			t.Fatal("foreign open", err)
+		opened, err := svc.Open(ctx, who, id, "")
+		if who.OrganizationID == p.OrganizationID {
+			if err != nil || opened.ProjectID != id || opened.CanWrite || opened.CanDelete {
+				t.Fatal("expected read-only organization work", err)
+			}
+			if err := writable(ctx, db, who, id); !errors.Is(err, ErrForbidden) {
+				t.Fatal("organization reader obtained write access", err)
+			}
+		} else if !errors.Is(err, ErrForbidden) {
+			t.Fatal("another organization read this work", err)
 		}
 	}
 	if _, err := svc.ChangeMember(ctx, p, MemberChangeRequest{ProjectID: id, SubjectID: other.SubjectID, ChangeID: newID(), Role: "reader"}); !errors.Is(err, ErrForbidden) {

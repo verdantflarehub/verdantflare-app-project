@@ -61,13 +61,12 @@ func (s *Service) AuthorizeArtifact(ctx context.Context, p Principal, permission
 			return ErrForbidden
 		}
 		if *a == (Access{}) {
-			_, e := role(ctx, s.db, p, v.Source.ProjectID)
-			return e
+			return s.readable(ctx, p, v.Source.ProjectID)
 		}
 		if !ValidID(a.ProjectID) || !ValidID(a.RevisionID) {
 			return ErrForbidden
 		}
-		if _, e := role(ctx, s.db, p, a.ProjectID); e != nil {
+		if e := s.readable(ctx, p, a.ProjectID); e != nil {
 			return e
 		}
 		m, ref, e := revision(ctx, s.db, p.OrganizationID, a.ProjectID, a.RevisionID)
