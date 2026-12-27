@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import ProjectMedia from '../ProjectMedia.vue'
 import { useHost } from '../../platform/host'
+import { useOriginalDownload } from '../../platform/original-download'
 import { ProjectReader } from '../../platform/project-reader'
 import type { CreativeVideoContent } from '../../platform/project-content'
 import {
@@ -33,6 +34,8 @@ const outputs = computed(() =>
 )
 const selected = ref('')
 const active = computed(() => outputs.value.find((o) => o.pack.key === selected.value) || outputs.value[0])
+const { downloading, downloadProblem, downloadOriginal, cancelDownload } = useOriginalDownload()
+watch(() => active.value?.pack.media_file_id, cancelDownload)
 const aspect = ref<ExportAspect>('original')
 const busy = ref(false),
   message = ref(''),
@@ -140,6 +143,7 @@ onBeforeUnmount(() => {
     <template v-if="active">
       <label v-if="outputs.length > 1"
         >成片版本<select
+          data-testid="export-version"
           :value="active.pack.key"
           @change="selected = ($event.target as HTMLSelectElement).value"
         >
@@ -148,10 +152,21 @@ onBeforeUnmount(() => {
           </option>
         </select></label
       >
-      <strong data-testid="export-info"
-        >成片 · {{ active.variant?.width }} × {{ active.variant?.height }} ·
-        {{ active.variant?.target_frames }} 帧</strong
-      >
+      <div class="controls">
+        <strong data-testid="export-info"
+          >成片 · {{ active.variant?.width }} × {{ active.variant?.height }} ·
+          {{ active.variant?.target_frames }} 帧</strong
+        >
+        <button
+          class="btn"
+          data-testid="download-export"
+          :disabled="downloading"
+          @click="downloadOriginal(reader, active.pack.media_file_id)"
+        >
+          {{ downloading ? '正在取回…' : '下载成片' }}
+        </button>
+      </div>
+      <p v-if="downloadProblem" role="alert">{{ downloadProblem }}</p>
       <ProjectMedia
         :key="active.pack.media_file_id"
         :reader="reader"

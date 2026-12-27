@@ -202,3 +202,36 @@ test('original shots keep stable identifiers, prefer human titles and are not na
   board[shot.key] = { title: { value: '窗边的灯', version: id(50), human: true } }
   assert.equal(workObjects(content, board, '镜头')[0].name, '窗边的灯')
 })
+
+import { renderer } from './vue-render.ts'
+
+test('saved export versions remain downloadable from a read-only edit and follow the chosen format', async () => {
+  const project = { ...fixture(), can_write: false }
+  const edit = { key: 'cut-1' }
+  const content = {
+    creative_video: {
+      edits: [edit],
+      packages: [
+        { key: 'first', edit_key: edit.key, variant_key: 'wide', media_file_id: id(3) },
+        { key: 'other', edit_key: 'other-cut', variant_key: 'other', media_file_id: id(5) },
+        { key: 'second', edit_key: edit.key, variant_key: 'vertical', media_file_id: id(4) },
+      ],
+      delivery_variants: [
+        { key: 'wide', width: 1280, height: 720, target_frames: 45 },
+        { key: 'vertical', width: 720, height: 1280, target_frames: 45 },
+      ],
+    },
+  }
+  const reader = { project, content, file: (key: string) => project.manifest.files.find(f => f.file_id === key) }
+  const view = await renderer().mount('components/creative/CreativeExport.vue', { reader, edit, title: '方案 1' })
+  try {
+    assert.doesNotMatch(view.html(), /export-cut|第 3 版/)
+    assert.match(view.html(), /download-export/)
+    assert.match(view.html(), /成片 · 720 × 1280/)
+    await view.change('export-version', 'first')
+    assert.match(view.html(), /成片 · 1280 × 720/)
+    assert.match(view.html(), /下载成片/)
+  } finally {
+    view.unmount()
+  }
+})
