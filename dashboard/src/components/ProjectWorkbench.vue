@@ -1042,7 +1042,7 @@ function exportText() {
         >
       </div>
       <div class="tiles">
-        <article v-for="o in objects" :key="o.key" class="box">
+        <article v-for="o in objects" :key="o.key" class="box" :class="{ 'picture-card': !!pictureViews }">
           <RouterLink :to="link('desk')" @click="choose(o.key)"
             ><h3>{{ o.name }} ›</h3></RouterLink
           >
@@ -1061,7 +1061,8 @@ function exportText() {
             <dd>{{ showValue(k, v.value) }}</dd>
             <small v-if="v.suggestions?.length">{{ v.suggestions.length }} 条建议</small>
           </dl>
-          <p v-if="!data[o.key] && !o.description">还没有过程稿</p>
+          <p v-if="pictureViews?.get(o.key)?.summary">{{ pictureViews.get(o.key)?.summary }}</p>
+          <p v-else-if="!data[o.key] && !o.description && !cover(o)">还没有过程稿</p>
         </article>
       </div>
     </template>
@@ -1140,9 +1141,10 @@ function exportText() {
             </select>
           </div>
           <p v-if="current.description">{{ current.description }}</p>
-          <div class="preview" :class="{ pair: second || compareSelected }">
+          <div class="preview" :class="{ pair: second || compareSelected, pictures: !!pictures }">
             <div>
-              <h3 v-if="compareSelected">预览 · {{ fileLabel(visibleMedia!) }}</h3>
+              <h3 v-if="compareSelected" :title="fileLabel(visibleMedia!)">预览 · {{ fileLabel(visibleMedia!) }}</h3>
+              <h3 v-else-if="pictures && second">{{ current.name }}</h3>
               <TrackAudition
                 v-if="audition && visibleMedia"
                 :key="[project.project_id, project.revision_id, current.key].join('/')"
@@ -1204,7 +1206,7 @@ function exportText() {
                   @input="input('lyrics', $event)"
                 />
               </label>
-              <p v-else class="copy">{{ basis || '在右侧输入创作要求，预览会随修改更新。' }}</p>
+              <p v-else-if="!pictures || (!visibleMedia && !pictures.items.size)" class="copy">{{ basis || '在右侧输入创作要求，预览会随修改更新。' }}</p>
               <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>本镜出场依据</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second">
@@ -1218,10 +1220,10 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
-              <p class="copy">{{ candidateText(data, second.key) || second.description || '暂无正文' }}</p>
+              <p v-if="!pictures || !secondFile" class="copy">{{ candidateText(data, second.key) || second.description || '暂无正文' }}</p>
             </div>
             <div v-else-if="compareSelected && comparisonFile">
-              <h3>{{ comparisonTitle }} · {{ fileLabel(comparisonFile.file_id) }}</h3>
+              <h3 :title="fileLabel(comparisonFile.file_id)">{{ comparisonTitle }} · {{ fileLabel(comparisonFile.file_id) }}</h3>
               <ProjectMedia
                 :reader="reader"
                 :file-id="comparisonFile.file_id"
@@ -1648,6 +1650,32 @@ fieldset {
 }
 .stageview {
   min-height: 52vh;
+}
+.pictures.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.pictures.pair h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0 0 8px;
+}
+.pictures :deep(.project-media.image) {
+  height: clamp(180px, 50vh, 700px);
+}
+.picture-card :deep(.project-media.image) {
+  height: clamp(160px, 34vh, 440px);
+}
+.pictures :deep(.image-open img),
+.picture-card :deep(.image-open img) {
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.pictures :deep(.image-open),
+.picture-card :deep(.image-open) {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 .picture-strip {
   display: flex;

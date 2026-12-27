@@ -39,8 +39,12 @@ export function imageReview(project: ProjectOpen) {
         if (!items.has(file.file_id) && Object.hasOwn(history, file.content_ref.version_id)) add(file.file_id, '历史候选 ' + ++n)
       }
     }
+    const displayVersion = work?.versions.find(v => v.key === work.display_version_key)
+    const summary = work?.versions.length
+      ? [work.versions.length + ' 个制作版本', displayVersion ? '展示版 · ' + displayVersion.label : '未指定展示版'].join('　')
+      : ''
     return {
-      items, reference,
+      items, reference, summary,
       initial: chosen?.file_id || display || candidate?.file_id || reference?.file_id,
       compare: chosen || reference,
     }

@@ -22,9 +22,13 @@ const work = {
 test('a designated display version opens ahead of the first output, without implying selection', () => {
   const picture = review({}, work)
   assert.equal(picture.initial, 'b')
+  assert.equal(picture.summary, '2 个制作版本　展示版 · B')
   assert.equal(picture.compare, undefined)
   assert.deepEqual([...picture.items], [['a', 'A'], ['b', '展示版 · B']])
-  assert.equal(review({}, { ...work, display_version_key: null }).initial, undefined)
+  const unlisted = review({}, { ...work, display_version_key: null })
+  assert.equal(unlisted.initial, undefined)
+  assert.equal(unlisted.summary, '2 个制作版本　未指定展示版')
+  assert.equal(review({}).summary, '')
 })
 test('an explicit choice wins and only this picture’s candidates enter its strip', () => {
   const fields = {
