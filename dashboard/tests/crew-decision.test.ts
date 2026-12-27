@@ -45,12 +45,12 @@ function setup(t:test.TestContext,blocked=false) {
       if(!state.status) throw Error('offline')
       return {status:state.status,data:{event_id:body.event_id,generation:body.generation,phase:body.action==='select'?'selected':'working'}}
     }})
-  const mount=async(media?: (file:string,kind:string)=>Promise<string>,projectFiles=files)=>{
+  const mount=async(media?: (file:string,kind:string)=>Promise<string>,projectFiles=files,open=true)=>{
     const panel=await view.mount('components/drama/DramaEditPanel.vue',{
       reader:{media,project:{project_id,revision_id,manifest:{name:'样例',files:projectFiles}},content:{ai_short_drama:{episodes}}},
       choices:[{label:'镜头',target,original:'开门'}],shotDetail:true
     })
-    await panel.click('toggle-text')
+    if(open)await panel.click('toggle-text')
     return panel
   }
   return {mount,state,sent,data,view}
@@ -121,6 +121,89 @@ test('an overdue service is separate from a failed job and only links to the mat
    }else assert.doesNotMatch(board.html(),/wait-run/)
   }finally{board.unmount()}
  }
+})
+test('review belongs to its shot candidate and works without opening the text dialog',async t=>{
+  const {mount,state,sent}=setup(t)
+  state.items.push({...next,task_id:id(12)})
+  const panel=await mount(undefined,files,false)
+  try {
+    const html=panel.html()
+    assert.doesNotMatch(html,/<aside/)
+    assert.equal(html.match(/data-testid="review-select"/g)?.length,2)
+    for(const label of ['开门','关门']){
+      const card=html.split('待审作品 · '+label)[1].split('</section>')[0]
+      assert.match(card,/review-note/)
+      assert.match(card,/review-select/)
+      assert.match(card,/review-revise/)
+    }
+    await panel.fill('review-note','保留开门动作，缩短停顿')
+    await panel.click('review-revise')
+    assert.equal(sent.length,1)
+    assert.equal(sent[0].submission.candidate_event_id,row.candidate_event_id)
+    assert.equal(sent[0].submission.note,'保留开门动作，缩短停顿')
+    assert.match(panel.html(),/已退回原任务继续返修/)
+    assert.doesNotMatch(panel.html(),/<aside|待审作品 · 开门/)
+    await panel.click('toggle-text')
+    assert.doesNotMatch(panel.html().split('<aside')[1],/review-select|review-note/)
+  } finally { panel.unmount() }
+})
+test('inline selection verifies access and never posts a replacement or an outdated shot',async t=>{
+  const {mount,state,sent,tick}=follow(t)
+  const panel=await mount(undefined,files,false)
+  try {
+    let done!:()=>void
+    state.accessDelay=new Promise<void>(resolve=>{done=resolve})
+    await panel.click('review-select')
+    state.items=[next]
+    tick()
+    await panel.settle()
+    done()
+    await panel.settle()
+    assert.equal(sent.length,0)
+    assert.match(panel.html(),/待审作品 · 关门/)
+    state.accessStatus=409
+    await panel.click('review-select')
+    assert.equal(sent.length,0)
+    assert.match(panel.html(),/项目已有更新/)
+    assert.doesNotMatch(panel.html(),/review-select|待审作品/)
+  } finally { panel.unmount() }
+})
+test('inline selection recovers the exact original event without an open dialog',async t=>{
+  const {mount,state,sent}=setup(t)
+  state.status=0
+  const first=await mount(undefined,files,false)
+  try {
+    await first.click('review-select')
+    assert.equal(sent.length,1)
+  } finally { first.unmount() }
+  state.status=200
+  state.items=[next]
+  const panel=await mount(undefined,files,false)
+  try {
+    assert.match(panel.html(),/上次采用尚未确认/)
+    assert.equal(sent.length,1)
+    await panel.click('retry-decision')
+    assert.deepEqual(sent,[sent[0],sent[0]])
+    assert.doesNotMatch(panel.html(),/<aside|retry-decision/)
+  } finally { panel.unmount() }
+})
+
+test('pending saves and permission changes prevent direct review submissions',async t=>{
+  const {mount,state,data,sent}=setup(t)
+  const panel=await mount(undefined,files,false)
+  try {
+    const key='project.edit.v1:'+JSON.stringify(['test-user','test-org','test-station','test-installation',project_id])
+    data.set(key,'pending')
+    await panel.click('review-select')
+    assert.match(panel.html(),/保存结果待确认/)
+    assert.equal(sent.length,0)
+    data.delete(key)
+    state.accessStatus=403
+    await panel.click('review-select')
+    assert.match(panel.html(),/项目编辑权已变化/)
+    assert.doesNotMatch(panel.html(),/review-select|待审作品/)
+    assert.equal(sent.length,0)
+  } finally { panel.unmount() }
 })
 test('selection omits blank note and clears only the decided item',async t=>{
   const {mount,sent,state}=setup(t)

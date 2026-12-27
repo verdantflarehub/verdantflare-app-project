@@ -11,7 +11,7 @@ import { callTool } from '../../platform/mcp'
 import { readProduction, reviewForShot, type WorkPage, type WorkItem } from '../../platform/production-board'
 import { useHost } from '../../platform/host'
 import { ProjectReader, readerError } from '../../platform/project-reader'
-import { createProjectEditor, verifyEditReadback } from '../../platform/project-edit'
+import { createProjectEditor, hasProjectEditRecovery, verifyEditReadback } from '../../platform/project-edit'
 import { allowsRewrite, previewChange, draftOf, checkEditAccess } from '../../platform/drama-rewrite'
 import { matchesPendingEdit, textComparison, orderedDramaEdit, type DramaChoice } from '../../platform/drama-edit'
 
@@ -416,8 +416,32 @@ async function loadReviews(preserveMessage=false) {
     }
   } finally {if (sequence===reviewSequence) loading.value=false}
 }
-const reviewLocked=computed(()=>!open.value || paused.value || verifying.value || busy.value || pending.value ||
+const reviewLocked=computed(()=>paused.value || verifying.value || busy.value || pending.value ||
   failed.value || loading.value || outdated.value)
+async function reviewAction(submit: () => void) {
+  if (!active() || !key || reviewLocked.value) return
+  if (!open.value) {
+    // The text editor normally checks this on open. A decision made directly
+    // under a take must also stop on a pending edit or a changed revision.
+    const sequence = reviewSequence
+    const allowed = await recheckAccess(true)
+    if (!active() || reviewLocked.value || sequence !== reviewSequence || open.value) return
+    if (!allowed) {
+      reviewStatus.value='暂时无法核对审核权限，请重试。'
+      return
+    }
+  }
+  try {
+    if (hasProjectEditRecovery(scope,window.localStorage,project.project_id)) {
+      reviewStatus.value='项目还有保存结果待确认，请先回到原对象核对。'
+      return
+    }
+  } catch {
+    reviewStatus.value='无法核对项目保存记录，本次未提交。'
+    return
+  }
+  submit()
+}
 function mediaDenied(){
   denyAccess('当前账号无法继续查看审核画面，请重新打开项目。')
 }
@@ -524,11 +548,11 @@ watch(input, text => {
   rejectProposal()
   writeDraft(draftKey.value,text || null)
 }, { flush: 'sync' })
-function recheckAccess() {
+function recheckAccess(inlineReview=false) {
   lookup?.abort()
   verifying.value=false
   available.value=false
-  if (!open.value || !active() || paused.value || outdated.value) return
+  if ((!open.value && !inlineReview) || !active() || paused.value || outdated.value) return
   const current=lookup=new AbortController()
   verifying.value=true
   return checkEditAccess(appSDK,project.project_id,project.revision_id,current.signal).then(result=>{
@@ -710,13 +734,29 @@ onBeforeUnmount(() => {
     <button v-if="kind==='image' && videoKey(row)" type="button" class="btn" data-testid="use-first-frame"
       :disabled="busy || loading || pending || failed || verifying || outdated" @click="useFirstFrame(row)">用作视频首帧</button>
   </section>
-  <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review">
+  <section v-if="key && !stale && (decision || reviewStatus || failed)" class="shot-review" aria-label="审核进度">
+    <p v-if="reviewStatus" role="status">{{ reviewStatus }}</p>
+    <button v-if="!paused && (failed||reviewStatus)" class="btn" :disabled="busy || loading || verifying" data-testid="reload-reviews" @click="loadReviews()">重新读取制作任务</button>
+    <div v-if="decision" class="review-actions">
+      <strong>上次{{decision.action==='select'?'采用':'返修'}}尚未确认</strong>
+      <p v-if="decision.submission.note">{{decision.submission.note}}</p>
+      <button class="btn" data-testid="retry-decision" :disabled="reviewLocked" @click="reviewAction(submitDecision)">重试原决定</button>
+    </div>
+  </section>
+  <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review" :aria-label="'待审 · '+row.brief">
     <h3>待审作品 · {{ row.brief }}</h3>
     <ShotComparison v-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
       @denied="mediaDenied"/>
     <ProjectMedia @denied="mediaDenied" v-else :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
+    <div class="review-actions">
+      <p v-if="row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
+      <textarea autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" :aria-label="row.brief+' · 审核意见'" placeholder="退回时填写返修意见" :disabled="reviewLocked || !!decision" />
+      <div class="work-actions">
+        <button v-for="action in (['select','revise'] as const)" :key="action" type="button" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="reviewAction(() => decide(row,action))">{{ action==='select'?'采用':'退回返修' }}</button>
+      </div>
+    </div>
   </section>
-  <div v-if="!stale" class="edit-trigger"><button class="btn" data-testid="toggle-text" :aria-expanded="open" @click="toggle">MCP 对话{{ decision ? ' · 待核对' : reviews.length ? ' · '+reviews.length+' 项待审':'' }}</button></div>
+  <div v-if="!stale" class="edit-trigger"><button class="btn" data-testid="toggle-text" :aria-expanded="open" @click="toggle">MCP 对话</button></div>
   <aside v-if="open" ref="dialog" tabindex="-1" aria-label="当前对象对话" class="drama-dialog">
     <header><strong>{{ project.manifest.name }}</strong><button class="btn" aria-label="关闭对话" @click="toggle">×</button></header>
     <section v-if="videoSource" class="shot-work" aria-label="视频首帧草稿">
@@ -756,19 +796,6 @@ onBeforeUnmount(() => {
           <button class="btn" :disabled="busy" @click="clearWork">清除草稿</button>
         </div>
       </template>
-    </section>
-    <p v-if="reviewStatus" role="status">{{ reviewStatus }}</p>
-    <button v-if="key && !paused && (failed||reviewStatus)" class="btn" :disabled="busy || loading" data-testid="reload-reviews" @click="loadReviews()">重新读取制作任务</button>
-    <section v-if="decision" class="review-actions">
-      <strong>上次{{decision.action==='select'?'采用':'返修'}}尚未确认</strong>
-      <p v-if="decision.submission.note">{{decision.submission.note}}</p>
-      <button class="btn" data-testid="retry-decision" :disabled="reviewLocked" @click="submitDecision">重试原决定</button>
-    </section>
-    <section v-for="{row} in reviews" :key="candidateKey(row)" class="review-actions">
-      <strong>待审 · {{ row.brief }}</strong>
-      <p v-if="row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
-      <textarea autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" aria-label="审核意见" placeholder="退回时填写返修意见" :disabled="busy || !!decision || failed || loading" />
-      <button v-for="action in (['select','revise'] as const)" :key="action" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="decide(row,action)">{{ action==='select'?'采用':'退回返修' }}</button>
     </section>
     <template v-if="!videoSource">
     <select v-if="choices.length > 1" data-testid="edit-object" v-model="index" aria-label="编辑对象" :disabled="busy || pending">
@@ -838,7 +865,7 @@ onBeforeUnmount(() => {
 .write-modes button[aria-pressed=true] {color:var(--ink);background:var(--shell-panel);box-shadow:0 1px 3px #0001}
 .availability {font-size:13px;line-height:1.6;color:var(--muted)}
 .shot-review { max-width:660px; margin:0 auto 18px }
-.review-actions { border-bottom:1px solid var(--line); padding-bottom:12px; overflow-wrap:anywhere }
+.review-actions { display:grid; gap:10px; margin-top:12px; border-bottom:1px solid var(--line); padding-bottom:12px; overflow-wrap:anywhere }
 .edit-trigger { display:flex; justify-content:flex-end; margin-bottom:10px }
 .drama-dialog { position:sticky; top:12px; float:right; width:min(350px,34%); margin:0 0 18px 22px; padding:18px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:14px; display:grid; gap:16px; max-height:calc(100vh - 80px); overflow:auto; overflow-wrap:anywhere }
 header { display:flex; align-items:center; justify-content:space-between; gap:12px }
