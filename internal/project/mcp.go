@@ -58,10 +58,6 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 	}
 	wanted := sha256.Sum256([]byte("Bearer " + token))
 	tools := s.EnabledMCPTools()
-	quotes, err := compileQuoteSchemas(tools)
-	if err != nil {
-		return nil, err
-	}
 	routes := map[string]string{}
 	for _, tool := range tools {
 		routes[tool.Name] = "/internal/v1/" + strings.Replace(tool.Name, ".", "/", 1)
@@ -118,7 +114,7 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 				return
 			}
 			if field := budgetControl(values); field != "" {
-				quoteFailure(w, request, 400, "unsupported_parameter", field)
+				parameterFailure(w, request, 400, "unsupported_parameter", field)
 				return
 			}
 			if name == "project.production_apply" && values["action"] == "draft" {
@@ -129,10 +125,6 @@ func (s *Service) MCPHandler(token string, _ ...string) (http.Handler, error) {
 					mcprpc.Reject(w, r, request, 400, -32602, "Fixed image version required")
 					return
 				}
-			}
-			if name == "project.budget" {
-				s.quoteProject(w, r, p, request, quotes, values)
-				return
 			}
 			inner := r.Clone(r.Context())
 			inner.Header.Set("X-Review-Origin", "agent")

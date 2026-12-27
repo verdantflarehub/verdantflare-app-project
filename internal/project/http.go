@@ -341,10 +341,9 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				err = ErrInvalid
 				break
 			}
-			args := map[string]any{"project_id": req.ProjectID, "revision_id": req.RevisionID, "require_write": req.RequireWrite}
-			err = s.quoteAccess(r, p, "project.open", req.ProjectID, args)
+			err = s.checkProjectAccess(r.Context(), p, req)
 			if err == nil {
-				result = projectQuote("project.open", args)
+				result = accessReceipt(req.RequireWrite)
 			}
 		case "/internal/v1/project/budget_source":
 			var req budgetSourceRequest
