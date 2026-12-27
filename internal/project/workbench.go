@@ -542,6 +542,9 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 					return preparePlan{}, ErrConflict
 				}
 			}
+			if m.Category == "script" && op.Action == "draft" && duplicateDraft(w, op.Object, op.Field, field.Value) {
+				return preparePlan{}, errDuplicateDraft
+			}
 			w[op.Object][op.Field] = field
 		}
 		r.Changes = &Changes{}

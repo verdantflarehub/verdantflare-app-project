@@ -160,6 +160,27 @@ func TestWorkbenchScriptPreviewMCP(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("stale model request")
 	}
+	group := "draft/" + newID() + "/story/"
+	first, second := group+"01", group+"02"
+	content := "试写结果"
+	ops = []WorkbenchChange{{Object: first, Field: "outline", Action: "draft", Value: &a}, {Object: first, Field: "scenes", Action: "draft", Value: &content}, {Object: second, Field: "outline", Action: "draft", Value: &a}}
+	var batch Result
+	call("commit", CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: saved.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}, &batch, 200)
+	req.Target.Kind = "script_outline"
+	req.Target.Key = second
+	req.Operation, req.Revision = newID(), batch.RevisionID
+	call("drama_rewrite", req, nil, 422)
+	ops = []WorkbenchChange{{Object: second, Field: "scenes", Action: "draft", Value: &content}}
+	attempt := CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: batch.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}
+	call("commit", attempt, nil, 422)
+	call("open", OpenRequest{ProjectID: created.ProjectID}, &opened, 200)
+	if opened.RevisionID != batch.RevisionID || calls != 2 {
+		t.Fatal("duplicate mutated batch or reissued model request")
+	}
+	content = "结局不同的新方案"
+	attempt.CommitID = newID()
+	call("commit", attempt, &saved, 200)
+
 }
 
 func TestWorkbenchFinalHandoffMCP(t *testing.T) {

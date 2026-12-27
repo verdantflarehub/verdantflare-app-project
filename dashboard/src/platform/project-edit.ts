@@ -181,6 +181,10 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
           error.name = 'EditNotReceived'
           throw error
         }
+        if (response.status === 422 && code === 'DUPLICATE_SCRIPT_DRAFT') {
+          state = 'failed'
+          fail('与同批稿件重复，未保存。可单独重试这一稿。')
+        }
         if (code === 'REVISION_CONFLICT') state = 'conflict'
         else if (code === 'INVALID_ARGUMENT' || code === 'CONTENT_NOT_READY') state = 'failed'
         fail(code === 'REVISION_CONFLICT' ? '项目已更新，请保留输入，读取最新修订后重新保存。' : albumLimitRejection(response.data) || '未确认保存结果，请查询或恢复原保存。')

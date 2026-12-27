@@ -85,8 +85,33 @@ const placeholder = computed(() => prompts[String(form.value)] || '输入' + con
 const video = computed(() => ['video', 'creative_video', 'ai_short_drama'].includes(category.value))
 const script = computed(() => category.value === 'script')
 const song = computed(() => category.value === 'music' && form.value === 'song')
-const batch = computed(() => script.value && form.value === 'batch')
+const batch = computed(
+  () => script.value && (form.value === 'batch' || Object.keys(data.value).some((k) => slot(k))),
+)
 const candidateFilter = ref('全部')
+const context = appSDK.context.get()
+const filterKey = JSON.stringify([
+  'script-filter',
+  context.stationId,
+  context.organizationId,
+  context.userId,
+  project.value.project_id,
+])
+if (script.value) {
+  try {
+    const last = window.sessionStorage.getItem(filterKey)
+    if (last === '未完成' || last === '入围') candidateFilter.value = last
+  } catch {
+    /* Filtering can remain local to this view. */
+  }
+  watch(candidateFilter, (value) => {
+    try {
+      window.sessionStorage.setItem(filterKey, value)
+    } catch {
+      /* Optional preference. */
+    }
+  })
+}
 const sections = computed(() => config.value.sections.filter(([key]) => !song.value || key !== 'lyrics'))
 const data = computed(() => workbench(project.value))
 const objects = computed(() => {
@@ -95,16 +120,25 @@ const objects = computed(() => {
   if (props.focus === 'main' && !items.some((item) => item.key === 'main')) {
     items.unshift({ key: 'main', name: config.value.noun + ' 1', files: [] })
   }
-  if (batch.value)
+  if (batch.value) {
     items.sort((a, b) => {
       const left = slot(a.key),
         right = slot(b.key)
       if (!left || !right) return Number(!!left) - Number(!!right)
       return a.key.localeCompare(b.key)
     })
+  }
   return items
 })
 const candidates = computed(() => objects.value.filter((o) => slot(o.key)))
+const batchNumbers = computed(() => {
+  const groups = new Set(candidates.value.map((o) => o.key.split('/')[1]))
+  return new Map([...groups].map((group, i) => [group, i + 1]))
+})
+function draftName(o: { key: string; name: string }) {
+  const n = batchNumbers.value.get(o.key.split('/')[1])
+  return batch.value && n && batchNumbers.value.size > 1 ? '第 ' + n + ' 批 · ' + o.name : o.name
+}
 const unfinished = computed(() => candidates.value.filter((o) => !candidateText(data.value, o.key)?.trim()))
 const shortlisted = computed(() =>
   candidates.value.filter((o) => data.value[o.key]?.shortlist?.value === '入围'),
@@ -946,7 +980,7 @@ function exportText() {
           :aria-pressed="o.key === current.key"
           @click="choose(o.key)"
         >
-          {{ o.name
+          {{ draftName(o)
           }}<template v-if="batch && slot(o.key)">
             {{ data[o.key]?.shortlist?.value === '入围' ? '★' : ''
             }}{{ candidateText(data, o.key)?.trim() ? '' : ' · 未完成' }}</template
@@ -995,7 +1029,7 @@ function exportText() {
             <select v-if="objects.length > 1" v-model="compare" aria-label="对比对象">
               <option value="">对比{{ config.noun }}</option>
               <option v-for="o in objects.filter((x) => x.key !== current.key)" :key="o.key" :value="o.key">
-                {{ o.name }}
+                {{ draftName(o) }}
               </option>
             </select>
           </div>
@@ -1203,7 +1237,7 @@ function exportText() {
                           : '词曲与编配'
                   }}
                 </summary>
-                <label v-if="batch"
+                <label v-if="script && (batch || read('outline').trim())"
                   >固定条件与可变方向
                   <textarea
                     rows="2"
@@ -1522,6 +1556,12 @@ textarea {
   .desk.writing,
   .pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .writing .editor {
+    grid-area: auto;
+  }
+  .writing .manuscript textarea {
+    height: clamp(240px, 47vh, 540px);
   }
   .stageview {
     min-height: 0;

@@ -103,7 +103,7 @@ export function projectAssets(
       if (!value?.value.trim()) continue
       // Group matching source fields for display only. Each draft keeps its own version and link.
       const use = { label: name + ' · ' + label, object: key, textVersion: value.version }
-      const group = ['outline', 'direction', 'idea', 'characters'].includes(field) && field + ':' + value.value
+      const group = ['outline', 'direction', 'idea', 'characters', 'source'].includes(field) && field + ':' + value.value
       const same = group && sharedText.get(group)
       if (same) {
         same.uses.push(use)

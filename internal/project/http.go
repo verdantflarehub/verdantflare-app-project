@@ -534,7 +534,7 @@ func httpFailure(err error) (int, string) {
 	for _, v := range []struct {
 		error
 		status int
-	}{{ErrReviewConflict, 409}, {ErrTargetMismatch, 409}, {ErrReviewScope, 422}, {ErrLegacyTarget, 422}, {ErrBusy, 409}, {ErrRateLimited, 429}, {ErrLifecycleConflict, 409}, {ErrInvalid, 400}, {ErrUnsupported, 415}, {ErrTooLarge, 422}, {ErrForbidden, 403}, {ErrNotFound, 404}, {ErrConflict, 409}, {ErrIdempotency, 409}, {ErrNotReady, 409}, {ErrDependency, 503}} {
+	}{{ErrReviewConflict, 409}, {ErrTargetMismatch, 409}, {errDuplicateDraft, 422}, {ErrReviewScope, 422}, {ErrLegacyTarget, 422}, {ErrBusy, 409}, {ErrRateLimited, 429}, {ErrLifecycleConflict, 409}, {ErrInvalid, 400}, {ErrUnsupported, 415}, {ErrTooLarge, 422}, {ErrForbidden, 403}, {ErrNotFound, 404}, {ErrConflict, 409}, {ErrIdempotency, 409}, {ErrNotReady, 409}, {ErrDependency, 503}} {
 		if errors.Is(err, v.error) {
 			status, code = v.status, v.Error()
 			break

@@ -90,9 +90,10 @@ func scriptSource(w workbench, r rewriteRequest) (string, error) {
 		return "", ErrInvalid
 	}
 	material := map[string]string{}
+	frozen := scriptBatch(r.Target.Key) != ""
 	for _, k := range []string{"idea", "outline", "characters", "scenes", "notes", "source"} {
 		f, ok := row[k]
-		if !ok && (k == "outline" || k == "characters" || k == "idea") {
+		if !ok && !frozen && (k == "outline" || k == "characters" || k == "idea") {
 			f = w["main"][k]
 		}
 		if strings.TrimSpace(f.Value) != "" {
@@ -160,6 +161,13 @@ func (s *Service) rewriteDrama(ctx context.Context, p Principal, r rewriteReques
 		}
 		if err = checkEditingScope(ctx, s.db, p, r.ProjectID, r.Revision); err != nil {
 			return nil, err
+		}
+		field := "prompt"
+		if r.Target.Kind == "script_outline" {
+			field = "scenes"
+		}
+		if r.Target.Kind != "script_polish" && duplicateDraft(board, r.Target.Key, field, text) {
+			return nil, errDuplicateDraft
 		}
 		return map[string]any{"project_id": r.ProjectID, "revision_id": r.Revision, "operation_id": r.Operation, "target": r.Target, "text": text}, nil
 	}

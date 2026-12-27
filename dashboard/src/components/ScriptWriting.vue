@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useHost } from '../platform/host'
 import { rewriteAvailable } from '../platform/drama-rewrite'
-import { batchDrafts, slot } from '../platform/script-batch'
+import { batchDrafts, pendingRewrite, slot } from '../platform/script-batch'
+import { accessStatus } from '../platform/client'
 import { commitID } from '../platform/asset-import'
 import type { ProjectOpen } from '../platform/project-content'
 import {
@@ -26,7 +27,10 @@ const { appSDK } = useHost()
 const format = computed(() => props.project.manifest.extensions?.['studio.production_format'])
 const row = computed(() => props.data[props.object])
 const unit = ref('完整剧本')
-const position = computed(() => format.value === 'batch' && slot(props.object))
+const position = computed(() => slot(props.object))
+const showBatch = computed(
+  () => !position.value && (format.value === 'batch' || !!row.value?.outline?.value.trim()),
+)
 const pendingStory = computed(
   () => position.value && position.value.story && !row.value?.scenes?.value.trim(),
 )
@@ -35,7 +39,17 @@ const enabled = ref(false),
   message = ref(''),
   count = ref(20)
 const preview = ref<{ field: string; text: string; revision: string; range?: TextSelection }>()
-const retries = new Map<string, string>()
+const original = computed(
+  () => preview.value?.range?.text ?? row.value?.[preview.value?.field || '']?.value ?? '',
+)
+const canAdopt = computed(
+  () =>
+    !!preview.value &&
+    !props.disabled &&
+    preview.value.revision === props.project.revision_id &&
+    !!preview.value.text.trim() &&
+    preview.value.text !== original.value,
+)
 const controller = new AbortController()
 let stop: boolean = false
 function stopWriting() {
@@ -62,55 +76,58 @@ watch(
   },
   { immediate: true },
 )
-async function propose(kind: string, object: string, instruction: string, excerpt?: string) {
-  const p = props.project
-  const name = JSON.stringify([p.project_id, p.revision_id, kind, object, instruction, excerpt])
-  const operation = retries.get(name) || commitID()
-  retries.set(name, operation)
+async function propose(kind: string, object: string, instruction: string, range?: TextSelection) {
+  const project_id = props.project.project_id
+  const expected_revision_id = props.project.revision_id
+  const target = { kind, key: object, ...(range ? { excerpt: range.text } : {}) }
+  const body = { project_id, expected_revision_id, target, instruction }
+  const pending = await pendingRewrite(
+    window.localStorage,
+    appSDK.context.get(),
+    { body, start: range?.start },
+    commitID,
+  )
+  const operation = pending.operation
+  if (controller.signal.aborted || props.project.revision_id !== expected_revision_id)
+    throw Error('当前稿有更新，请重新读取。')
   const result = await appSDK.app.request(
-    {
-      method: 'POST',
-      path: '/api/v1/project/drama_rewrite',
-      body: {
-        project_id: p.project_id,
-        expected_revision_id: p.revision_id,
-        operation_id: operation,
-        target: { kind, key: object, ...(excerpt ? { excerpt } : {}) },
-        instruction,
-      },
-    },
+    { method: 'POST', path: '/api/v1/project/drama_rewrite', body: { ...body, operation_id: operation } },
     { signal: controller.signal },
   )
-  if ([401, 403].includes(result.status)) {
-    stop = true
-    emit('denied')
-    throw Error('项目权限已变更。')
+  if (accessStatus(result) || accessStatus(result.data))
+    throw Object.assign(Error('项目权限已变更。'), { name: 'ProjectAccessChanged' })
+  if (result.status === 409) throw Error('当前稿或服务有更新，请重新读取。')
+  if (result.status === 422 && (result.data as { code?: string })?.code === 'DUPLICATE_SCRIPT_DRAFT') {
+    pending.finish()
+    throw Object.assign(Error('与同批稿件重复，未保存。可单独重试这一稿。'), { name: 'DuplicateDraft' })
   }
-  if (result.status === 409) {
-    stop = true
-    throw Error('当前稿有更新，请重新读取。')
+  if (result.status === 429) {
+    pending.finish()
+    throw Object.assign(Error('文字服务繁忙，请稍后重试本稿。'), { name: 'RateLimited' })
   }
   const r = result.data as {
     project_id: string
     revision_id: string
     operation_id: string
-    target: { kind: string; key: string }
+    target: { kind: string; key: string; excerpt?: string }
     text: string
   }
   if (
     result.status !== 200 ||
     !r ||
-    r.project_id !== p.project_id ||
-    r.revision_id !== p.revision_id ||
+    r.project_id !== project_id ||
+    r.revision_id !== expected_revision_id ||
     r.operation_id !== operation ||
     r.target?.kind !== kind ||
     r.target?.key !== object ||
+    r.target.excerpt !== range?.text ||
     typeof r.text !== 'string' ||
     !r.text.trim() ||
-    props.project.revision_id !== p.revision_id
+    props.project.revision_id !== expected_revision_id ||
+    controller.signal.aborted
   )
     throw Error('本稿结果未确认，可单独重试。')
-  retries.delete(name)
+  pending.finish()
   return r.text
 }
 async function run(kind: string, batch = false) {
@@ -131,7 +148,7 @@ async function run(kind: string, batch = false) {
         n +
         ' 次。' +
         (batch ? unit.value + '，' : '') +
-        '费用以组织服务为准。继续？',
+        '暂无法预估费用，实际消耗以组织服务为准。继续？',
     )
   )
     return
@@ -141,6 +158,7 @@ async function run(kind: string, batch = false) {
   message.value = ''
   preview.value = undefined
   let done = 0
+  const duplicates: number[] = []
   try {
     let keys = [props.object]
     if (batch) {
@@ -168,12 +186,23 @@ async function run(kind: string, batch = false) {
             : '按故事起点试写分场大纲。'
       let text: string
       try {
-        text = await propose(kind, object, instruction, range?.text)
+        text = await propose(kind, object, instruction, range)
       } catch (e) {
-        if (stop || !batch) throw e
-        continue
+        if (accessStatus(e) || (e instanceof Error && e.name === 'ProjectAccessChanged')) {
+          emit('denied')
+          return
+        }
+        if (e instanceof Error && e.name === 'DuplicateDraft' && batch) {
+          duplicates.push(i + 1)
+          continue
+        }
+        if (e instanceof Error && e.name === 'RateLimited' && batch) continue
+        if (batch) throw Error('已暂停。第 ' + (i + 1) + ' 稿未确认，请重新读取后单独重试。')
+        throw e instanceof Error && ['DuplicateDraft', 'RateLimited'].includes(e.name)
+          ? e
+          : Error('本稿未确认，请重新读取后重试原请求。')
       }
-      if (stop) break
+      if (controller.signal.aborted) return
       const field = story ? 'scenes' : kind === 'script_outline' ? 'outline' : 'prompt'
       if (props.data[object]?.[field]) {
         preview.value = { field, text, range, revision: props.project.revision_id }
@@ -189,7 +218,8 @@ async function run(kind: string, batch = false) {
       '已保存 ' +
       done +
       ' 稿' +
-      (remaining ? '，' + remaining + ' 稿未完成。选中空稿可单独重试。' : '')
+      (remaining ? '，' + remaining + ' 稿未完成。选中空稿可单独重试。' : '') +
+      (duplicates.length ? '第 ' + duplicates.join('、') + ' 稿与同批稿件重复。' : '')
   } catch (e) {
     message.value = e instanceof Error ? e.message : '文字服务暂时不可用。'
   } finally {
@@ -197,9 +227,13 @@ async function run(kind: string, batch = false) {
     emit('busy', false)
   }
 }
+function discard() {
+  preview.value = undefined
+  message.value = '已退回，原稿未变。'
+}
 function adopt() {
   const p = preview.value
-  if (props.disabled || !p || p.revision !== props.project.revision_id) return
+  if (!p || !canAdopt.value) return
   try {
     const next = p.range ? replaceSelection(row.value.prompt.value, p.range, p.text) : p.text
     emit('edit', p.field, next)
@@ -246,7 +280,7 @@ function adopt() {
                     : '开始写正文'
           }}
         </button>
-        <template v-if="format === 'batch' && !position && !working && !skill">
+        <template v-if="showBatch && !working && !skill">
           <select aria-label="生成内容" data-testid="batch-unit" v-model="unit">
             <option>完整剧本</option>
             <option>故事方案</option>
@@ -263,15 +297,27 @@ function adopt() {
             按大纲批量试写
           </button>
         </template>
-        <button v-if="working" class="btn" @click="stopWriting">停止后续试写</button>
+        <button v-if="working" class="btn" data-testid="stop-batch" @click="stopWriting">停止后续试写</button>
       </div>
       <p role="status">{{ message }}</p>
       <article v-if="preview">
-        <p>原文　{{ preview.range?.text || row?.[preview.field]?.value }}</p>
-        <p>建议　{{ preview.text }}</p>
-        <button class="btn" :disabled="disabled || preview.revision !== project.revision_id" @click="adopt">
-          采用到草稿
-        </button>
+        <p>原文　{{ original }}</p>
+        <label
+          >建议<textarea
+            data-testid="rewrite-suggestion"
+            rows="4"
+            v-model="preview.text"
+            :disabled="disabled || preview.revision !== project.revision_id"
+          />
+        </label>
+        <small v-if="preview.revision !== project.revision_id">原稿已更新，请重新核对选段。</small>
+        <small v-else-if="preview.text === original">建议与原文相同。</small>
+        <div class="actions">
+          <button class="btn" data-testid="adopt-suggestion" :disabled="!canAdopt" @click="adopt">
+            采用到草稿
+          </button>
+          <button class="btn" data-testid="reject-suggestion" @click="discard">退回</button>
+        </div>
       </article>
     </template>
   </div>
@@ -282,6 +328,17 @@ function adopt() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 9px;
+  margin: 8px 0;
+  color: var(--ink);
+  background: var(--shell-panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 select {
   width: auto;
