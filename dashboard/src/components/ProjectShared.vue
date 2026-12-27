@@ -10,6 +10,8 @@ import { useHost } from '../platform/host'
 import { dramaBrowserTarget, parseDramaPath } from '../platform/drama-route'
 import { worldTarget } from '../platform/route-links'
 import { filePurpose, fileLimit, groupedFileLabels } from '../platform/file-purpose'
+import { assetMatch, projectAssets } from '../platform/workbench-assets'
+import { types, workbench, workObjects, type Workbench } from '../platform/workbench'
 import ProjectRuns from './ProjectRuns.vue'
 import { selectedRun } from '../platform/production-runs'
 import ProjectMedia from './ProjectMedia.vue'
@@ -31,12 +33,24 @@ const labels = computed(() => groupedFileLabels(project.value.manifest.files,pro
 function purpose(f: { file_id: string; role?: string }) {
   return labels.value.get(f.file_id)?.category ?? filePurpose(f.role)
 }
+// Build usage links only when searching. Legacy files remain searchable without a valid workbench.
+const fileUses = computed(() => {
+  const p = project.value, content = props.reader.content || null
+  let board: Workbench
+  try { board = workbench(p) } catch { board = Object.create(null) }
+  const objects = workObjects(content, board, types[p.manifest.category]?.noun || '作品')
+  const rows = projectAssets(p, content, board, objects)
+  return new Map(rows.flatMap(row => row.file ? [[row.file.file_id, row.uses] as const] : []))
+})
 const files = computed(() => {
-  const term = q('find').trim().toLocaleLowerCase(), type = q('fileType')
-  return project.value.manifest.files.filter(f =>
-    (!type || type === fileType(f.path)) &&
-    (!term || f.path.toLocaleLowerCase().includes(term) || filePurpose(f.role).includes(term) ||
-      (labels.value.has(f.file_id) && (purpose(f) + ' · ' + labels.value.get(f.file_id)?.title).includes(term))))
+  const term = q('find').trim(), type = q('fileType')
+  const matches = assetMatch(term)
+  return project.value.manifest.files.filter(f => {
+    if (type && type !== fileType(f.path)) return false
+    if (!term) return true
+    const label = labels.value.get(f.file_id)
+    return matches([f.path, filePurpose(f.role), label?.category, label?.title], fileUses.value.get(f.file_id) || [])
+  })
 })
 const visibleFiles = computed(() => files.value.slice(0, fileLimit(q('shown'))))
 const file = computed(() => project.value.manifest.files.find(f => f.file_id === q('file')))

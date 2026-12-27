@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectAssets } from '../src/platform/workbench-assets.ts'
+import { matchingAssets, projectAssets } from '../src/platform/workbench-assets.ts'
 import { workObjects } from '../src/platform/workbench.ts'
 import { renderer } from './vue-render.ts'
 
@@ -254,8 +254,8 @@ test('a batch shares only identical outline text, each link keeps the draft and 
   assert.equal(rows.find((r) => r.text === '末班船已开').uses[0].object, 'draft/9')
 })
 
-function episodeAssets() {
-  const still = file(3, 'board/same.png')
+function episodeAssets(path = 'board/same.png') {
+  const still = file(3, path)
   const prompt = { ...file(4, 'notes/same.txt'), role: 'prompt' }
   const change = { ...file(5, 'change.txt'), role: 'document' }
   const other = { ...file(6, 'other/same.txt'), role: 'prompt' }
@@ -277,7 +277,7 @@ function episodeAssets() {
     }],
   }))
   const drama = { globals: [], usages: [], episodes, deliverables: [] }
-  return { project, rows: assets(project, {}, { ai_short_drama: drama }) }
+  return { project, content: { ai_short_drama: drama }, rows: assets(project, {}, { ai_short_drama: drama }) }
 }
 
 test('a shared production record stays on its exact versions without adding missing or same-name files', () => {
@@ -316,4 +316,47 @@ test('the asset search pairs file purpose and title with one location, never two
   assert.match(view.html(),/没有匹配的资产/)
   await view.fill('asset-search','提示词 e2 sh003')
   assert.match(view.html(),/notes\/same.txt/)
+})
+
+test('generated image titles cannot supply an episode for a different shot', () => {
+  const { rows } = episodeAssets('workbench/reference/' + id(3) + '.webp')
+  assert.match(find(rows, 3).title, /第一集/)
+  assert.equal(matchingAssets(rows, '第一集 灭灯', '图片').length, 0)
+  assert.equal(matchingAssets(rows, '第二集 灭灯 WEBP', '图片').length, 1)
+})
+
+test('identical text is searchable by each draft’s own version only', () => {
+  const rows = assets(manifest('script', []), {
+    'draft/a': { title: field('初稿'), outline: field('末班船', 51) },
+    'draft/b': { title: field('改稿'), outline: field('末班船', 52) },
+  })
+  assert.equal(matchingAssets(rows, '改稿 ' + id(51)).length, 0)
+  assert.equal(matchingAssets(rows, '改稿 ' + id(52)).length, 1)
+  assert.equal(matchingAssets(rows, '末班船 ' + id(51)).length, 1)
+})
+
+test('file search uses one production position, with independent type and path filters', async () => {
+  const { project, content } = episodeAssets()
+  const render = renderer()
+  const list = (term: string, type = 'document') => render.render(
+    'components/ProjectShared.vue', { reader: { project, content }, tab: 'files' },
+    '/ai_short_drama/' + project.project_id + '/files?q=' + encodeURIComponent(term) + '&fileType=' + type,
+  )
+  const result = await list('第二集　灭灯 提示词 notes/ 分镜第二版')
+  assert.match(result, /notes\/same.txt/)
+  assert.doesNotMatch(result, /other\/same.txt/)
+  assert.match(await list('第一集 灭灯'), /0 \/ 0/)
+  assert.match(await list('E2 SH003 分镜第二版', 'image'), /board\/same.png/)
+  assert.match(await list('E2 SH003 分镜第二版', 'video'), /0 \/ 0/)
+})
+
+test('legacy projects retain file search when workbench data cannot be used', async () => {
+  const project = manifest('video', [file(3, 'archive/still.webp'), file(4, 'archive/old.mov')])
+  project.manifest.extensions = { 'studio.workbench': ['obsolete'] }
+  const html = await renderer().render(
+    'components/ProjectShared.vue', { reader: { project, content: null }, tab: 'files' },
+    '/projects?find=' + encodeURIComponent('ARCHIVE 参考资料 still'),
+  )
+  assert.match(html, /archive\/still.webp/)
+  assert.doesNotMatch(html, /old.mov/)
 })

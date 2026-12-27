@@ -27,18 +27,27 @@ export type AssetEntry = {
 const kinds = { image: '图片', video: '视频', audio: '音频', file: '文件' }
 const attachmentLabels = { reference: '参考资料', candidate: '候选', selected: '当前选用' } as const
 
-export function matchingAssets(rows: AssetEntry[], search: string, kind = '') {
+export function assetMatch(search: string) {
   const terms = search.toLowerCase().match(/\S+/g) || []
-  return rows.filter((row) => {
-    if (kind && row.kind !== kind) return false
+  return (common: (string | undefined)[], uses: AssetUse[]) => {
     if (!terms.length) return true
-    const file = [row.kind, row.title, row.source, row.file?.path, row.version, row.text].join(' ').toLowerCase()
+    const file = common.join(' ').toLowerCase()
     const remaining = terms.filter((term) => !file.includes(term))
     // A single file can belong to many episodes. Never mix positions to satisfy a query.
-    return !remaining.length || row.uses.some((use) => {
+    return !remaining.length || uses.some((use) => {
       const location = [use.label, use.textVersion, ...Object.values(use.position || {})].join(' ').toLowerCase()
       return remaining.every((term) => location.includes(term))
     })
+  }
+}
+
+export function matchingAssets(rows: AssetEntry[], search: string, kind = '') {
+  const matches = assetMatch(search)
+  return rows.filter((row) => {
+    if (kind && row.kind !== kind) return false
+    // Generated titles borrow one usage label. Grouped text borrows its first draft's version.
+    const title = row.generatedPath && row.uses.length > 1 ? undefined : row.title
+    return matches([row.kind, title, row.source, row.file?.path, row.file && row.version, row.text], row.uses)
   })
 }
 
