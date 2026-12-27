@@ -82,6 +82,8 @@ const localTrack = computed(() => importedTrack(project.value))
 const placeholder = computed(() => prompts[String(form.value)] || '输入' + config.value.prompt)
 const video = computed(() => ['video', 'creative_video', 'ai_short_drama'].includes(category.value))
 const script = computed(() => category.value === 'script')
+const song = computed(() => category.value === 'music' && form.value === 'song')
+const sections = computed(() => config.value.sections.filter(([key]) => !song.value || key !== 'lyrics'))
 const data = computed(() => workbench(project.value))
 const objects = computed(() => {
   const items = workObjects(props.reader.content || null, data.value, config.value.noun)
@@ -894,7 +896,7 @@ function exportText() {
       </div>
     </template>
     <template v-else>
-      <div class="row scroll">
+      <div v-if="!song || objects.length > 1" class="row scroll">
         <button
           v-for="o in objects"
           :key="o.key"
@@ -970,6 +972,18 @@ function exportText() {
                   placeholder="从第一场开始写，或在左侧按大纲试写。"
                 />
               </label>
+              <label v-else-if="song" class="song-lyrics">
+                歌词
+                <textarea
+                  data-testid="song-lyrics"
+                  aria-label="歌词"
+                  :disabled="!writer || busy || generating || recovery"
+                  :rows="audition ? 8 : 15"
+                  :value="read('lyrics')"
+                  placeholder="按段落写下歌词。纯音乐可留空。"
+                  @input="input('lyrics', $event)"
+                />
+              </label>
               <p v-else class="copy">{{ basis || '在右侧输入创作要求，预览会随修改更新。' }}</p>
             </div>
             <div v-if="second">
@@ -1025,7 +1039,7 @@ function exportText() {
             </button>
             <small v-if="downloadProblem" role="alert">{{ downloadProblem }}</small>
           </div>
-          <p v-if="category === 'music' && read('lyrics')" class="copy">{{ read('lyrics') }}</p>
+          <p v-if="category === 'music' && !song && read('lyrics')" class="copy">{{ read('lyrics') }}</p>
           <button v-if="script && read('prompt')" class="btn" @click="exportText">下载正文</button>
         </div>
         <div class="box editor">
@@ -1121,7 +1135,7 @@ function exportText() {
                           : '词曲与编配'
                   }}
                 </summary>
-                <label v-for="[k, label] in config.sections" :key="k"
+                <label v-for="[k, label] in sections" :key="k"
                   >{{ label }}<textarea rows="2" :value="read(k)" @input="input(k, $event)" />
                 </label>
               </details>
@@ -1262,6 +1276,15 @@ fieldset {
 .writing .preview {
   background: transparent;
   padding: 0;
+}
+.song-lyrics {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.song-lyrics textarea {
+  line-height: 1.8;
+  background: var(--panel);
 }
 .manuscript textarea {
   border: 0;

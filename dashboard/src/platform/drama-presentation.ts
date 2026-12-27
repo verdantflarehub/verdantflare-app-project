@@ -126,11 +126,12 @@ export function shotSummary(overview: string | null | undefined, drama?: Project
 
 /** Viewing a candidate never changes selections or approval. Prefer a selected visual,
  * otherwise use the latest registered visual candidate in the supplied order. */
-export function materialPreview(material: DramaGlobal) {
-  const image = (v: DramaVersion) => v.file_refs.find(f => ['image', 'preview', 'portrait'].includes(f.purpose))
+export function materialPreview(material: DramaGlobal, path?: (id: string) => string | undefined) {
+  const picture = (id: string) => !path || resolveVisualKind(id, null, path) === 'image'
+  const image = (v: DramaVersion) => v.file_refs.find(f => ['image', 'preview', 'portrait'].includes(f.purpose) && picture(f.file_id))
   const selected = material.versions.find(v => material.selected_versions.some(s => s.version_key === v.key) && image(v))
   const version = selected || [...material.versions].reverse().find(v => image(v))
-  return { version, fileId: version ? image(version)!.file_id : (!material.versions.length && !['sound', 'music'].includes(material.kind) ? material.file_ids[0] : undefined), selected: !!selected }
+  return { version, fileId: version ? image(version)!.file_id : (!material.versions.length && !['sound', 'music'].includes(material.kind) ? material.file_ids.find(picture) : undefined), selected: !!selected }
 }
 
 /** Display aliases only; the stored text, keys and fixed references stay intact. */

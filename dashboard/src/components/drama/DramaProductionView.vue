@@ -165,7 +165,7 @@ function onGridKeydown(e: KeyboardEvent) {
     <div class="production-grid shot-wall-grid" data-roving-grid="true" @keydown="onGridKeydown">
       <article v-for="(g, idx) in locations" :key="g.key" class="production-card shot-card">
         <div class="shot-stage">
-          <ProjectMedia v-if="materialPreview(g).fileId" :reader="reader" :file-id="materialPreview(g).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
+          <ProjectMedia v-if="materialPreview(g, filePath).fileId" :reader="reader" :file-id="materialPreview(g, filePath).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
           <RouterLink v-else class="shot-slate" :to="materialLink(g)" tabindex="-1" :aria-label="g.name">
             <span class="slate-code">SPACE · {{ g.key.toUpperCase() }}</span>
             <span class="slate-hint">场景空间白模与灯光设定</span>
@@ -183,7 +183,7 @@ function onGridKeydown(e: KeyboardEvent) {
           <p class="shot-summary">{{ g.states.length ? `${g.states.length} 种场景状态 · ${g.states.map(s => s.name).join('、')}` : human(g.description) || '查看场景空间、白模工程与灯光状态设定。' }}</p>
         </RouterLink>
         <select v-if="g.versions.length > 1" v-model="reviewVersions[g.key]" :aria-label="g.name + ' 的审阅版本'">
-          <option :value="undefined">{{ materialPreview(g).version ? '当前预览版本' : '选择审阅版本' }}</option>
+          <option :value="undefined">{{ materialPreview(g, filePath).version ? '当前预览版本' : '选择审阅版本' }}</option>
           <option v-for="v in g.versions" :key="v.key" :value="v.key">{{ g.states.find(s => s.key === v.state_key)?.name || '场景状态' }} · {{ v.label }}</option>
         </select>
         <button class="btn" :disabled="!reviewTarget(g)" @click="openSetReview(g)">片场审阅 →</button>

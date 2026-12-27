@@ -220,10 +220,11 @@ const stateSetups = computed<DramaLocationSetup[]>(() => {
 const emptySetCoverFileId = computed<string | null>(() => {
   if (!material.value) return null
   const ver = activeLocationVersion.value
-  const ref = ver?.file_refs.find(f => ['image', 'preview', 'lighting', 'whitebox'].includes(f.purpose)) || ver?.file_refs[0]
-  if (ref?.file_id) return ref.file_id
-  if (material.value.states.length > 1 || props.q('version')) return null
-  return materialPreview(material.value).fileId || material.value.file_ids[0] || null
+  const images = ver?.file_refs.filter(f => isPreviewableImage(f.file_id, f.purpose)) || []
+  const cover = images.find(f => ['image', 'preview', 'lighting', 'whitebox'].includes(f.purpose)) || images[0]
+  if (cover) return cover.file_id
+  if (ver || material.value.states.length > 1 || props.q('version')) return null
+  return materialPreview(material.value, fileNameOf).fileId || null
 })
 
 function fileNameOf(fileId: string): string {
@@ -951,8 +952,8 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             <p v-if="material.kind === 'character'" class="muted">人物身份基线用于核对同一张脸与体型；下列服装造型分别保存各阶段的衣着、剧情状态和制作版本。</p>
             <div class="material-grid">
               <article v-for="look in relatedLooks" :key="look.key" class="look-card">
-                <RouterLink :to="materialLink(look, undefined, materialPreview(look).version?.state_key)">
-                  <ProjectMedia v-if="materialPreview(look).fileId" :reader="reader" :file-id="materialPreview(look).fileId" kind="image" :label="look.name" thumbnail :edge="640" />
+                <RouterLink :to="materialLink(look, undefined, materialPreview(look, fileNameOf).version?.state_key)">
+                  <ProjectMedia v-if="materialPreview(look, fileNameOf).fileId" :reader="reader" :file-id="materialPreview(look, fileNameOf).fileId" kind="image" :label="look.name" thumbnail :edge="640" />
                   <h3>{{ look.name }}</h3>
                 </RouterLink>
                 <nav class="state-links" :aria-label="`${look.name}的状态`">

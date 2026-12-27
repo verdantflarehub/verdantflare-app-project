@@ -393,3 +393,19 @@ test('location setups and usage setup/camera bindings round-trip and reject inva
   assert.throws(() => parse(badCam, p))
 })
 
+
+test('material covers skip MP4, notes and audio without reassigning the chosen version', () => {
+  const paths = new Map([['clip','shot.mp4'],['notes','notes.md'],['sound','mix.wav'],['image','set.JPG']])
+  const path = key => paths.get(key)
+  const m = { kind: 'location', versions: [], selected_versions: [], file_ids: ['clip', 'notes','sound'] }
+  assert.equal(materialPreview(m, path).fileId, undefined)
+  m.file_ids.push('image')
+  assert.equal(materialPreview(m, path).fileId, 'image')
+  m.versions.push({ key: 'v1', file_refs: [{purpose: 'preview', file_id: 'clip'}] })
+  m.selected_versions.push({version_key: 'v1'})
+  assert.equal(materialPreview(m, path).fileId, undefined)
+  m.versions[0].file_refs.push({purpose: 'image', file_id: 'image'})
+  assert.equal(materialPreview(m, path).fileId, 'image')
+  assert.equal(materialPreview(m, path).selected, true)
+  assert.deepEqual(m.selected_versions, [{version_key: 'v1'}])
+})

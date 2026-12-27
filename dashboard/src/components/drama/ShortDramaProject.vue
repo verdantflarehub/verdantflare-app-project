@@ -46,6 +46,8 @@ watch(() => q('find'), value => { searchDraft.value = value })
 function search() { void router.replace(link({ find: searchDraft.value || undefined })) }
 
 const project = computed(() => props.reader.project!)
+const filePaths = computed(() => new Map(project.value.manifest.files.map(f => [f.file_id, f.path])))
+const filePath = (id: string) => filePaths.value.get(id)
 const drama = computed(() => projectContentView(project.value, props.reader.content)!.ai_short_drama!)
 const kinds = [
   { key: 'script', label: '剧本正文' },
@@ -200,7 +202,7 @@ function cardStatus(g: DramaGlobal) {
 }
 
 function previewStatus(g: DramaGlobal) {
-  const preview = materialPreview(g), v = preview.version
+  const preview = materialPreview(g, filePath), v = preview.version
   return v ? `${g.states.find(s => s.key === v.state_key)?.name || '状态未整理'} · ${v.label} · ${{ unreviewed: '未审核', in_review: '审核中', approved: '此版已有审核记录', rejected: '需修改' }[v.review.state]} · ${preview.selected ? '项目选用' : '未选用'}` : ''
 }
 
@@ -497,10 +499,10 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               v-for="g in filtered"
               :key="g.key"
               :class="tab === 'materials' ? 'material-card' : 'setting-card'"
-              :to="link({ material: g.key, kind: g.kind, returnMaterial: undefined, state: tab === 'materials' ? (materialPreview(g).version?.state_key || g.states[0]?.key) : undefined, setup: undefined, version: undefined, compare: undefined })"
+              :to="link({ material: g.key, kind: g.kind, returnMaterial: undefined, state: tab === 'materials' ? (materialPreview(g, filePath).version?.state_key || g.states[0]?.key) : undefined, setup: undefined, version: undefined, compare: undefined })"
             >
               <div v-if="tab === 'materials'" class="media-thumb">
-                <ProjectMedia v-if="materialPreview(g).fileId" :reader="reader" :file-id="materialPreview(g).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
+                <ProjectMedia v-if="materialPreview(g, filePath).fileId" :reader="reader" :file-id="materialPreview(g, filePath).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
                 <DramaCharacterSourceCard v-else-if="g.kind === 'character' && g.character_source" :source="g.character_source" :can-edit="false" compact />
                 <span v-else class="material-empty-icon">{{ ({ character: '人', wardrobe: '衣', prop: '物', location: '景', sound: '♪', music: '♫' } as Record<string, string>)[g.kind] }}</span>
                 <div v-if="g.kind === 'location'" class="location-card-badges" data-testid="location-card-badges">
@@ -515,7 +517,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               <div class="material-copy">
                 <span class="muted">{{ tab === 'materials' ? cardStatus(g) : activeName }}</span>
                 <h3>{{ g.name }}</h3>
-                <span v-if="tab === 'materials' && g.kind !== 'character' && materialPreview(g).version" class="preview-status">{{ previewStatus(g) }}</span>
+                <span v-if="tab === 'materials' && g.kind !== 'character' && materialPreview(g, filePath).version" class="preview-status">{{ previewStatus(g) }}</span>
                 <p>{{ human(g.description) || '查看设定与关联内容' }}</p>
                 <span v-if="g.kind !== 'character'" class="read-more">{{ tab === 'materials' ? '查看设定与素材' : '阅读全文' }} →</span>
               </div>

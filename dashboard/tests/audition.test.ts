@@ -44,3 +44,52 @@ test('comparison reads only one authorized original and provides no write operat
   assert.match(view.html(), /B · 试听版/)
   assert.doesNotMatch(view.html(), /选用当前版本/)
 })
+
+test('a single song has one central lyrics editor, albums and existing multi-track projects retain navigation', async (t) => {
+  const previous = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => {
+    globalThis.window = previous
+  })
+  const ui = renderer({ capability: async () => [] })
+  const id = '01900000-0000-7000-8000-000000000003'
+  const main = { lyrics: { version: id, human: true, value: '测试文字' } }
+  for (const [format, multiple] of [
+    ['song', false],
+    ['song', true],
+    ['album', false],
+    ['score', false],
+  ]) {
+    const project = {
+      project_id: id,
+      revision_id: id,
+      head_revision_id: id,
+      can_write: true,
+      manifest: {
+        category: 'music',
+        domain_documents: [],
+        files: [],
+        extensions: {
+          'studio.production_format': format,
+          'studio.workbench': multiple
+            ? { main, 'draft/2': { title: { version: id, human: true, value: '另一首' } } }
+            : { main },
+        },
+      },
+    }
+    const props = { reader: { project }, page: 'desk', focus: 'main', link: () => '/projects' }
+    const view = await ui.mount('components/ProjectWorkbench.vue', props, '/projects', { routerView: true })
+    try {
+      assert.equal(view.html().includes('data-testid="object-main"'), format !== 'song' || multiple)
+      assert.equal(view.html().includes('data-testid="song-lyrics"'), format === 'song')
+      if (format === 'song') {
+        assert.match(view.html(), /测试文字/)
+        await view.input('song-lyrics', '修改后的测试文字')
+        assert.match(view.html(), /save-workbench/)
+        assert.equal(main.lyrics.value, '测试文字')
+      }
+    } finally {
+      view.unmount()
+    }
+  }
+})
