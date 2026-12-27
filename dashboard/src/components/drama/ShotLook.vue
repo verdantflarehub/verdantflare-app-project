@@ -3,7 +3,7 @@ import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import { useHost } from '../../platform/host'
 import { ProjectReader, readerError } from '../../platform/project-reader'
 import { createProjectEditor, verifyEditReadback } from '../../platform/project-edit'
-import { appearance, appearances, atShot, lookPreview, sceneId, shotId, type LookEdit, type LookTarget } from '../../platform/shot-looks'
+import { duplicateNames, lookReviewLabel, appearance, appearances, atShot, lookPreview, sceneId, shotId, type LookEdit, type LookTarget } from '../../platform/shot-looks'
 
 const props = defineProps<{ reader:ProjectReader; target:LookTarget }>()
 const {appSDK,dashboardHost}=useHost()
@@ -12,11 +12,7 @@ const project=props.reader.project!
 const body=props.reader.content!.ai_short_drama!
 const here=props.target
 const cast=body.globals.filter(g=>appearance(g) && g.states.length)
-const names=new Set<string>(), duplicates=new Set<string>()
-for(const g of cast){
-  if(names.has(g.name))duplicates.add(g.name)
-  names.add(g.name)
-}
+const duplicates=duplicateNames(cast)
 const present=new Set(body.usages.filter(u=>atShot(u,here)).map(u=>u.global_key))
 const material=ref(cast.find(g=>present.has(g.key))?.key || cast[0]?.key || '')
 const owner=computed(()=>cast.find(g=>g.key===material.value))
@@ -29,7 +25,6 @@ const initial=computed(()=>current.value?.rows[0])
 const scenes=computed(()=>new Map(entries.value.filter(e=>e.rows.length).map(e=>[sceneId(e.target),e.scene])))
 const versions=computed(()=>owner.value?.versions.filter(v=>v.state_key===state.value && v.review.state!=='rejected')||[])
 const selectedVersion=computed(()=>owner.value?.versions.find(v=>v.key===version.value))
-const reviewLabel={unreviewed:'未审核，仅作参考',in_review:'审核中，仅作参考',approved:'已审核',rejected:'已退回，请重新选择'}
 const preview=computed(()=>lookPreview(entries.value,here,mode.value==='one'?null:mode.value==='scene'?[sceneId(here)]:selected.value,state.value,version.value))
 const ready=computed(()=>!!owner.value?.states.some(s=>s.key===state.value) &&
   (!version.value || versions.value.some(v=>v.key===version.value)) && preview.value.update.length>0)
@@ -138,7 +133,7 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
             <option v-for="v in versions" :key="v.key" :value="v.key">{{v.label}}</option>
           </select>
         </label>
-        <p v-if="selectedVersion" class="muted" role="status">{{reviewLabel[selectedVersion.review.state]}}</p>
+        <p v-if="selectedVersion" class="muted" role="status">{{lookReviewLabel[selectedVersion.review.state]}}</p>
         <label v-if="initial && !initial.segment && current?.rows.length===1">使用范围
           <select v-model="mode" aria-label="造型使用范围">
             <option value="one">仅本镜</option>

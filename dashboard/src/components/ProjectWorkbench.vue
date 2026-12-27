@@ -9,6 +9,7 @@ import { deliveryUploader, uploadAccessDenied } from '../platform/delivery-impor
 import { commitID } from '../platform/asset-import'
 import { createProjectEditor, verifyEditReadback } from '../platform/project-edit'
 import {
+  creationAccessHint,
   generationPrompt,
   importedTrack,
   previewSelectable,
@@ -25,6 +26,7 @@ import {
   type WorkbenchChange,
   type WorkbenchDraft,
 } from '../platform/workbench'
+import { shotLookSummary } from '../platform/shot-looks'
 import { firstShotChanges } from '../platform/shot-order'
 import { accessStatus } from '../platform/client'
 import ProductionBoard from './drama/ProductionBoard.vue'
@@ -401,6 +403,7 @@ async function openAssetUse(key: string, fileId?: string) {
   if (!alive || current.value.key !== key) return
   if (fileId && available.value.includes(fileId)) preview.value = fileId
 }
+const appearances = computed(() => shotLookSummary(props.reader.content?.ai_short_drama, current.value.position))
 const basis = computed(() => generationPrompt(category.value, read))
 const second = computed(() => objects.value.find((o) => o.key === compare.value))
 const generationMedium = computed(() => (video.value ? 'video' : category.value))
@@ -801,6 +804,7 @@ const shotScope = computed(() =>
     ? shotContext(props.reader.content, current.value, project.value, data.value)
     : '',
 )
+const allowPlanCopy = ref(false)
 const plan = ref(''),
   planBase = ref('')
 const handoff = computed(() =>
@@ -816,10 +820,12 @@ const handoff = computed(() =>
       current.value.key,
     '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。沿用正式拍摄单和审核条件。',
     ...(shotScope.value ? [shotScope.value] : []),
+    ...(appearances.value ? ['本镜出场依据', appearances.value] : []),
     '要求 ' + read(requestField.value),
   ].join('\n'),
 )
 async function copyHandoff() {
+  if (!writer.value || dirty.value || busy.value || generating.value || recovery.value || !read(requestField.value).trim()) return
   try {
     await navigator.clipboard.writeText(handoff.value)
     note.value = '已复制委托内容，可交给有项目权限的 VF 智能体。尚未派发。'
@@ -829,6 +835,7 @@ async function copyHandoff() {
 }
 watch([() => current.value.key, skill, () => project.value.revision_id], () => {
   plan.value = ''
+  allowPlanCopy.value = false
 })
 const roleNames: Record<string, string> = {
   'director-film': '电影总导演',
@@ -863,10 +870,11 @@ const roleNames: Record<string, string> = {
   'crew-style': '视觉风格设计专员',
 }
 async function requestPlan() {
-  if (!writer.value || dirty.value || busy.value || generating.value || !video.value) return
+  if (!writer.value || dirty.value || busy.value || generating.value || !video.value || skill.value !== '导演安排') return
   const key = current.value.key,
     revision = project.value.revision_id
   plan.value = ''
+  allowPlanCopy.value = false
   planBase.value = ''
   generating.value = true
   note.value = '正在查询分工建议…'
@@ -878,7 +886,7 @@ async function requestPlan() {
       object: key,
       action: 'plan',
     })) as { director: string; tasks: { question: string; role: string; stage: string }[] }
-    if (!alive || current.value.key !== key || revision !== project.value.revision_id) return
+    if (!alive || skill.value !== '导演安排' || current.value.key !== key || revision !== project.value.revision_id) return
     planBase.value = revision
     plan.value = result.tasks.length
       ? [
@@ -887,8 +895,11 @@ async function requestPlan() {
         ].join('\n')
       : ''
     note.value = result.tasks.length ? '分工建议，尚未派发。' : '没有匹配的分工建议，请补充本次要求。'
-  } catch {
-    note.value = '未取得导演分工，请核对服务与要求。原稿已保留。'
+  } catch (error) {
+    if (!alive || skill.value !== '导演安排' || current.value.key !== key || revision !== project.value.revision_id) return
+    const hint = creationAccessHint(error)
+    allowPlanCopy.value = !!error && typeof error === 'object' && 'code' in error && error.code === 'CAPABILITY_DENIED'
+    note.value = hint || '未取得导演分工，请核对服务与要求。原稿已保留。'
   } finally {
     generating.value = false
   }
@@ -1171,6 +1182,7 @@ function exportText() {
                 />
               </label>
               <p v-else class="copy">{{ basis || '在右侧输入创作要求，预览会随修改更新。' }}</p>
+              <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>本镜出场依据</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second">
               <h3>{{ second.name }}</h3>
@@ -1279,12 +1291,17 @@ function exportText() {
               }}<template v-if="skill === '导演安排'">
                 <button
                   class="btn"
+                  v-if="!allowPlanCopy"
                   data-testid="director-plan"
                   :disabled="generating || dirty || !read('requirement').trim()"
                   @click="requestPlan"
                 >
                   请导演建议分工
                 </button>
+                <template v-else>
+                  <p>可把本次要求交给有项目权限的 VF 智能体。尚未派发。</p>
+                  <button class="btn" data-testid="copy-plan" :disabled="dirty || !read('requirement').trim()" @click="copyHandoff">复制委托</button>
+                </template>
                 <p v-if="plan" class="copy">{{ plan }}</p>
                 <button
                   v-if="plan && planBase === project.revision_id"
@@ -1298,7 +1315,7 @@ function exportText() {
               <template v-else-if="!script"
                 ><p v-if="shotScope" class="copy">{{ shotScope }}</p>
                 <p>尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
-                <button class="btn" :disabled="dirty || !read(requestField).trim()" @click="copyHandoff">
+                <button class="btn" data-testid="copy-handoff" :disabled="dirty || !read(requestField).trim()" @click="copyHandoff">
                   复制委托
                 </button>
                 <WorkbenchContinuity
@@ -1394,7 +1411,7 @@ function exportText() {
               取消换用
             </button>
             <small v-if="project.production_phase">本片正在正式制作，修改请沿原拍摄单继续。</small>
-            <small v-else>{{ writer ? note : '只读' }}</small>
+            <small v-if="!project.production_phase || (writer && note)">{{ writer ? note : '只读' }}</small>
           </div>
           <div v-for="(value, k) in changes" :key="k" class="prior">
             <p>已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}</p>

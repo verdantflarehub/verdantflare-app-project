@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appearances, appearanceUses, lookPreview, orderedLook, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
+import { appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
 import { orderedEdit } from '../src/platform/project-edit.ts'
 import type { DramaBody } from '../src/platform/drama-edit.ts'
 
@@ -60,4 +60,22 @@ test('shot look recovery uses the original field order, rejects extra and duplic
   const r={project_id:id,commit_id:id,expected_revision_id:id,changes:{set_shot_look:op}}
   assert.deepEqual(orderedEdit(r),r)
   assert.throws(()=>orderedEdit({...r,changes:{...r.changes,set_metadata:{name:'other'}}}))
+})
+
+test('shot handoff reads the same usage as the shoot, preserving version and review without other scenes', () => {
+  const d = drama()
+  Object.assign(d.globals[0], {
+    name:'程渡', states:[{key:'day',name:'成年常服'}, {key:'child',name:'童年'}],
+    versions:[{key:'v1',state_key:'day',label:'渡口版',review:{state:'unreviewed'}}],
+  })
+  const shot = {...pos,shot:'SH005'}
+  const text = shotLookSummary(d,shot)
+  assert.match(text,/人物 · 程渡 · 成年常服 · 渡口版 · 未审核，仅作参考/)
+  assert.doesNotMatch(text,/童年|本镜人工指定/)
+  assert.match(shotLookSummary(d,{...pos,shot:'SH004'}),/本镜人工指定/)
+  assert.match(shotLookSummary(d,{...pos,episode:'E1'}),/童年/)
+  assert.doesNotMatch(shotLookSummary(d,{...shot,scene:'S2'}),/渡口版/)
+  assert.equal(shotLookSummary(d,{...shot,scene:'S3'}),'')
+  assert.equal(shotLookSummary(d,{shot:'SH005'}),'')
+  assert.equal(shotLookSummary(d,{...pos,shot:'missing'}),'')
 })

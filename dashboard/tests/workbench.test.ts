@@ -753,3 +753,54 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
     view.unmount()
   })
 }
+
+test('catalog denial, expired session and transient failure have different recovery paths', async t => {
+  const ui = renderer({capability: async () => { throw failure }})
+  const props = {project:{project_id:id(1), revision_id:id(2), manifest:{category:'image',files:[]}},
+    medium:'image', object:'main', fields:{}, disabled:false}
+  let failure: unknown = {code:'CAPABILITY_DENIED'}
+  const mount = async () => {
+    const view = await ui.mount('components/WorkbenchGeneration.vue', props)
+    t.after(()=>view.unmount())
+    return view
+  }
+  const missing = await mount()
+  assert.match(missing.html(),/安装授权/)
+  assert.doesNotMatch(missing.html(),/重新检查|data-testid="generate"/)
+  failure = {code:'SESSION_REVOKED'}
+  assert.match((await mount()).html(),/当前会话已变化/)
+  failure = Error('WEB_REQUIRED')
+  assert.match((await mount()).html(),/网页版 Studio/)
+  failure = Error('temporary')
+  const retry = await mount()
+  assert.match(retry.html(),/重新检查/)
+  failure = {code:'CAPABILITY_DENIED'}
+  await retry.click('reload-models')
+  assert.match(retry.html(),/安装授权/)
+  assert.doesNotMatch(retry.html(),/重新检查/)
+})
+
+test('a denied director plan may only hand off the saved request and shows no fake plan', async t => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prev })
+  const project = {
+    project_id:id(1), revision_id:id(2), head_revision_id:id(2), can_write:true,
+    manifest:{category:'creative_video', files:[], domain_documents:[],
+      extensions:{'studio.workbench':{main:{requirement:{value:'保留手写走位',human:true,version:id(4)}}}}},
+  }
+  const calls = []
+  const ui = renderer({ capability: async (_, args) => {
+    calls.push(args.action)
+    throw {code:'CAPABILITY_DENIED'}
+  } })
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    {reader:{project},page:'desk',focus:'main',link:()=>'/projects'}, '/projects', {routerView:true})
+  t.after(()=>view.unmount())
+  await view.fill('choose-skill','导演安排')
+  await view.click('director-plan')
+  assert.match(view.html(),/复制委托/)
+  assert.match(view.html(),/安装授权/)
+  assert.doesNotMatch(view.html(),/保存本次安排|请导演建议分工/)
+  assert.deepEqual(calls,['catalog','plan'])
+})

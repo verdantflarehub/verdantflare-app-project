@@ -4,7 +4,7 @@ import { useHost } from '../platform/host'
 import { commitID } from '../platform/asset-import'
 import type { Json } from '../platform/types'
 import type { ProjectOpen } from '../platform/project-content'
-import { inputVersions, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
+import { creationAccessHint, inputVersions, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
 
 type Model = {
   promptLimit?: number
@@ -68,6 +68,7 @@ const message = ref(''),
   busy = ref(false),
   loading = ref(true),
   unavailable = ref(false),
+  accessHint = ref(''),
   result = ref<Receipt>()
 let active = true
 const abort = new AbortController()
@@ -204,6 +205,7 @@ function call(args: Record<string, unknown>) {
 async function load() {
   loading.value = true
   unavailable.value = false
+  accessHint.value = ''
   try {
     const raw = await call({ action: 'catalog' })
     if (!active) return
@@ -220,8 +222,9 @@ async function load() {
       seconds.value = Math.min(spec.seconds.max, Math.max(60, spec.seconds.min))
     } else if (Array.isArray(raw)) models.value = raw as unknown as Model[]
     else throw Error()
-  } catch {
+  } catch (error) {
     unavailable.value = true
+    accessHint.value = creationAccessHint(error)
   } finally {
     loading.value = false
   }
@@ -416,8 +419,8 @@ async function run(submit: boolean) {
         value: JSON.stringify(result.value),
       },
     ])
-  } catch {
-    message.value = '未能核实任务结果，请先查询原单。'
+  } catch (error) {
+    message.value = creationAccessHint(error) || '未能核实任务结果，请先查询原单。'
   } finally {
     busy.value = false
     emit('pending', false)
@@ -429,7 +432,11 @@ async function run(submit: boolean) {
     <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
     <small v-else-if="loading" role="status">正在读取可用模型…</small>
     <div v-else-if="unavailable">
-      当前未获生成权限或服务不可用。<button class="btn" @click="load">重新检查</button>
+      <small v-if="accessHint" role="status">{{ accessHint }}</small>
+      <template v-else>
+        暂时无法读取可用模型，请稍后重试。
+        <button class="btn" data-testid="reload-models" @click="load">重新检查</button>
+      </template>
     </div>
     <template v-else-if="music && musicBounds">
       <label>模型　Music3</label

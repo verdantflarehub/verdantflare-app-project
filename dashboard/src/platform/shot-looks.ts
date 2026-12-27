@@ -97,3 +97,39 @@ export function verifyLook(body:DramaBody,op:LookEdit) {
     if (!u || u.state_key!==op.state || (u.version_key||'')!==(op.version||'')) throw Error('本镜造型或版本回读不一致。')
   }
 }
+
+export const lookReviewLabel = {
+  unreviewed: '未审核，仅作参考',
+  in_review: '审核中，仅作参考',
+  approved: '已审核',
+  rejected: '已退回，请重新选择',
+}
+
+export function duplicateNames(cast: Iterable<DramaGlobal>) {
+  const seen = new Set<string>(), duplicates = new Set<string>()
+  for (const g of cast) {
+    if (seen.has(g.name)) duplicates.add(g.name)
+    seen.add(g.name)
+  }
+  return duplicates
+}
+
+export function shotLookSummary(body?: DramaBody, position?: Record<string, string>) {
+  if (!body?.usages?.length || !position?.episode || !position.scene || !position.shot) return ''
+  const { episode, scene, shot } = position
+  const target = body.episodes.find(e => e.key === episode)?.scenes.find(s => s.key === scene)
+  if (!target?.shots.some(s => s.key === shot)) return ''
+  const cast = new Map(body.globals.filter(appearance).map(g => [g.key, g]))
+  const duplicates = duplicateNames(cast.values())
+  return shotUses(body, { episode, scene, shot }).flatMap(u => {
+    const g = cast.get(u.global_key)
+    if (!g) return []
+    const state = g.states.find(s => s.key === u.state_key)
+    const version = g.versions.find(v => v.key === u.version_key && v.state_key === state?.key)
+    const name = duplicates.has(g.name) ? g.name + '（' + g.key + '）' : g.name
+    return [[g.kind === 'character' ? '人物' : '服装', name, state?.name || '状态未指定',
+      u.segment?.label, u.human && '本镜人工指定', version?.label,
+      version ? lookReviewLabel[version.review.state] : u.version_key ? '原版本待核对' : '无固定版本',
+    ].filter(Boolean).join(' · ')]
+  }).join('\n')
+}
