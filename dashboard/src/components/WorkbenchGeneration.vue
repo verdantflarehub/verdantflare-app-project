@@ -4,7 +4,7 @@ import { useHost } from '../platform/host'
 import { commitID } from '../platform/asset-import'
 import type { Json } from '../platform/types'
 import type { ProjectOpen } from '../platform/project-content'
-import { inputVersions, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
+import { creationAccessHint, inputVersions, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
 
 type Model = {
   promptLimit?: number
@@ -39,6 +39,7 @@ const props = defineProps<{
   object: string
   medium: string
   disabled: boolean
+  unsaved?: boolean
   fields: Record<string, WorkField>
 }>()
 const emit = defineEmits<{ record: [ops: WorkbenchChange[]]; pending: [busy: boolean] }>()
@@ -63,11 +64,21 @@ const choices = computed(() =>
         : !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
   ),
 )
+function modelLabel(m: Model) {
+  const mode = video.value && videoModes.get(m.mode)
+  return [mode, m.label, m.path].filter(Boolean).join(' · ')
+}
+const videoModes = new Map([
+  ['text_to_video', '文生视频'],
+  ['image_to_video', '图生视频'],
+  ['reference_to_video', '参考生视频'],
+])
 const option = computed(() => choices.value[selected.value])
 const message = ref(''),
   busy = ref(false),
   loading = ref(true),
   unavailable = ref(false),
+  accessHint = ref(''),
   result = ref<Receipt>()
 let active = true
 const abort = new AbortController()
@@ -81,6 +92,7 @@ const versions = computed(() => inputVersions(category.value, props.fields))
 const stale = computed(() => result.value && result.value.versions !== versions.value)
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const invalid = computed(() => {
+  if (music.value && props.unsaved) return '生成前请先保存本曲的修改。'
   const ref = props.fields.reference
   if (ref?.value) {
     const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
@@ -90,19 +102,24 @@ const invalid = computed(() => {
       return '该参考仅供项目内查看，生成前请切换为支持的图片或不使用参考。'
   }
   if (music.value) {
-    if (
-      musicLimits.value &&
-      (prompt.value.length > musicLimits.value.style ||
-        Array.from(props.fields.lyrics?.value || '').length > musicLimits.value.lyrics)
-    )
-      return '歌词或编配超出模型限制。'
+    const limits = musicLimits.value
+    if (!limits) return ''
+    const lyrics = props.fields.lyrics?.value || ''
+    const style = props.fields.prompt?.value?.trim()
+    if (!lyrics.trim()) return style
+      ? '编配可单独保存。用 Music3 生成歌曲还需填写歌词。'
+      : '用 Music3 生成歌曲需要填写歌词和「音乐风格与编配」。'
+    if (!style) return '用 Music3 生成歌曲还需填写「音乐风格与编配」。'
+    const maxLyrics = Math.min(5000, limits.lyrics)
+    if (Array.from(lyrics).length > maxLyrics) return `歌词过长，请缩短至 ${maxLyrics} 字以内。`
+    if (prompt.value.length > limits.style) return `编配说明过长，请将风格、段落、人声和混音要求合计缩短至 ${limits.style} 字以内。`
     if (
       musicBounds.value &&
       (!Number.isInteger(seconds.value) ||
         seconds.value < musicBounds.value.min ||
         seconds.value > musicBounds.value.max)
     )
-      return '请检查歌曲时长。'
+      return `最长秒数请填写 ${musicBounds.value.min} 至 ${musicBounds.value.max} 之间的整数。`
   } else if (
     option.value &&
     Array.from(prompt.value).length > Math.min(5000, option.value.promptLimit || 2000)
@@ -204,6 +221,7 @@ function call(args: Record<string, unknown>) {
 async function load() {
   loading.value = true
   unavailable.value = false
+  accessHint.value = ''
   try {
     const raw = await call({ action: 'catalog' })
     if (!active) return
@@ -220,8 +238,9 @@ async function load() {
       seconds.value = Math.min(spec.seconds.max, Math.max(60, spec.seconds.min))
     } else if (Array.isArray(raw)) models.value = raw as unknown as Model[]
     else throw Error()
-  } catch {
+  } catch (error) {
     unavailable.value = true
+    accessHint.value = creationAccessHint(error)
   } finally {
     loading.value = false
   }
@@ -299,7 +318,7 @@ async function run(submit: boolean) {
   if (submit) {
     const detail = music.value
       ? 'Music3 · ' + seconds.value + ' 秒'
-      : [m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
+      : [video.value ? modelLabel(m) : m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
           .filter(Boolean)
           .join(' · ')
     if (!window.confirm('提交 ' + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
@@ -416,8 +435,8 @@ async function run(submit: boolean) {
         value: JSON.stringify(result.value),
       },
     ])
-  } catch {
-    message.value = '未能核实任务结果，请先查询原单。'
+  } catch (error) {
+    message.value = creationAccessHint(error) || '未能核实任务结果，请先查询原单。'
   } finally {
     busy.value = false
     emit('pending', false)
@@ -429,18 +448,21 @@ async function run(submit: boolean) {
     <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
     <small v-else-if="loading" role="status">正在读取可用模型…</small>
     <div v-else-if="unavailable">
-      当前未获生成权限或服务不可用。<button class="btn" @click="load">重新检查</button>
+      <small v-if="accessHint" role="status">{{ accessHint }}</small>
+      <template v-else>
+        暂时无法读取可用模型，请稍后重试。
+        <button class="btn" data-testid="reload-models" @click="load">重新检查</button>
+      </template>
     </div>
     <template v-else-if="music && musicBounds">
       <label>模型　Music3</label
       ><label
         >最长秒数 <input type="number" v-model.number="seconds" :min="musicBounds.min" :max="musicBounds.max"
       /></label>
-      <small v-if="!fields.lyrics?.value">当前模型需要歌词。</small>
     </template>
     <template v-else-if="option">
       <select data-testid="generation-model" aria-label="生成模型" v-model="selected">
-        <option v-for="(m, i) in choices" :key="i" :value="i">{{ m.label }} · {{ m.path }}</option>
+        <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
       <select data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
@@ -464,7 +486,7 @@ async function run(submit: boolean) {
       /></label>
     </template>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
-    <small v-if="invalid">{{ invalid }}</small>
+    <small v-if="invalid && (!music || musicBounds)" role="status">{{ invalid }}</small>
     <button
       v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
       class="btn primary"
@@ -506,6 +528,9 @@ async function run(submit: boolean) {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+select {
+  max-width: 100%;
 }
 input {
   width: 70px;

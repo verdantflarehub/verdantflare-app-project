@@ -1150,6 +1150,10 @@
           "global_key": {
             "$ref": "#/$defs/key"
           },
+          "human": {
+            "const": true,
+            "description": "用户在拍摄单明确选择的本镜人物或服装状态，不代表审核通过。"
+          },
           "target": {
             "$ref": "#/$defs/usageTarget"
           },

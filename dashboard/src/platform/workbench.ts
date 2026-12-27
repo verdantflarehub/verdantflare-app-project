@@ -279,6 +279,17 @@ export function replaceSelection(body: string, range: TextSelection, replacement
     throw Error('选段已发生变化，请重新选择。')
   return body.slice(0, range.start) + replacement + body.slice(range.end)
 }
+// Only use stable SDK errors. Do not infer missing installation grants from a network failure.
+export function creationAccessHint(error: unknown) {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (code === 'CAPABILITY_DENIED')
+    return '当前会话未获项目创作授权。仍可保存草稿，请管理员核对应用中心的安装授权后重新打开项目。'
+  if (code === 'SESSION_EXPIRED' || code === 'SESSION_REVOKED' || code === 'CONTEXT_CHANGED')
+    return '当前会话已变化，请重新打开项目核对权限。'
+  if (error instanceof Error && error.message === 'WEB_REQUIRED')
+    return '请从网页版 Studio 打开项目使用创作功能。'
+  return ''
+}
 export function generationPrompt(category: string, read: (k: string) => string) {
   const chunks = types[category].sections.flatMap(([key, label]) =>
     key !== 'lyrics' && read(key).trim() ? [label + ' · ' + read(key)] : [],
@@ -422,7 +433,8 @@ export function reviewShots(content: ProjectContent | null, current: Pick<WorkOb
     return { current: clip('', chosen(current.key)) }
   return { previous: shots[index - 1], current: shots[index], next: shots[index + 1] }
 }
-export type ReviewShots = ReturnType<typeof reviewShots>
+type ReviewClip = ReturnType<typeof reviewShots>['current']
+export type ReviewShots = { current: ReviewClip; previous?: ReviewClip; next?: ReviewClip }
 
 export function shotContext(content: ProjectContent | null, current: WorkObject, project: ProjectOpen, rows: Workbench) {
   const { previous, current: shot, next } = reviewShots(content, current, project, rows)

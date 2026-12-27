@@ -75,7 +75,7 @@ export interface DramaGlobal {
   asset_id: string | null; asset_version_id: string | null
   definition_refs: DefinitionRef[]; definition_review: DramaReview; input_global_keys: string[]; generation_record_file_ids: string[]
 }
-export interface DramaUsage { state_key: string | null; version_key: string | null; segment: DramaSegment | null; setup_key: string | null; camera_key: string | null; key: string; global_key: string; target: { episode_key: string; scene_key?: string; shot_key?: string }; description: string | null }
+export interface DramaUsage { human?: true; state_key: string | null; version_key: string | null; segment: DramaSegment | null; setup_key: string | null; camera_key: string | null; key: string; global_key: string; target: { episode_key: string; scene_key?: string; shot_key?: string }; description: string | null }
 export interface DramaDeliverable { versions: DramaVersion[]; selected_version_key: string | null; delivery_record_file_ids: string[]; key: string; title: string; episode_key: string | null; description: string | null; file_ids: string[]; review: DramaReview }
 export interface WorldRegistration {
   commit_id: string; source_project_id: string; source_revision_id: string; file_ids: string[]
@@ -600,7 +600,9 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
         const actual = episode!.scenes.find(s => s.key === target.scene_key)?.shots.find(s => s.key === target.shot_key)?.segments.find(s => s.key === segment.key)
         if (!actual || actual.order !== segment.order || actual.label !== segment.label) invalid()
       }
-      return { state_key, version_key, segment, setup_key, camera_key, key: key(u.key), global_key, target, description: text(u.description) }
+      if (u.human !== undefined && (u.human !== true || !target.shot_key || !state_key || segment || setup_key || camera_key ||
+          !['character','wardrobe'].includes(global.kind))) invalid()
+      return { ...(u.human === true ? {human:true as const} : {}), state_key, version_key, segment, setup_key, camera_key, key: key(u.key), global_key, target, description: text(u.description) }
     }, 10000))
     const deliverables: DramaDeliverable[] = unique(collection(body.deliverables, item => {
       const d = object(item), episode_key = d.episode_key == null ? null : key(d.episode_key), file_ids = references(d.file_ids), review = reviewOf(d.review)

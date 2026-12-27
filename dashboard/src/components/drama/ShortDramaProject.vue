@@ -21,7 +21,7 @@ import DramaEditingView from './DramaEditingView.vue'
 import DramaDeliveryView from './DramaDeliveryView.vue'
 import DramaProductionView from './DramaProductionView.vue'
 import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
-import { dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
+import { continuityTargets, dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
 
 const emit = defineEmits<{ saved: [] }>()
 const props = defineProps<{ reader: ProjectReader; tab: string; hideCrumb?: boolean }>()
@@ -97,8 +97,22 @@ const activeName = computed(() => rail.value.find(k => k.key === activeKind.valu
 const matches = (text: string) => !q('find') || text.toLocaleLowerCase().includes(q('find').toLocaleLowerCase())
 const filtered = computed(() => drama.value.globals.filter(g => g.kind === activeKind.value && matches(g.name + ' ' + (g.description || '')) && (q('status') !== 'ready' || g.versions.length || g.file_ids.length) && (q('status') !== 'missing' || (!g.versions.length && !g.file_ids.length))))
 const continuityFiles = computed(() => new Set(drama.value.continuity.flatMap(c => [...c.reference_file_ids, ...c.definition_refs.map(r => r.file_id)])))
-const continuityEntries = computed(() => drama.value.episodes.flatMap(e => e.scenes.flatMap(s => s.shots.map(sh => ({ key: sh.key, title: sh.title, episode: e, scene: s, refs: sh.definition_refs.filter(r => continuityFiles.value.has(r.file_id) && r.anchor) })).filter(x => x.refs.length))))
-const continuityEntry = computed(() => continuityEntries.value.find(e => e.key === q('continuity')))
+// Count shots without a chapter too. A legacy link cannot disambiguate them.
+const continuityShots = computed(() => drama.value.episodes.flatMap(episode =>
+  episode.scenes.flatMap(scene => scene.shots.map(sh => ({
+    key: sh.key, title: sh.title, episode, scene,
+    refs: sh.definition_refs.filter(r => continuityFiles.value.has(r.file_id) && r.anchor),
+  })))))
+const continuityMatches = computed(() => continuityTargets(
+  continuityShots.value, q('continuity'), q('episode'), q('scene'),
+))
+const continuityEntry = computed(() => {
+  const rows = continuityMatches.value
+  return rows.length === 1 && rows[0].refs.length ? rows[0] : undefined
+})
+const continuityEntries = computed(() => continuityShots.value.filter(entry => entry.refs.length))
+const visibleContinuity = computed(() => q('continuity') ? continuityMatches.value :
+  continuityEntries.value.filter(e => matches([e.title, e.episode.title, e.scene.title, e.key].join(' '))))
 const visibleEpisodes = computed(() => q('episode') ? drama.value.episodes.filter(ep => ep.key === q('episode')) : drama.value.episodes)
 const dialogPanel=ref<InstanceType<typeof DramaEditPanel>>()
 const sources = computed(()=>manuscriptIndex(drama.value,project.value))
@@ -107,7 +121,7 @@ function canEditFile(id:string|null|undefined){return !!id&&!dialogPanel.value?.
 function openDocument(id:string){dialogPanel.value?.openDocument(id)}
 const board = computed(() => tab.value === 'production' && q('view') === 'boards' && !q('version'))
 const editChoices = computed<DramaChoice[]>(() => {
-  if (board.value) return []
+  if (board.value || q('view') === 'editing') return []
   const current = project.value
   if (!current.can_write || current.revision_id !== current.head_revision_id || !props.reader.content ||
       q('version') || q('setup') || q('lighting') || q('package') || q('continuity')) return []
@@ -294,7 +308,7 @@ const crumbs = computed(() => dramaBreadcrumb(currentView(), {
   material: material.value?.name,
   episode: episode.value?.title,
   scene: scene.value?.title,
-  shot: shot.value?.title || continuityEntry.value?.title,
+  shot: q('continuity') ? (continuityMatches.value.length === 1 ? continuityMatches.value[0].title : undefined) : shot.value?.title,
   deliverable: delivery.value?.title,
   state: state.value?.name,
   setup: activeSetup.value?.label || q('setup') || undefined,
@@ -339,7 +353,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaShotDetail
-        v-else-if="q('shot') && !board"
+        v-else-if="q('shot') && !board && q('view') !== 'editing'"
         :reader="reader"
         :q="q"
         :link="link"
@@ -398,7 +412,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
                     </header>
                     <DramaProse hide-production-notes :text="sh.overview" :drama="drama" />
                     <div class="scene-links">
-                      <RouterLink :to="link({ tab: 'continuity', kind: 'continuity', continuity: sh.key, episode: undefined, scene: undefined, find: undefined })">查看接戏依据</RouterLink>
+                      <RouterLink :to="link({ tab: 'continuity', kind: 'continuity', continuity: sh.key, episode: ep.key, scene: sc.key, find: undefined })">查看接戏依据</RouterLink>
                       <RouterLink :to="link({ tab: 'production', episode: ep.key, scene: sc.key, shot: sh.key, version: undefined })">查看镜头</RouterLink>
                     </div>
                   </section>
@@ -456,10 +470,10 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
           </div>
 
           <template v-if="activeKind === 'continuity'">
-            <template v-if="q('continuity')">
+            <template v-if="q('continuity') && continuityMatches.length <= 1">
               <div v-if="continuityEntry" class="reader-layout">
                 <article class="manuscript">
-                  <span class="eyebrow">{{ continuityEntry.episode.title }}</span>
+                  <span class="eyebrow">{{ continuityEntry.episode.title }} · {{ continuityEntry.scene.title }} · {{ continuityEntry.key }}</span>
                   <h2>{{ continuityEntry.title }}</h2>
                   <DramaDocument v-for="r in continuityEntry.refs" :key="`${r.file_id}:${r.anchor}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" title="本镜连续性" initially-expanded />
                 </article>
@@ -467,7 +481,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
                   <section class="panel">
                     <h2>相关资料</h2>
                     <RouterLink class="related-link" :to="link({ tab: 'production', episode: continuityEntry.episode.key, scene: continuityEntry.scene.key, shot: continuityEntry.key, continuity: undefined })">查看镜头与固定素材 →</RouterLink>
-                    <RouterLink class="related-link" :to="link({ tab: 'script', kind: 'script', episode: continuityEntry.episode.key, continuity: undefined })">阅读本集剧本 →</RouterLink>
+                    <RouterLink class="related-link" :to="link({ tab: 'script', kind: 'script', episode: continuityEntry.episode.key, scene: undefined, continuity: undefined })">阅读本集剧本 →</RouterLink>
                   </section>
                   <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
                 </aside>
@@ -476,15 +490,17 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
             </template>
 
             <div v-else class="setting-grid">
-              <RouterLink v-for="entry in continuityEntries.filter(e => matches(e.title + ' ' + e.episode.title))" :key="entry.key" class="setting-card" :to="link({ continuity: entry.key })">
+              <p v-if="q('continuity')" role="status" class="continuity-choice">多个场次使用同一镜号，请选择集和场次。</p>
+              <RouterLink v-for="entry in visibleContinuity" :key="`${entry.episode.key}/${entry.scene.key}/${entry.key}`" class="setting-card"
+                :to="link({ episode: entry.episode.key, scene: entry.scene.key, continuity: entry.key })">
                 <div class="material-copy">
-                  <span class="muted">{{ entry.episode.title }}</span>
+                  <span class="muted">{{ entry.episode.title }} · {{ entry.scene.title }} · {{ entry.key }}</span>
                   <h3>{{ entry.title }}</h3>
                   <p>核对本镜的人物、服装、道具、场景状态与灯光衔接。</p>
-                  <span class="read-more">阅读连续性 →</span>
+                  <span class="read-more">{{ entry.refs.length ? '阅读连续性' : '本镜未关联章节' }} →</span>
                 </div>
               </RouterLink>
-              <p v-if="continuityEntries.length && !continuityEntries.some(e => matches(e.title + ' ' + e.episode.title))" class="empty">暂无匹配镜头，请调整关键词。</p>
+              <p v-if="continuityEntries.length && !visibleContinuity.length" class="empty">暂无匹配镜头，请调整关键词。</p>
             </div>
 
             <section v-for="c in drama.continuity" :key="c.key" class="panel">
@@ -529,7 +545,8 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         </template>
       </template>
 
-      <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'" :reader="reader" :body="drama" :link="link"/>
+      <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'"
+        :key="project.project_id+project.revision_id" :reader="reader" :body="drama" :link="link" :q="q" @saved="emit('saved')"/>
       <DramaProductionView
         @saved="emit('saved')"
         v-else-if="tab === 'production'"
@@ -544,6 +561,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 </template>
 
 <style scoped>
+.continuity-choice { grid-column: 1 / -1; }
 .material-grid.kind-character .material-card {border-radius:12px;box-shadow:var(--vf-shadow-card)}
 .material-grid.kind-character .media-thumb {aspect-ratio:1}
 .material-grid.kind-character .media-thumb :deep(img) {object-fit:contain;object-position:center}

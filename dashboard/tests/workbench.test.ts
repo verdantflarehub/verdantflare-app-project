@@ -528,13 +528,16 @@ test('drama panorama offers the actual storyboard, character and stage progress 
   assert.doesNotMatch(html, /分集进度/)
 })
 
-test('switching between storyboards, shooting and quality preserves episode, scene and shot', async () => {
-  const html = await renderer().render('components/drama/DramaStageNav.vue', {
-    location: { projectId: id(1), tab: 'production', view: 'boards', episode: 'e2', scene: 's3', shot: 'SH003', query: {} },
-  })
-  for (const stage of ['boards','shots','quality'])
-    assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'),stage)
-  assert.doesNotMatch(html, /editing\/e2/)
+test('switching from boards to editing and back keeps the same episode, scene and shot', async () => {
+  const ui = renderer()
+  for (const view of ['boards', 'quality', 'editing']) {
+    const html = await ui.render('components/drama/DramaStageNav.vue', {
+      location: { projectId: id(1), tab: 'production', view, episode: 'e2', scene: 's3', shot: 'SH003', query: {} },
+    })
+    for (const stage of ['boards', 'shots', 'quality', 'editing'])
+      assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'), stage)
+    assert.doesNotMatch(html, /delivery\/e2|music\/e2/)
+  }
 })
 
 test('VF skill mode retains the model and settings and cannot send a direct generation', async (t) => {
@@ -753,3 +756,134 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
     view.unmount()
   })
 }
+
+test('catalog denial, expired session and transient failure have different recovery paths', async t => {
+  const ui = renderer({capability: async () => { throw failure }})
+  const props = {project:{project_id:id(1), revision_id:id(2), manifest:{category:'image',files:[]}},
+    medium:'image', object:'main', fields:{}, disabled:false}
+  let failure: unknown = {code:'CAPABILITY_DENIED'}
+  const mount = async () => {
+    const view = await ui.mount('components/WorkbenchGeneration.vue', props)
+    t.after(()=>view.unmount())
+    return view
+  }
+  const missing = await mount()
+  assert.match(missing.html(),/安装授权/)
+  assert.doesNotMatch(missing.html(),/重新检查|data-testid="generate"/)
+  failure = {code:'SESSION_REVOKED'}
+  assert.match((await mount()).html(),/当前会话已变化/)
+  failure = Error('WEB_REQUIRED')
+  assert.match((await mount()).html(),/网页版 Studio/)
+  failure = Error('temporary')
+  const retry = await mount()
+  assert.match(retry.html(),/重新检查/)
+  failure = {code:'CAPABILITY_DENIED'}
+  await retry.click('reload-models')
+  assert.match(retry.html(),/安装授权/)
+  assert.doesNotMatch(retry.html(),/重新检查/)
+})
+
+test('a denied director plan may only hand off the saved request and shows no fake plan', async t => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prev })
+  const project = {
+    project_id:id(1), revision_id:id(2), head_revision_id:id(2), can_write:true,
+    manifest:{category:'creative_video', files:[], domain_documents:[],
+      extensions:{'studio.workbench':{main:{requirement:{value:'保留手写走位',human:true,version:id(4)}}}}},
+  }
+  const calls = []
+  const ui = renderer({ capability: async (_, args) => {
+    calls.push(args.action)
+    throw {code:'CAPABILITY_DENIED'}
+  } })
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    {reader:{project},page:'desk',focus:'main',link:()=>'/projects'}, '/projects', {routerView:true})
+  t.after(()=>view.unmount())
+  await view.fill('choose-skill','导演安排')
+  await view.click('director-plan')
+  assert.match(view.html(),/复制委托/)
+  assert.match(view.html(),/安装授权/)
+  assert.doesNotMatch(view.html(),/保存本次安排|请导演建议分工/)
+  assert.deepEqual(calls,['catalog','plan'])
+})
+
+test('video modes on the same model and channel stay distinct through confirmation, submission and reload', async (t) => {
+  const prev = globalThis.window, storage = globalThis.localStorage, values = new Map()
+  const confirmations = [], requests = [], receipts = []
+  globalThis.localStorage = {
+    getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k),
+  }
+  globalThis.window = { localStorage, confirm: text => { confirmations.push(text); return confirmations.length > 1 } }
+  t.after(() => { globalThis.window = prev; globalThis.localStorage = storage })
+  const ui = renderer({ capability: async (_, req) => {
+    if (req.action === 'catalog') return ['text_to_video','image_to_video','reference_to_video'].map((mode, i) => ({
+      label: '同名', model: 'same', path: 'channel', mode, revision: id(i + 10), referenceCount: i ? 1 : 0,
+      personalBlockers: [], aspectRatios: ['16:9'], resolutions: [], qualityProfiles: [], durations: [5],
+    }))
+    requests.push(req)
+    return { status: 'queued', taskId: 'example' }
+  } })
+  const files = [{ file_id: id(4), path: 'reference.png', content_ref: { version_id: id(5) } }]
+  const props = {
+    project: { project_id: id(1), revision_id: id(2), manifest: { category: 'creative_video', files } },
+    object: 'main', medium: 'video', disabled: false, onRecord: ([op]) => receipts.push(op),
+    fields: { prompt: { value: '试拍', version: id(3) } },
+  }
+  const mount = () => ui.mount('components/WorkbenchGeneration.vue', props)
+  const plain = await mount()
+  assert.match(plain.html(), /文生视频 · 同名 · channel/)
+  assert.doesNotMatch(plain.html(), /图生视频|参考生视频/)
+  plain.unmount()
+  props.fields.reference = { value: id(4), file_version: id(5), version: id(8) }
+  const ref = await mount()
+  assert.doesNotMatch(ref.html(), /文生视频/)
+  assert.match(ref.html(), /图生视频 · 同名 · channel/)
+  assert.match(ref.html(), /参考生视频 · 同名 · channel/)
+  await ref.click('generate')
+  assert.match(confirmations[0], /图生视频 · 同名 · channel/)
+  assert.equal(requests.length, 0)
+  await ref.fill('generation-model', 1)
+  await ref.click('generate')
+  assert.match(confirmations[1], /参考生视频 · 同名 · channel/)
+  assert.deepEqual(requests.map(r => r.revision), [id(12)])
+  assert.equal(JSON.parse(receipts[0].value).model, '参考生视频 · 同名 · channel · 16:9 · 5 秒')
+  ref.unmount()
+  props.fields.generation = { value: receipts[0].value, version: id(20) }
+  const again = await mount()
+  t.after(() => again.unmount())
+  assert.match(again.html(), /参考生视频 · 同名 · channel · 16:9 · 5 秒/)
+})
+
+test('Music3 validates the saved song separately from an unfinished arrangement', async (t) => {
+  const ui = renderer({ capability: async () => ({
+    accepting: true, style: 12, lyrics: 4, seconds: { min: 15, max: 200 },
+  }) })
+  const project = { project_id: id(1), revision_id: id(2), manifest: { category: 'music', files: [] } }
+  const field = (value: string) => ({ value, version: id(3) })
+  for (const [prompt, lyrics, unsaved, hint] of [
+    ['', '', false, '需要填写歌词和'],
+    ['编配', '  ', false, '编配可单独保存'],
+    ['', '输入', false, '还需填写「音乐风格与编配」'],
+    ['编配', '', true, '生成前请先保存本曲的修改'],
+    ['编配', '一二三四五', false, '歌词过长，请缩短至 4 字以内'],
+    ['编配', '🌧️文字', false, ''],
+  ] as const) {
+    const view = await ui.mount('components/WorkbenchGeneration.vue', {
+      project, medium: 'music', object: 'main', disabled: unsaved, unsaved,
+      fields: { prompt: field(prompt), lyrics: field(lyrics) },
+    })
+    try {
+      const html = view.html()
+      assert.equal(/<button[^>]*disabled="true"[^>]*data-testid="generate"/.test(html), !!hint, html)
+      if (hint) assert.ok(html.includes(hint), html)
+      if (unsaved) assert.doesNotMatch(html, /还需填写歌词|编配可单独保存/)
+    } finally { view.unmount() }
+  }
+  const long = await ui.mount('components/WorkbenchGeneration.vue', {
+    project, medium: 'music', object: 'main', disabled: false,
+    fields: { prompt: field('编配'), lyrics: field('测试'), mix: field('保留手工混音调整') },
+  })
+  t.after(() => long.unmount())
+  assert.match(long.html(), /编配说明过长.*12 字以内/)
+})

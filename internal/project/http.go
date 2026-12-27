@@ -341,10 +341,9 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				err = ErrInvalid
 				break
 			}
-			args := map[string]any{"project_id": req.ProjectID, "revision_id": req.RevisionID, "require_write": req.RequireWrite}
-			err = s.quoteAccess(r, p, "project.open", req.ProjectID, args)
+			err = s.checkProjectAccess(r.Context(), p, req)
 			if err == nil {
-				result = projectQuote("project.open", args)
+				result = accessReceipt(req.RequireWrite)
 			}
 		case "/internal/v1/project/budget_source":
 			var req budgetSourceRequest
@@ -432,6 +431,11 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			}
 			result, err = s.rewriteDrama(r.Context(), p, req)
 		case "/internal/v1/project/edit":
+			var look shotLookRequest
+			if strictjson.Decode(bytes.NewReader(data), 1<<20, &look) == nil && look.Changes.Look != nil {
+				result, err = s.dashboardShotLook(r.Context(), p, look)
+				break
+			}
 			var edit dramaEditRequest
 			if strictjson.Decode(bytes.NewReader(data), 1<<20, &edit) == nil && edit.Changes.Text.Kind != "" {
 				result, err = s.dashboardDramaEdit(r.Context(), p, edit)

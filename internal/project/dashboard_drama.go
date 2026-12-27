@@ -83,7 +83,11 @@ func (s *Service) dashboardDramaEdit(ctx context.Context, p Principal, request d
 	if err != nil {
 		return Result{}, err
 	}
-	expanded, err := doc.commit(request.CommitID)
+	return s.commitDramaEdit(ctx, p, doc, request.CommitID, request)
+}
+
+func (s *Service) commitDramaEdit(ctx context.Context, p Principal, doc publicationDocument, commitID string, request any) (Result, error) {
+	expanded, err := doc.commit(commitID)
 	if err != nil {
 		return Result{}, err
 	}

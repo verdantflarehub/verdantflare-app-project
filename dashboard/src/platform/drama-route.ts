@@ -25,6 +25,15 @@ export interface DramaView {
   query: DramaQuery
 }
 
+// Legacy shot-only links are safe only when the shot occurs once in the entire work.
+// Include shots without a linked chapter when checking for ambiguity.
+export function continuityTargets<T extends { key: string; episode: { key: string }; scene: { key: string } }>(
+  rows: readonly T[], key: string, episode: string, scene: string,
+): T[] {
+  if (!key || Boolean(episode) !== Boolean(scene)) return []
+  return rows.filter(row => row.key === key && (!episode || row.episode.key === episode && row.scene.key === scene))
+}
+
 export function isDramaKey(value: string) { return keyPattern.test(value) && value.length <= 64 }
 function one(params: URLSearchParams, key: string) { const values = params.getAll(key); return values.length === 1 ? values[0] : undefined }
 function keep(value: string | undefined, pattern: RegExp) { return value && pattern.test(value) ? value : undefined }
@@ -85,6 +94,9 @@ function parseScript(projectId: string, parts: string[], query: DramaQuery): Dra
   if (!parts.length || parts[0] === 'body' && parts.length === 1) return { projectId, tab: 'script', kind: 'script', query }
   if (parts[0] === 'body' && parts.slice(1).every(isDramaKey)) return { projectId, tab: 'script', kind: 'script', episode: parts[1], scene: parts[2], query }
   if (parts[0] === 'character' && parts.length === 2 && isDramaKey(parts[1])) return { projectId, tab: 'script', kind: 'character', material: parts[1], query }
+  if (parts[0] === 'continuity' && parts.length === 4 && parts.slice(1).every(isDramaKey)) {
+    return { projectId, tab: 'continuity', kind: 'continuity', episode: parts[1], scene: parts[2], continuity: parts[3], query }
+  }
   if (parts[0] === 'continuity' && parts.length === 2 && isDramaKey(parts[1])) return { projectId, tab: 'continuity', kind: 'continuity', continuity: parts[1], query }
   if (parts.length === 1 && scriptKinds.has(parts[0])) return { projectId, tab: parts[0] === 'continuity' ? 'continuity' : 'script', kind: parts[0], query }
   return { projectId, tab: 'script', kind: 'script', query }
@@ -104,8 +116,7 @@ function parseMaterial(projectId: string, parts: string[], query: DramaQuery): D
 
 function parseProduction(projectId: string, parts: string[], query: DramaQuery): DramaView {
   if (parts[0] === 'spaces' && parts.length === 1) return { projectId, tab: 'production', view: 'spaces', query }
-  if (parts[0]==='editing' && parts.length===1) return {projectId,tab:'production',view:'editing',query}
-  if (!['shots','boards','quality'].includes(parts[0]) || parts.length>4 || parts.slice(1).some(part => !isDramaKey(part))) return { projectId, tab: 'production', query }
+  if (!['shots','boards','quality','editing'].includes(parts[0]) || parts.length>4 || parts.slice(1).some(part => !isDramaKey(part))) return { projectId, tab: 'production', query }
   if (parts[0]!=='shots') return {projectId,tab:'production',view:parts[0],episode:parts[1],scene:parts[2],shot:parts[3],query}
   return { projectId, tab: 'production', episode: parts[1], scene: parts[2], shot: parts[3], query }
 }
@@ -196,11 +207,15 @@ export function dramaPath(view: DramaView): string {
   if (view.tab === 'production' && view.view === 'spaces') return `${base}/production/spaces`
   if (view.tab === 'production') {
     const parts = [view.episode, view.scene, view.shot].filter(Boolean)
-    if (view.view==='editing') return base+'/production/editing'
-    const mode=view.view==='boards'||view.view==='quality'?view.view:'shots'
+    const mode=view.view==='boards'||view.view==='quality'||view.view==='editing'?view.view:'shots'
     return `${base}/production/${mode}${parts.length ? '/' + parts.join('/') : ''}`
   }
-  if (view.kind === 'continuity' || view.tab === 'continuity') return view.continuity ? `${base}/script/continuity/${view.continuity}` : `${base}/script/continuity`
+  if (view.kind === 'continuity' || view.tab === 'continuity') {
+    const list = `${base}/script/continuity`
+    if (!view.continuity) return list
+    if (!view.episode && !view.scene) return `${list}/${view.continuity}`
+    return view.episode && view.scene ? `${list}/${view.episode}/${view.scene}/${view.continuity}` : list
+  }
   if (view.tab === 'script' && view.kind === 'character' && view.material) return `${base}/script/character/${view.material}`
   if (view.tab === 'script' && view.kind && scriptKinds.has(view.kind) && view.kind !== 'script' && !view.material) return `${base}/script/${view.kind}`
   if (view.tab === 'script' || view.kind === 'script') {

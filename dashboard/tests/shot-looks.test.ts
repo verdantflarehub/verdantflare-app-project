@@ -1,0 +1,81 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
+import { orderedEdit } from '../src/platform/project-edit.ts'
+import type { DramaBody } from '../src/platform/drama-edit.ts'
+
+const pos={episode:'E2',scene:'S1',shot:'SH003'}
+const op={material:'hero',state:'night',shots:[pos]}
+function drama(){
+  const scene=(key:string)=>({key,title:key,shots:['SH003','SH004','SH005','SH006'].map(key=>({key,title:key,result_file_ids:[],versions:[]}))})
+  const usage=(key:string,state_key:string,target:object,extra={})=>({key,state_key,global_key:'hero',version_key:null,target,...extra})
+  return {
+    globals:[{key:'hero',kind:'character'}],
+    episodes:[{key:'E1',title:'童年',scenes:[scene('S1')]},{key:'E2',title:'成年',scenes:[scene('S1'),scene('S2'),scene('S3')]}],
+    usages:[
+      usage('child','child',{episode_key:'E1'}),
+      usage('base','day',{episode_key:'E2',scene_key:'S1'}),
+      usage('later','day',{episode_key:'E2',scene_key:'S2'}),
+      usage('exception','day',{episode_key:'E2',scene_key:'S1',shot_key:'SH004'},{human:true}),
+      usage('version','day',{episode_key:'E2',scene_key:'S1',shot_key:'SH005'},{version_key:'v1'}),
+      usage('segment','day',{episode_key:'E2',scene_key:'S1',shot_key:'SH006'},{segment:{key:'first'}}),
+    ]
+  } as unknown as DramaBody
+}
+test('only the current shot changes by default and exceptions survive choosing other scenes',()=>{
+  const body=drama(),entries=appearances(body,'hero')
+  const one=lookPreview(entries,pos,null,'night','')
+  assert.deepEqual(one.update.map(e=>e.target),[pos])
+  const several=lookPreview(entries,pos,['E1/S1','E2/S1','E2/S2','E2/S3'],'night','')
+  assert.deepEqual(several.update.map(e=>shotId(e.target)),['E2/S1/SH003','E2/S2/SH003','E2/S2/SH004','E2/S2/SH005','E2/S2/SH006'])
+  assert.deepEqual(several.kept.slice(-3).map(e=>e.reason),['人工指定','其他造型或版本','分段使用'])
+  assert.equal(lookPreview(entries,pos,['E2/S3'],'night','').update.length,0)
+  assert.equal(lookPreview(entries,pos,null,'day','').update.length,0)
+})
+test('a manual usage overrides inherited dress in its shot, with exact links back from cast',()=>{
+  const body=drama()
+  assert.deepEqual(shotUses(body,{...pos,shot:'SH004'}).map(u=>u.key),['exception'])
+  assert.deepEqual(shotUses(body,{...pos,episode:'E1'}).map(u=>u.state_key),['child'])
+  const rows=appearanceUses(body,body.globals[0])
+  assert.equal(rows.filter(u=>u.target.episode_key==='E2'&&u.target.scene_key==='S1'&&u.target.shot_key==='SH004').length,1)
+  assert.equal(rows.filter(u=>u.target.scene_key==='S3').length,0)
+  assert.deepEqual(rows.filter(u=>u.target.shot_key==='SH006'&&u.target.episode_key==='E2'&&u.target.scene_key==='S1').map(u=>u.state_key),
+    shotUses(body,{...pos,shot:'SH006'}).map(u=>u.state_key))
+  assert.deepEqual(rows.filter(u=>u.human).map(u=>u.target.shot_key),['SH004'])
+})
+test('same shot number alone and the wrong fixed version cannot verify a saved choice',()=>{
+  const body=drama()
+  assert.throws(()=>verifyLook(body,op))
+  const change={...op,state:'day',shots:[{...pos,shot:'SH004'}]}
+  verifyLook(body,change)
+  assert.throws(()=>verifyLook(body,{...change,version:'v1'}))
+  assert.throws(()=>verifyLook(body,{...change,shots:[{...change.shots[0],episode:'E1'}]}))
+  assert.throws(()=>verifyLook(body,{...change,shots:[...change.shots,pos]}))
+})
+test('shot look recovery uses the original field order, rejects extra and duplicate targets',()=>{
+  assert.equal(JSON.stringify(orderedLook({shots:[{shot:'SH003',scene:'S1',episode:'E2'}],version:'v',state:'night',material:'hero'})),
+    '{"material":"hero","state":"night","version":"v","shots":[{"episode":"E2","scene":"S1","shot":"SH003"}]}')
+  for(const shots of [[],[pos,pos],[{...pos,scene:''}],[{...pos,episode:'A/B'}],[{...pos,file:'x'}]])assert.throws(()=>orderedLook({...op,shots}))
+  const id='01900000-0000-7000-8000-000000000001'
+  const r={project_id:id,commit_id:id,expected_revision_id:id,changes:{set_shot_look:op}}
+  assert.deepEqual(orderedEdit(r),r)
+  assert.throws(()=>orderedEdit({...r,changes:{...r.changes,set_metadata:{name:'other'}}}))
+})
+
+test('shot handoff reads the same usage as the shoot, preserving version and review without other scenes', () => {
+  const d = drama()
+  Object.assign(d.globals[0], {
+    name:'程渡', states:[{key:'day',name:'成年常服'}, {key:'child',name:'童年'}],
+    versions:[{key:'v1',state_key:'day',label:'渡口版',review:{state:'unreviewed'}}],
+  })
+  const shot = {...pos,shot:'SH005'}
+  const text = shotLookSummary(d,shot)
+  assert.match(text,/人物 · 程渡 · 成年常服 · 渡口版 · 未审核，仅作参考/)
+  assert.doesNotMatch(text,/童年|本镜人工指定/)
+  assert.match(shotLookSummary(d,{...pos,shot:'SH004'}),/本镜人工指定/)
+  assert.match(shotLookSummary(d,{...pos,episode:'E1'}),/童年/)
+  assert.doesNotMatch(shotLookSummary(d,{...shot,scene:'S2'}),/渡口版/)
+  assert.equal(shotLookSummary(d,{...shot,scene:'S3'}),'')
+  assert.equal(shotLookSummary(d,{shot:'SH005'}),'')
+  assert.equal(shotLookSummary(d,{...pos,shot:'missing'}),'')
+})

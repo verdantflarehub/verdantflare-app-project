@@ -315,6 +315,9 @@ func decodeDramaContent(data []byte, m Manifest) (contentObject, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = checkLookScopes(usages, globals); err != nil {
+		return nil, err
+	}
 	for k, u := range usages {
 		path := "usages/" + k
 		g := globals[str(u["global_key"])]
@@ -767,6 +770,11 @@ func (s *Service) checkDramaRevision(ctx context.Context, p Principal, m Manifes
 			return e
 		}
 		if err := checkVersionHistory(prior, current, old, m); err != nil {
+			return err
+		}
+	}
+	if p.ReviewOrigin != "human_interactive" {
+		if err := protectShotLooks(prior, current); err != nil {
 			return err
 		}
 	}

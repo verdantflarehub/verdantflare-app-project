@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useHost } from '../../platform/host'
 import { ProjectReader } from '../../platform/project-reader'
 import { uploadAccessDenied,deliveryUploader,outputKinds,verifyOutput,type SavedUpload,type OutputKind } from '../../platform/delivery-import'
-const props=defineProps<{reader:ProjectReader}>()
+const props=defineProps<{reader:ProjectReader;editing?:boolean;initialEpisode?:string}>()
 const emit=defineEmits<{saved:[]}>()
 const {appSDK,dashboardHost}=useHost()
 const project=props.reader.project!
 const episodes=props.reader.content!.ai_short_drama!.episodes
-const kind=ref<OutputKind>('master'),episode=ref(''),file=ref<HTMLInputElement>()
+const kind=ref<OutputKind>(props.editing?'edit':'master'),episode=ref(props.initialEpisode||''),file=ref<HTMLInputElement>()
 const revoked=ref(false)
 const busy=ref(false),message=ref(''),draft=ref<SavedUpload>(),ready=ref(false)
 let client:ReturnType<typeof deliveryUploader>|undefined,alive=true,verification:ProjectReader|undefined
+watch(()=>props.initialEpisode,value=>{
+ if(!busy.value&&!draft.value)episode.value=value||''
+})
 function restore(){
  try {
   draft.value=client?.pending()
   if(draft.value){kind.value=draft.value.kind;episode.value=draft.value.episode_key||''}
+  else if(props.editing){episode.value=props.initialEpisode||'';if(!['edit','project'].includes(kind.value))kind.value='edit'}
   ready.value=!!client
  }catch{ready.value=false;message.value='无法读取上传记录，请保留原文件并重新打开成果页。'}
 }
@@ -73,7 +77,7 @@ onBeforeUnmount(()=>{
 </script>
 <template>
 <section class="import-output" aria-label="上传项目成果" :aria-busy="busy">
- <div v-if="!revoked" class="summary"><strong>{{draft?.filename||'上传本地成果'}}</strong>
+ <div v-if="!revoked" class="summary"><strong>{{draft?.filename||(editing?'导入剪辑表或后期工程':'上传本地成果')}}</strong>
   <small>{{(draft?.content_ref||draft?.artifact_id)?'原件已上传，继续核对项目登记。':draft?'请重新选择同一份本地原件。':'按用途归档，保留同名原件。单个文件最多 64 MiB。'}}</small>
  </div>
  <div v-if="!revoked" class="controls">
@@ -81,7 +85,7 @@ onBeforeUnmount(()=>{
    <option value="">全剧</option><option v-for="e in episodes" :key="e.key" :value="e.key">{{e.title}}</option>
   </select>
   <select aria-label="成果用途" v-model="kind" :disabled="busy||!!draft">
-   <option v-for="(label,key) in outputKinds" :key="key" :value="key">{{label}}</option>
+   <option v-for="(label,key) in (editing && !draft ? {edit:outputKinds.edit,project:outputKinds.project} : outputKinds)" :key="key" :value="key">{{label}}</option>
   </select>
   <input ref="file" hidden type="file" @change="onFile">
   <button v-if="(draft?.content_ref||draft?.artifact_id)" data-testid="resume-delivery" class="btn primary" :disabled="busy||!ready" @click="run()">继续核对</button>

@@ -1,0 +1,86 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { editingSources, editNeighbours } from '../src/platform/drama-editing.ts'
+import { dramaHref, parseDramaPath } from '../src/platform/drama-route.ts'
+import { renderer } from './vue-render.ts'
+
+const project_id = '01900000-0000-7000-8000-000000000001'
+const files = ['a','b','c','d'].map(file_id => ({
+  file_id, path:file_id+'.mp4', content_ref:{version_id:file_id+'1',store_id:'store',artifact_id:file_id},
+}))
+const shot = (key:string, file:string|null, state='unreviewed') => ({
+  key, title:'本镜'+key, selected_result_file_id:file, result_file_ids:file?[file]:['d'],
+  review:{state}, versions:[],
+})
+const episodes = [
+  {key:'E1',title:'第一集',scenes:[{key:'S',title:'早',shots:[shot('SH003','d')]}]},
+  {key:'E2',title:'第二集',scenes:[{key:'S',title:'晚',shots:[shot('SH002','a'),shot('SH003','b'),shot('SH004','c')]}]},
+]
+const task = {kind:'crew',task_id:'task',target_kind:'shot',target_key:'SH003',scene_key:'S',episode_key:'E2',
+  phase:'selected',generation:'g',input_count:0,production_revision_id:'r',input_revision_id:'r',selected_event_id:'event',
+  selected_file:{file_id:'d',version_id:'d1'}}
+test('editing preserves exact episode, scene and shot across quality and editing and direct links',()=>{
+  for (const view of ['editing','quality']) {
+    const path=dramaHref({projectId:project_id,tab:'production',view,episode:'E2',scene:'S',shot:'SH003',query:{}})
+    assert.equal(path,'/ai_short_drama/'+project_id+'/production/'+view+'/E2/S/SH003')
+    const parsed=parseDramaPath(path)!
+    assert.deepEqual([parsed.view,parsed.episode,parsed.scene,parsed.shot],[view,'E2','S','SH003'])
+  }
+  const [first,second]=editingSources(episodes,files,[],'r')
+  assert.equal(first.clips[0].file.file_id,'d')
+  const group=editNeighbours(second,'S','SH003')
+  assert.deepEqual([group.previous,group.current,group.next].map(s=>s.file.file_id),['a','b','c'])
+  assert.equal(editNeighbours(second,'missing','SH003'),undefined)
+})
+test('missing, rejected, pending or mismatched material never fills a cut or skips to a later neighbour',()=>{
+  const front=shot('SH002','a'), changed=shot('SH004','c')
+  changed.versions=[{purpose:'shot_video',review:{state:'approved'},file_refs:[{purpose:'video',file_id:'c',content_ref:{...files[2].content_ref,version_id:'old'}}]}]
+  const body=[{key:'E',scenes:[{key:'S',shots:[front,shot('SH003','b','in_review'),changed,shot('SH005','b','rejected'),shot('SH006','absent'),shot('SH007',null),shot('SH008','d')]}]}]
+  const g=editingSources(body,files,[],'r')[0]
+  assert.deepEqual(g.clips.map(x=>x.shot.key),['SH002','SH008'])
+  assert.equal(editNeighbours(g,'S','SH002').next.file,undefined)
+  assert.match(g.scenes[0].shots[2].issue,/版本/)
+})
+test('only the complete adopted task binding can supply another take, conflicts never supersede a selection',()=>{
+  const two=structuredClone(episodes)
+  two[1].scenes[0].shots[1]=shot('SH003',null)
+  const clips=row=>editingSources(two,files,[row],'r')[1].clips.map(c=>c.file.file_id)
+  assert.deepEqual(clips(task),['a','d','c'])
+  for(const patch of [{selected_event_id:''},{selected_file:{file_id:'d',version_id:'old'}},
+    {episode_key:''},{production_revision_id:'old'},{phase:'waiting_human'},{timed_out:true}])
+    assert.deepEqual(clips({...task,...patch}),['a','c'])
+  const group=editingSources(episodes,files,[task],'r')[1]
+  assert.match(group.scenes[0].shots[1].issue,/不同选用/)
+  assert.equal(group.clips.length,2)
+  const same={...task,selected_file:{file_id:'b',version_id:'b1'}}
+  assert.equal(editingSources(episodes,files,[same],'r')[1].clips.length,3)
+})
+function panel(write=false, shotKey='SH003'){
+ const project={project_id,revision_id:'r',head_revision_id:'r',can_write:write,manifest:{files}}
+ const body={episodes,deliverables:[]}
+ const reader={project,content:{ai_short_drama:body},media:async id=>'blob:'+id}
+ return {reader,body,q:k=>({episode:'E2',scene:'S',shot:shotKey})[k]||'',link:change=>dramaHref({projectId:project_id,tab:'production',query:{},...change})}
+}
+test('read-only editors can retrieve the exact source without invoking tasks or offering uploads', async t=>{
+ let reads=0
+ const ui=renderer({read:async()=>{reads++;throw Error()}})
+ const mounted=await ui.mount('components/drama/DramaEditingView.vue',panel())
+ t.after(mounted.unmount)
+ await mounted.settle()
+ assert.match(mounted.html(),/blob:b/)
+ assert.match(mounted.html(),/quality\/E2\/S\/SH003/)
+ assert.match(mounted.html(),/下载本镜原件/)
+ assert.doesNotMatch(mounted.html(),/上传项目成果|blob:d/)
+ assert.equal(reads,0)
+})
+test('a missing target or changed project never silently opens the first take', async t=>{
+ const ui=renderer({read:async()=>({project_id,head_revision_id:'different',items:[]})})
+ const missing=await ui.mount('components/drama/DramaEditingView.vue',panel(false,'unknown'))
+ t.after(missing.unmount)
+ assert.doesNotMatch(missing.html(),/下载本镜原件|blob:/)
+ const changed=await ui.mount('components/drama/DramaEditingView.vue',panel(true))
+ t.after(changed.unmount)
+ await changed.settle()
+ assert.match(changed.html(),/项目已更新/)
+ assert.doesNotMatch(changed.html(),/下载本镜原件|上传项目成果|blob:/)
+})

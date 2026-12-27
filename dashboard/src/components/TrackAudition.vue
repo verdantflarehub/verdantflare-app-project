@@ -3,11 +3,13 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { accessStatus } from '../platform/client'
 import { readerError, type ProjectReader } from '../platform/project-reader'
 import { auditionRange, resumePosition } from '../platform/audition'
+import type { MusicRange, PlayingRange } from '../platform/music-range'
 
 const props = defineProps<{
   reader: ProjectReader
   file: string
   chosen?: string
+  initial?: MusicRange
   label: (id: string) => string
 }>()
 const emit = defineEmits<{ denied: []; preview: [id: string] }>()
@@ -23,10 +25,17 @@ const comparison = computed(() =>
     ? lengths.value.get(props.file === props.chosen ? alternate.value : props.chosen)
     : undefined,
 )
-const start = ref(0),
-  end = ref(0),
+const start = ref(props.initial?.start ?? 0),
+  end = ref(props.initial?.end ?? 0),
   looping = ref(false)
 const range = computed(() => auditionRange(duration.value, comparison.value, start.value, end.value))
+const decoded = ref('')
+const selection = computed<PlayingRange | undefined>(() =>
+  decoded.value === props.file && source.value && !problem.value && duration.value > 0
+    ? { start: start.value, end: end.value, file: props.file, duration: duration.value }
+    : undefined,
+)
+defineExpose({ selection })
 let position = 0,
   playing = false
 watch(
@@ -43,7 +52,7 @@ watch(
     }
     el?.pause()
     if (id !== props.chosen) alternate.value = id
-    hint.value = problem.value = source.value = ''
+    decoded.value = hint.value = problem.value = source.value = ''
     try {
       const url = await reader.media(id, 'audio')
       if (active) source.value = url
@@ -59,6 +68,7 @@ watch(
 function loaded(event: Event) {
   const el = event.currentTarget as HTMLAudioElement
   if (el !== audio.value || !Number.isFinite(el.duration) || el.duration <= 0) return
+  decoded.value = props.file
   lengths.value.set(props.file, el.duration)
   if (!end.value) end.value = el.duration
   if (looping.value && !range.value.valid) {

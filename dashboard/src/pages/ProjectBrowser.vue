@@ -37,7 +37,7 @@ import ProjectEditDialog from '../components/ProjectEditDialog.vue'
 import ProjectLifecycleDialog from '../components/ProjectLifecycleDialog.vue'
 import { hasProjectEditRecovery } from '../platform/project-edit'
 import { dramaCharacterReturnRoute, sourceReturnCategory } from '../platform/project-source'
-import { dramaBreadcrumb, dramaBrowserTarget, dramaHref, parseDramaPath } from '../platform/drama-route.ts'
+import { continuityTargets, dramaBreadcrumb, dramaBrowserTarget, dramaHref, parseDramaPath } from '../platform/drama-route.ts'
 import CharacterAssignDramaDialog from '../components/CharacterAssignDramaDialog.vue'
 import CharacterReviewDialog from '../components/CharacterReviewDialog.vue'
 import CharacterGallery from '../components/CharacterGallery.vue'
@@ -222,17 +222,22 @@ const dramaSharedDetail = computed(() => {
   if (dramaParam('candidate')) return drama.value?.world_candidates.find(c => c.key === dramaParam('candidate'))?.name || '入库候选'
   return undefined
 })
+const continuityTitle = computed(() => {
+  const key = dramaParam('continuity')
+  if (!key || !drama.value) return undefined
+  const shots = drama.value.episodes.flatMap(episode => episode.scenes.flatMap(scene =>
+    scene.shots.map(shot => ({ key: shot.key, title: shot.title, episode, scene }))))
+  const rows = continuityTargets(shots, key, dramaParam('episode'), dramaParam('scene'))
+  return rows.length === 1 ? rows[0].title : rows.length ? '选择场次' : '连续性详情'
+})
 const dramaCrumbs = computed(() => {
   if (!drama.value || !project.value || !dramaLocation.value) return []
-  const continuityShot = dramaParam('continuity')
-    ? drama.value.episodes.flatMap(ep => ep.scenes.flatMap(sc => sc.shots)).find(sh => sh.key === dramaParam('continuity'))
-    : undefined
   return dramaBreadcrumb(dramaLocation.value, {
     work: project.value.manifest.name,
     material: dramaMaterial.value?.name,
     episode: dramaEpisode.value?.title,
     scene: dramaScene.value?.title,
-    shot: dramaShot.value?.title || continuityShot?.title,
+    shot: continuityTitle.value || dramaShot.value?.title,
     deliverable: dramaDeliverable.value?.title,
     state: dramaState.value?.name,
     setup: dramaSetup.value?.label || dramaParam('setup') || undefined,
@@ -259,7 +264,7 @@ const objectTitle = computed(() => dramaParam('file') ? fileTitle.value
   : dramaParam('material') ? dramaMaterial.value?.name || '资料详情'
   : dramaParam('shot') ? dramaShot.value?.versions.find(v => v.key === dramaParam('version'))?.label || dramaShot.value?.title || '镜头详情'
   : dramaParam('deliverable') ? dramaDeliverable.value?.title || '成果详情'
-  : dramaParam('continuity') ? drama.value?.episodes.flatMap(ep => ep.scenes.flatMap(sc => sc.shots)).find(sh => sh.key === dramaParam('continuity'))?.title || '连续性详情'
+  : dramaParam('continuity') ? continuityTitle.value
   : query('item') && activeTab.value?.key === 'cast' ? video.value?.cast.find(c => c.key === query('item'))?.name || '片中角色详情'
   : image.value?.works.find(w => w.key === query('item'))?.title || detail.value?.title)
 const dramaSubtitle = computed(() => {
@@ -458,6 +463,8 @@ watch([projectID, filter, deletedFilter], ([id], [previous]) => {
 watch(() => route.fullPath, (next, previous) => {
   catalogMessage.value=''
   const from = parseDramaPath(previous), to = parseDramaPath(next)
+  if (to?.view === 'editing' && from?.view === 'editing' && to.projectId === from.projectId &&
+      to.query.revision === from.query.revision && to.episode === from.episode) return
   // Selecting a storyboard card changes its notes in place, not the page position.
   if (to?.view === 'boards' && from?.view === 'boards' && to.shot && !to.query.version && !from.query.version &&
       to.projectId === from.projectId && to.episode === from.episode && to.scene === from.scene) return

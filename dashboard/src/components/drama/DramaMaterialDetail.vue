@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appearanceUses } from '../../platform/shot-looks'
 import MaterialSource from "../MaterialSource.vue"
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
@@ -344,18 +345,18 @@ const human = (text?: string | null) => dramaText(text, drama.value).replace(/\*
 const related = computed(() => drama.value.globals.filter(g => material.value && (material.value.input_global_keys.includes(g.key) || g.input_global_keys.includes(material.value.key))))
 const relatedLooks = computed(() => material.value?.kind === 'character' ? related.value.filter(g => g.kind === 'wardrobe') : related.value.filter(g => g.kind === material.value?.kind && g.input_global_keys.includes(material.value!.key)))
 const candidates = computed(() => drama.value.world_candidates.filter(c => material.value ? c.source.kind === 'global' && c.source.key === material.value.key : true))
-const usages = computed(() => drama.value.usages.filter(u => material.value ? u.global_key === material.value.key : false))
+const usages = computed(() => material.value ? appearanceUses(drama.value,material.value) : [])
 
 function usageLabel(u: DramaUsage) {
   const e = drama.value.episodes.find(ep => ep.key === u.target.episode_key)
   const s = e?.scenes.find(sc => sc.key === u.target.scene_key)
   const sh = s?.shots.find(shot => shot.key === u.target.shot_key)
-  return [e?.title, s?.title, sh?.title, u.segment?.label].filter(Boolean).join(' · ')
+  return [e?.title, s?.title, sh?.key, sh?.title, u.segment?.label].filter(Boolean).join(' · ')
 }
 
 function usageMaterial(u: DramaUsage) {
   const g = drama.value.globals.find(gl => gl.key === u.global_key)!
-  return [g.name, g.states.find(s => s.key === u.state_key)?.name || '状态未整理', g.versions.find(v => v.key === u.version_key)?.label || '制作版本未选定'].join(' · ')
+  return [u.human ? '本镜人工指定' : '',g.name, g.states.find(s => s.key === u.state_key)?.name || '状态未整理', g.versions.find(v => v.key === u.version_key)?.label || '制作版本未选定'].filter(Boolean).join(' · ')
 }
 
 function fileGallery(groupId: string, fileIds: string[], index: number, prefix: string): MediaGallery {
