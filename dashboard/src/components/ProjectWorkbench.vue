@@ -148,7 +148,7 @@ function stageLink({ tab, view, episode, scene, shot }: Record<string, string | 
 const menu = computed(() =>
   projectMenus(category.value).filter((m) =>
     drama.value
-      ? ['wardrobe', 'prop', 'sound', 'music', 'continuity'].includes(m.key)
+      ? ['location', 'wardrobe', 'prop', 'sound', 'music', 'continuity'].includes(m.key)
       : !['desk', 'references', 'files', 'runs'].includes(m.key),
   ),
 )
@@ -778,18 +778,19 @@ function exportText() {
         >
       </div>
       <template v-if="drama">
-        <div class="tiles">
+        <div class="tiles story-links">
           <RouterLink class="box stage" :to="link('script')">剧本正文 <span>›</span></RouterLink>
           <RouterLink class="box stage" :to="link('character')">
             人物 · {{ drama.globals.filter(g => g.kind === 'character').length }} <span>›</span>
           </RouterLink>
-          <RouterLink class="box stage" :to="link('location')">
-            场景 · {{ drama.globals.filter(g => g.kind === 'location').length }} <span>›</span>
+          <RouterLink class="box stage" :to="link('production', { view: 'boards' })">
+            整场分镜 · {{ drama.episodes.reduce((n, e) => n + e.scenes.length, 0) }} 场 <span>›</span>
           </RouterLink>
         </div>
         <nav class="row" aria-label="拍摄资料">
-          <RouterLink v-for="m in menu"
-            :key="m.key" :to="link(m.key)">{{ m.label }}</RouterLink>
+          <RouterLink v-for="m in menu" :key="m.key" :to="link(m.key)">
+            {{ m.label }}<template v-if="m.key === 'location'"> · {{ drama.globals.filter(g => g.kind === 'location').length }}</template>
+          </RouterLink>
         </nav>
         <ProductionBoard
           :single="singleFilm(form, drama.episodes)"
@@ -1335,5 +1336,13 @@ textarea {
   .preview {
     min-height: 120px;
   }
+}
+.tiles.story-links {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  gap: 10px;
+}
+.story-links .stage {
+  padding: 16px 12px;
+  gap: 4px;
 }
 </style>

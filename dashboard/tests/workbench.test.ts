@@ -522,6 +522,9 @@ test('drama panorama offers the actual storyboard, character and stage progress 
   for (const path of ['/production/boards','/production','/production/quality','/production/editing','/delivery'])
     assert.ok(html.includes('href="' + path + '"'), path)
   assert.match(html, /分镜设计/)
+  assert.match(html, /href="\/location"/)
+  assert.match(html, /整场分镜/)
+  assert.equal(html.match(/href="\/production\/boards"/g)?.length, 2)
   assert.doesNotMatch(html, /分集进度/)
 })
 
@@ -621,4 +624,25 @@ test('director plan shows the existing roles and leaves dispatch and saving to t
   assert.deepEqual(calls, ['catalog', 'plan'])
   for (const name of ['舞蹈总导演', '分镜与关键帧设计专员', '运镜设计专员', '单镜制作专员', '尚未派发']) assert.ok(view.html().includes(name), name)
   assert.doesNotMatch(view.html(), /crew-shot/)
+})
+
+test('a pending model catalog cannot report no models or offer submission', async (t) => {
+  const catalog = Promise.withResolvers()
+  const ui = renderer({ capability: () => catalog.promise })
+  const props = {
+    project: { project_id: id(1), revision_id: id(2), manifest: { category: 'creative_video', files: [] } },
+    medium: 'video', object: 'draft/clip', fields: {}, disabled: false,
+  }
+  const view = await ui.mount('components/WorkbenchGeneration.vue', props)
+  t.after(() => view.unmount())
+  assert.match(view.html(), /正在读取可用模型/)
+  assert.doesNotMatch(view.html(), /当前没有匹配|data-testid="generate"/)
+  catalog.resolve([])
+  await view.settle()
+  assert.match(view.html(), /当前没有匹配/)
+  assert.doesNotMatch(view.html(), /正在读取可用模型|data-testid="generate"/)
+  const other = await ui.mount('components/WorkbenchGeneration.vue', { ...props, object: 'SH003' })
+  t.after(() => other.unmount())
+  assert.match(other.html(), /当前镜头不能直接生成/)
+  assert.doesNotMatch(other.html(), /正在读取可用模型|data-testid="generate"/)
 })

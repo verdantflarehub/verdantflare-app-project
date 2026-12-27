@@ -65,6 +65,7 @@ const choices = computed(() =>
 const option = computed(() => choices.value[selected.value])
 const message = ref(''),
   busy = ref(false),
+  loading = ref(true),
   unavailable = ref(false),
   result = ref<Receipt>()
 let active = true
@@ -115,8 +116,13 @@ const invalid = computed(() => {
     return '请检查视频时长。'
   return ''
 })
+// The Studio host accepts direct video submissions only for workbench drafts.
+const direct = computed(() => !video.value || /^(main|draft\/[a-z0-9_-]+)$/.test(props.object))
 const ready = computed(
   () =>
+    direct.value &&
+    !loading.value &&
+    !unavailable.value &&
     !props.disabled &&
     !busy.value &&
     !invalid.value &&
@@ -179,6 +185,7 @@ function call(args: Record<string, unknown>) {
   )
 }
 async function load() {
+  loading.value = true
   unavailable.value = false
   try {
     const raw = await call({ action: 'catalog' })
@@ -198,6 +205,8 @@ async function load() {
     else throw Error()
   } catch {
     unavailable.value = true
+  } finally {
+    loading.value = false
   }
 }
 onMounted(() => {
@@ -234,7 +243,7 @@ onMounted(() => {
   } catch {
     message.value = '无法读取上次生成记录。'
   }
-  void load()
+  if (direct.value) void load()
 })
 function useOutput(artifactId: string, sha256: string) {
   if (!result.value?.taskId || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
@@ -376,7 +385,9 @@ async function run(submit: boolean) {
 </script>
 <template>
   <div class="generate">
-    <div v-if="unavailable">
+    <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
+    <small v-else-if="loading" role="status">正在读取可用模型…</small>
+    <div v-else-if="unavailable">
       当前未获生成权限或服务不可用。<button class="btn" @click="load">重新检查</button>
     </div>
     <template v-else-if="music && musicBounds">
@@ -414,7 +425,7 @@ async function run(submit: boolean) {
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
     <small v-if="invalid">{{ invalid }}</small>
     <button
-      v-if="!unavailable && !outstanding"
+      v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
       class="btn primary"
       :disabled="!ready"
       data-testid="generate"
