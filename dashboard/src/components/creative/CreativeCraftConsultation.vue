@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { accessStatus } from '../../platform/client'
 import { callTool } from '../../platform/mcp'
 import { readerError, type ProjectReader } from '../../platform/project-reader'
 
@@ -15,7 +16,12 @@ type OpinionPage = { items: TaskEvent[]; next_cursor?: string }
 const props = defineProps<{ reader: ProjectReader; shotKey: string }>()
 const tasks = ref<Task[]>([]), loading = ref(false), loadError = ref('')
 const question = ref(''), copyMessage = ref('')
-const histories = ref<Record<string, TaskEvent[]>>({}), historyLoading = ref(''), historyError = ref('')
+const history = ref<{ task: Task; events: TaskEvent[] }>()
+const historyLoading = ref(''), historyError = ref('')
+// Reassignment can change the shot while retaining the same task ID.
+function currentAdvice(task: Task) {
+  return task.generation && task.opinion?.generation === task.generation ? task.opinion : undefined
+}
 let request = 0, historyRequest = 0
 const project = computed(() => props.reader.project)
 const shotTasks = computed(() => tasks.value.filter(task => task.target_kind === 'shot' && task.target_key === props.shotKey))
@@ -30,7 +36,7 @@ const prompt = computed(() => {
 async function load() {
   const current = ++request
   historyRequest++
-  tasks.value = []; histories.value = {}; loading.value = true; loadError.value = ''; historyError.value = ''; historyLoading.value = ''
+  tasks.value = []; history.value = undefined; loading.value = true; loadError.value = ''; historyError.value = ''; historyLoading.value = ''
   if (!props.reader.project?.can_write) { loading.value = false; return }
   try {
     const all: Task[] = [], seen = new Set<string>()
@@ -55,7 +61,7 @@ async function load() {
 
 async function loadHistory(task: Task) {
   const current = request, historyCurrent = ++historyRequest
-  historyLoading.value = task.task_id; historyError.value = ''
+  historyLoading.value = task.task_id; historyError.value = ''; history.value = undefined
   try {
     const events: TaskEvent[] = [], seen = new Set<string>()
     let cursor = ''
@@ -66,15 +72,21 @@ async function loadHistory(task: Task) {
       if (current !== request || historyCurrent !== historyRequest) return
       if (!Array.isArray(page.items) || page.items.length > 100 || typeof page.next_cursor !== 'string' && page.next_cursor != null) throw new Error('历轮意见格式不正确。')
       for (const event of page.items) {
-        if (!event || typeof event.event_id !== 'string' || typeof event.note !== 'string' || seen.has(event.event_id)) throw new Error('历轮意见分页重复。')
+        if (!event || typeof event.event_id !== 'string' || typeof event.note !== 'string' || !event.generation || !Number.isFinite(Date.parse(event.created_at)) || seen.has(event.event_id)) throw new Error('历轮意见分页重复。')
         seen.add(event.event_id); events.push(event)
       }
       if (page.next_cursor && (page.next_cursor === cursor || !page.items.length)) throw new Error('历轮意见分页没有继续。')
       cursor = page.next_cursor || ''
     } while (cursor)
-    histories.value = { ...histories.value, [task.task_id]: events }
-  } catch (cause) { if (current === request && historyCurrent === historyRequest) historyError.value = readerError(cause) }
-  finally { if (current === request && historyCurrent === historyRequest) historyLoading.value = '' }
+    events.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    history.value = { task, events }
+  } catch (cause) {
+    if (current !== request || historyCurrent !== historyRequest) return
+    if (accessStatus(cause)) {
+      tasks.value = []
+      loadError.value = readerError(cause)
+    } else historyError.value = readerError(cause)
+  } finally { if (current === request && historyCurrent === historyRequest) historyLoading.value = '' }
 }
 
 function fallbackCopy(text: string): boolean {
@@ -94,7 +106,7 @@ async function copyPrompt() {
   catch { copyMessage.value = fallbackCopy(prompt.value) ? '已复制。请粘贴到已连接 VF 的导演助手。' : '复制失败，请选中下方文本手动复制。' }
 }
 
-watch(() => [props.reader.projectID, props.reader.project?.revision_id, props.shotKey], () => { question.value = ''; copyMessage.value = ''; void load() }, { immediate: true })
+watch(() => [props.reader.projectID, props.reader.project?.revision_id, props.reader.project?.can_write, props.shotKey], () => { question.value = ''; copyMessage.value = ''; void load() }, { immediate: true })
 onBeforeUnmount(() => { request++; historyRequest++ })
 </script>
 
@@ -111,24 +123,30 @@ onBeforeUnmount(() => { request++; historyRequest++ })
     </template>
     <p v-else class="muted">当前项目为只读，工艺咨询由项目编辑者发起。</p>
 
-    <div class="craft-history">
+    <div v-if="project?.can_write" class="craft-history">
       <div class="craft-heading"><h3>本镜意见</h3><button type="button" class="craft-button secondary" :disabled="loading" @click="load">刷新</button></div>
       <p v-if="loading" role="status">正在读取咨询记录…</p>
       <p v-else-if="loadError" role="alert">{{ loadError }}</p>
       <p v-else-if="!shotTasks.length" class="muted">这个镜头还没有绑定的工艺意见。</p>
       <article v-for="task in shotTasks" :key="task.task_id" class="craft-opinion">
-        <strong>{{ phaseName[task.phase] || task.phase }} · {{ task.opinion ? '已有专家意见' : '等待专家意见' }}</strong>
+        <strong>{{ phaseName[task.phase] || task.phase }} · {{ currentAdvice(task) ? '已有专家意见' : '等待专家意见' }}</strong>
         <p>{{ task.brief }}</p>
         <small>输入修订 {{ task.input_revision_id }} · 任务 {{ task.task_id }}</small>
-        <blockquote v-if="task.opinion">{{ task.opinion.note }}</blockquote>
-        <p v-if="task.opinion && task.opinion.generation !== task.generation" class="muted">此意见来自较早轮次，请核对当前输入后再采纳。</p>
-        <button v-if="task.opinion" type="button" class="craft-button secondary" :disabled="historyLoading === task.task_id" @click="loadHistory(task)">查看历轮意见</button>
-        <div v-if="histories[task.task_id]" class="craft-older">
-          <p v-for="event in histories[task.task_id]" :key="event.event_id"><small>{{ event.created_at }} · {{ event.generation === task.generation ? '当前轮次' : '历史轮次' }}</small><br>{{ event.note }}</p>
-        </div>
+        <blockquote v-if="currentAdvice(task)">{{ currentAdvice(task)?.note }}</blockquote>
+        <button type="button" class="craft-button secondary" :data-testid="'history-' + task.task_id" :disabled="historyLoading === task.task_id" @click="loadHistory(task)">查看历轮意见</button>
       </article>
       <p v-if="historyError" role="alert">{{ historyError }}</p>
-      <details v-if="unboundTasks.length"><summary>查看未绑定镜头的项目咨询（{{ unboundTasks.length }}）</summary><p v-for="task in unboundTasks" :key="task.task_id">{{ task.brief }}<br><small>{{ task.opinion?.note || '等待专家意见' }}</small></p></details>
+      <section v-if="history" class="craft-older" aria-label="委托历史">
+        <h3>委托历史 · {{ history.task.brief }}</h3>
+        <small class="muted">其他轮次可能对应不同镜头，请按原委托核对。</small>
+        <p v-if="!history.events.length">这份委托还没有意见。</p>
+        <p v-for="event in history.events" :key="event.event_id">
+          <small>{{ event.created_at }} · {{ event.generation === history.task.generation ? '当前轮次' : '其他轮次' }}</small><br>{{ event.note }}
+        </p>
+      </section>
+      <details v-if="unboundTasks.length"><summary>查看未绑定镜头的项目咨询（{{ unboundTasks.length }}）</summary><p v-for="task in unboundTasks" :key="task.task_id">{{ task.brief }}<br><small>{{ currentAdvice(task)?.note || '等待专家意见' }}</small><br>
+        <button type="button" class="craft-button secondary" :data-testid="'history-' + task.task_id" :disabled="historyLoading === task.task_id" @click="loadHistory(task)">查看历轮意见</button>
+      </p></details>
     </div>
   </section>
 </template>

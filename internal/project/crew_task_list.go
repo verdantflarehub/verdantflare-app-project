@@ -118,6 +118,20 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 		 WHERE event.organization_id=task.organization_id AND event.project_id=task.project_id
 		   AND event.task_id=task.task_id AND event.action='submit'
 		   AND event.payload->'submission'->>'kind'='opinion'
+		   -- A reassignment may reuse the task ID for a different shot.
+		   -- Earlier advice only belongs to this summary if its dispatch
+		   -- explicitly identifies the same target, including episode and scene.
+		   AND (event.generation::text=task.state->>'generation' OR (NOT $6::boolean AND EXISTS (
+		     SELECT 1 FROM studio.project_crew_events original
+		     WHERE original.organization_id=event.organization_id AND original.project_id=event.project_id
+		       AND original.task_id=event.task_id AND original.generation=event.generation
+		       AND original.action IN ('dispatch','reassign')
+		       AND original.payload#>>'{assignment,kind}'='craft'
+		       AND original.payload#>>'{assignment,target_kind}' IS NOT DISTINCT FROM task.state#>>'{assignment,target_kind}'
+		       AND original.payload#>>'{assignment,target_key}' IS NOT DISTINCT FROM task.state#>>'{assignment,target_key}'
+		       AND original.payload#>>'{assignment,episode_key}' IS NOT DISTINCT FROM task.state#>>'{assignment,episode_key}'
+		       AND original.payload#>>'{assignment,scene_key}' IS NOT DISTINCT FROM task.state#>>'{assignment,scene_key}'
+		   )))
 		 ORDER BY event.created_at DESC,event.event_id DESC LIMIT 1
 		) last_opinion ON true
 		WHERE task.organization_id=$1 AND task.project_id=$2
