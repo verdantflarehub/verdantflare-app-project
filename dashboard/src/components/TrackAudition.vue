@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { accessStatus } from '../platform/client'
 import { readerError, type ProjectReader } from '../platform/project-reader'
 import { auditionRange, resumePosition } from '../platform/audition'
@@ -9,6 +9,7 @@ const props = defineProps<{
   reader: ProjectReader
   file: string
   chosen?: string
+  track?: string
   initial?: MusicRange
   label: (id: string) => string
 }>()
@@ -36,7 +37,24 @@ const selection = computed<PlayingRange | undefined>(() =>
     : undefined,
 )
 defineExpose({ selection })
-let position = 0,
+// The project browser owns these seconds. A new session or another fixed file starts fresh.
+const positions = inject<Map<string, number> | undefined>('auditionPositions', undefined)
+const bookmark = computed(() => {
+  const project = props.reader.project
+  if (!project || !props.track || !props.chosen || props.file !== props.chosen) return
+  const file = project.manifest.files.find(item => item.file_id === props.chosen)
+  if (!file) return
+  const ref = file.content_ref
+  return JSON.stringify([project.project_id, props.track, file.file_id, ref.store_id, ref.artifact_id, ref.version_id])
+})
+function remember(el: HTMLAudioElement) {
+  const key = bookmark.value
+  if (!positions || !key || decoded.value !== props.file || el !== audio.value || problem.value) return
+  positions.delete(key)
+  if (!el.ended && Number.isFinite(el.currentTime) && el.currentTime > 0) positions.set(key, el.currentTime)
+  if (positions.size > 80) positions.delete(positions.keys().next().value!)
+}
+let position = (bookmark.value && positions?.get(bookmark.value)) || 0,
   playing = false
 watch(
   () => [props.reader, props.file] as const,
@@ -91,7 +109,9 @@ function play(el: HTMLAudioElement) {
 onBeforeUnmount(() => audio.value?.pause())
 function repeat(event: Event) {
   const el = event.currentTarget as HTMLAudioElement
-  if (el !== audio.value || !looping.value || !range.value.valid || el.seeking) return
+  if (el !== audio.value || el.seeking) return
+  remember(el)
+  if (!looping.value || !range.value.valid) return
   const ended = el.ended
   if (ended || el.currentTime >= range.value.stop || el.currentTime < start.value) {
     el.currentTime = start.value
@@ -133,6 +153,7 @@ function toggleLoop() {
         preload="metadata"
         :aria-label="label(file)"
         @loadedmetadata="loaded"
+        @seeked="repeat"
         @timeupdate="repeat"
         @ended="repeat"
         @error="problem = '无法播放此版本，请检查原件。'"

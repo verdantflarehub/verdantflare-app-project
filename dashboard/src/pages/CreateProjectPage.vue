@@ -8,7 +8,7 @@ import { projectTarget } from '../platform/route-links'
 
 import MVSourcePicker from '../components/MVSourcePicker.vue'
 import type { SourceWork } from '../platform/project-content'
-const props = defineProps<{ sourceWork?:SourceWork; modal?: boolean; initialCategory?: string; returnToCaller?: boolean }>()
+const props = defineProps<{ sourceWork?:SourceWork; sourceLabel?:string; sourceUnavailable?:boolean; modal?: boolean; initialCategory?: string; returnToCaller?: boolean }>()
 const emit = defineEmits<{ close: []; created: [result: CreateResult]; busy: [busy: boolean] }>()
 const route = useRoute()
 const legacyVideo=props.returnToCaller && props.initialCategory==='video'
@@ -22,9 +22,16 @@ function defaultFormat(category:string) {
   return options.find(f=>f===route.query.format) || options[0]
 }
 const productionFormat=ref<ProductionFormat|undefined>(defaultFormat(initialCategory))
+const songHandoff = computed(() => !!props.sourceWork && category.value === 'creative_video')
 const useSong = ref(false), pickedSong = shallowRef<SourceWork>()
 const canPickSong = computed(()=> !props.sourceWork && category.value==='creative_video' && productionFormat.value==='mv')
 const source = computed(()=>props.sourceWork || (canPickSong.value && useSong.value ? pickedSong.value : undefined))
+// Capture the source when the form opens. Parent renders can recreate the same reference.
+const initialSource = props.sourceWork && { ...props.sourceWork }
+const sourceChanged = computed(() => !!initialSource && (
+  props.sourceUnavailable || initialSource.project_id !== props.sourceWork?.project_id ||
+  initialSource.revision_id !== props.sourceWork?.revision_id || initialSource.object !== props.sourceWork?.object
+))
 const missingSong = computed(()=>canPickSong.value && useSong.value && !source.value)
 const formatFields=()=>({...productionFormat.value?{production_format:productionFormat.value}:{},...source.value?{source_work:source.value}:{}})
 function clearSong(){useSong.value=false; pickedSong.value=undefined}
@@ -53,7 +60,7 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
   finally { if (alive && revision === generation) { sync(); busy.value = false } }
 }
 function create() {
-  if (missingSong.value || category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
+  if (sourceChanged.value || missingSong.value || category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
   void task(async c => {
     const original=destination.value
     // The parent can recreate the source prop while showing the busy state.
@@ -61,7 +68,7 @@ function create() {
     await refreshDestinations()
     if (!current(c) || hidden.value || !permitted.value || original!==destination.value || missingSong.value) return
     const latest = source.value
-    if (chosen?.project_id !== latest?.project_id || chosen?.revision_id !== latest?.revision_id || chosen?.object !== latest?.object) {
+    if (sourceChanged.value || chosen?.project_id !== latest?.project_id || chosen?.revision_id !== latest?.revision_id || chosen?.object !== latest?.object) {
       error.value = '制作来源已变化，请核对后重新创建。'
       return
     }
@@ -108,7 +115,8 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
 
 <template>
   <main :class="modal ? 'create-form' : 'main'">
-    <header class="heading"><div class="heading-left"><div class="eyebrow">PROJECTS</div><h1>新建项目</h1><p>填写名称与类型，开始创作。</p></div><RouterLink v-if="!modal" class="btn" :to="{ path: '/projects', query: { category: initialCategory } }">返回项目管理</RouterLink></header>
+    <header v-if="songHandoff && !pending" class="heading"><div class="heading-left"><h1>制作 MV</h1></div></header>
+    <header v-else class="heading"><div class="heading-left"><div class="eyebrow">PROJECTS</div><h1>新建项目</h1><p>填写名称与类型，开始创作。</p></div><RouterLink v-if="!modal" class="btn" :to="{ path: '/projects', query: { category: initialCategory } }">返回项目管理</RouterLink></header>
     <p v-if="error" class="state error" role="alert">{{ error }}</p>
     <p v-if="busy" class="state" role="status">正在确认创建结果…</p>
     <section v-if="pending" class="panel">
@@ -125,8 +133,10 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
     </section>
     <p v-else-if="returnToCaller && initialCategory === 'character'" role="status">没有待恢复的角色关联。</p>
     <form v-else-if="client" data-testid="submit-project" class="panel" @submit.prevent="create">
-      <h2>项目信息</h2>
-      <p v-if="sourceWork">将固定引用本次选择的{{category==='creative_video'?'音频':'剧本定稿'}}，后续修改原作不会更换来源。</p>
+      <h2 v-if="!songHandoff">项目信息</h2>
+      <p v-if="sourceChanged" role="alert">制作来源已变化或暂不可用，请关闭后重新核对。</p>
+      <p v-else-if="sourceWork && sourceLabel">本片音源为「{{ sourceLabel }}」。后续改选不会更换本片音源。</p>
+      <p v-else-if="sourceWork">将固定引用本次选择的{{category==='creative_video'?'音频':'剧本定稿'}}，后续修改原作不会更换来源。</p>
       <label v-if="destinations.length">项目归属
         <select :value="destination" data-testid="creation-destination" :disabled="busy || checking || hidden"
           @change="selectDestination(($event.target as HTMLSelectElement).value)">
@@ -139,8 +149,8 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
         <button type="button" class="btn" data-testid="check-destinations" :disabled="busy || hidden" @click="refreshDestinations">重新读取</button>
       </p>
       <label>项目名称<input data-testid="project-name" v-model="name" :disabled="busy || hidden" required placeholder="填写项目名称"><span class="hint">最多 256 个字符</span></label>
-      <label>项目分类<select data-testid="create-category" v-model="category" required :disabled="busy || hidden || returnToCaller || !!sourceWork"><option v-if="!returnToCaller" value="" disabled>请选择作品类型</option><option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
-      <label v-if="formatsFor(category).length">作品形式<select v-model="productionFormat" data-testid="production-format" :disabled="busy || hidden || (!!sourceWork&&category==='creative_video')"><option v-for="key in formatsFor(category)" :key="key" :value="key">{{ formats[key] }}</option></select></label>
+      <label v-if="!songHandoff">项目分类<select data-testid="create-category" v-model="category" required :disabled="busy || hidden || returnToCaller || !!sourceWork"><option v-if="!returnToCaller" value="" disabled>请选择作品类型</option><option v-for="item in choices" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+      <label v-if="!songHandoff && formatsFor(category).length">作品形式<select v-model="productionFormat" data-testid="production-format" :disabled="busy || hidden"><option v-for="key in formatsFor(category)" :key="key" :value="key">{{ formats[key] }}</option></select></label>
       <template v-if="canPickSong">
         <label>本片音源<select v-model="useSong" data-testid="mv-source-mode" :disabled="busy || hidden">
           <option :value="false">在工作台导入本片音频</option>
@@ -151,7 +161,7 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
       <details v-if="!modal"><summary>初始审核文档</summary><label>入口文档路径<input v-model="entryPath" :disabled="busy || hidden" required placeholder="review.md"><span class="hint">使用项目内的相对路径，以 .md 或 .txt 结尾。</span></label>
       <label>入口文档内容<textarea ref="editor" v-model="entryText" :disabled="busy || hidden" rows="8" spellcheck="false" /></label>
       <p class="hint" :class="{ error: bodyBytes > createBodyLimit }">保存大小 {{ (bodyBytes / 1024).toFixed(1) }} / 1024 KiB<span v-if="bodyBytes > createBodyLimit">，请缩短入口内容。</span></p></details>
-      <button class="btn primary" type="submit" :disabled="missingSong || busy || hidden || !permitted || !category || !name.trim() || !entryPath.trim() || bodyBytes > createBodyLimit">创建项目</button>
+      <button class="btn primary" type="submit" :disabled="sourceChanged || missingSong || busy || hidden || !permitted || !category || !name.trim() || !entryPath.trim() || bodyBytes > createBodyLimit">创建项目</button>
     </form>
   </main>
 </template>
@@ -159,6 +169,8 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
 <style scoped>
 .eyebrow { font-size: 11px; letter-spacing: 2px; color: var(--accent); }
 .panel { padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--shell-panel); margin-bottom: 20px; min-width: 0; }
+form.panel > button[type="submit"] { margin-top: 18px; }
+form.panel > p { overflow-wrap: anywhere; }
 h2 { font-size: 17px; margin-bottom: 18px; }dl { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 10px 16px; }dt,.hint { color: var(--muted); }dd,pre { overflow-wrap: anywhere; }.hint { margin: 12px 0; }
 label { display: grid; gap: 8px; color: var(--muted); margin-top: 16px; }label .hint { margin: 0; font-size: 12px; }select,input,textarea { width: 100%; color: var(--ink); border: 1px solid var(--line); background: var(--subtle); border-radius: 7px; padding: 9px 12px; }select,input { max-width: 680px; }textarea { overflow: hidden; resize: none; }select:focus-visible,textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }.state { padding: 16px; margin-bottom: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); }.error { color: var(--danger); }details { margin-top: 20px; }summary { cursor: pointer; color: var(--muted); }pre { margin-top: 12px; white-space: pre-wrap; }

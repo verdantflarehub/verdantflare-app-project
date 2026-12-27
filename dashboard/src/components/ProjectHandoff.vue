@@ -18,6 +18,8 @@ const props = defineProps<{
   object: string
   fields: Record<string, WorkField>
   disabled: boolean
+  previewFile?: string
+  audioLabel?: string
 }>()
 const emit = defineEmits<{ record: [ops: WorkbenchChange[]] }>()
 const script = computed(() => props.project.manifest.category === 'script')
@@ -25,8 +27,10 @@ const target = computed(() => (script.value ? 'ai_short_drama' : 'creative_video
 const source = computed(
   () => props.project.manifest.extensions?.['studio.source_work'] as SourceWork | undefined,
 )
+const audio = computed(() => selectedAudio(props.project, props.fields))
+const previewingOther = computed(() => !!audio.value && !!props.previewFile && props.previewFile !== audio.value.file_id)
 const ready = computed(() =>
-  script.value ? finalized(props.fields) : !!selectedAudio(props.project, props.fields),
+  script.value ? finalized(props.fields) : !!audio.value && !previewingOther.value,
 )
 const dialog = ref<HTMLDialogElement>(),
   creating = ref(false),
@@ -99,6 +103,7 @@ const retry = ref(0)
 watch(
   [
     () => props.project.project_id,
+    () => props.project.revision_id,
     () => props.object,
     () => props.fields.final?.version,
     () => props.fields.prompt?.version,
@@ -305,6 +310,7 @@ function close() {
         :to="{ path: '/projects', query: { category: target, project: item.project_id, tab: 'desk' } }"
         >打开{{ script ? '影视剧' : ' MV' }} · {{ item.name }}</RouterLink
       >
+      <span v-if="previewingOther" role="status">正在预览其他版本。制作 MV 前请回到已选版，或先选用当前版本。</span>
       <span v-if="versionUnknown && !alreadyProduced"
         >关联定稿暂时无法核对。<button class="btn" @click="retry++">重试</button></span
       >
@@ -340,6 +346,8 @@ function close() {
         v-if="creating"
         modal
         :initial-category="target"
+        :source-label="audio ? audioLabel || [fields.title?.value || project.manifest.name, audio.path].join(' · ') : undefined"
+        :source-unavailable="!ready || disabled"
         :source-work="{ project_id: project.project_id, revision_id: project.revision_id, object }"
         @busy="busy = $event"
         @close="close"

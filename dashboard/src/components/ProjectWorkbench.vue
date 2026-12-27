@@ -1017,6 +1017,8 @@ function exportText() {
       "
       :project="project"
       :object="current.key"
+      :preview-file="visibleMedia"
+      :audio-label="category === 'music' && chosenFile ? [current.name, fileLabel(chosenFile.file_id)].join(' · ') : undefined"
       :fields="fields"
       :disabled="!writer || busy || dirty || conflict || generating || recovery"
       @record="save($event)"
@@ -1221,6 +1223,7 @@ function exportText() {
               <h3 v-else-if="pictures && second">{{ current.name }}</h3>
               <TrackAudition
                 ref="trackPlayer"
+                :track="current.key"
                 :initial="storedRange"
                 v-if="audition && visibleMedia"
                 :key="[project.project_id, project.revision_id, current.key].join('/')"

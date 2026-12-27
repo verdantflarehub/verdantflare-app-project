@@ -96,6 +96,8 @@ const catalogMessage=ref('')
 function catalogChanged(message=''){catalogMessage.value=message;reloadProject()}
 function reloadProject() { clearGalleryCache(); if (projectID.value) void loadProject(); else void loadList() }
 provide('reloadProject', reloadProject)
+const auditionPositions = new Map<string, number>()
+provide('auditionPositions', auditionPositions)
 function savedEdit() { closeEdit(); reloadProject() }
 function editCurrent(mode: 'rename' | 'cover' | 'extension') { if (project.value) void editProject({ project_id: project.value.project_id, head_revision_id: project.value.revision_id, name: project.value.manifest.name, category: project.value.manifest.category }, mode) }
 const lifecycleDialog = ref<InstanceType<typeof ProjectLifecycleDialog>>()
@@ -446,7 +448,7 @@ async function loadProject() {
     const pinnedCategory = dramaLocation.value?.projectId ? next.project!.manifest.category === 'ai_short_drama' : query('category') === next.project!.manifest.category
     const hasLegacyRevision = Boolean(query('revision') || dramaLocation.value?.query.revision)
     if (!pinnedCategory || hasLegacyRevision) await router.replace(link({ revision: undefined, category: next.project!.manifest.category }))
-  } catch (cause) { if (alive && current === request) { if (accessStatus(cause)) forgetDraft(); next.dispose(); reader.value = null; error.value = readerError(cause) } }
+  } catch (cause) { if (alive && current === request) { if (accessStatus(cause)) { forgetDraft(); auditionPositions.clear() }; next.dispose(); reader.value = null; error.value = readerError(cause) } }
   finally { if (alive && current === request) { loading.value = false; void restoreScroll() } }
 }
 function logout() {
@@ -455,7 +457,7 @@ function logout() {
   signedOut = true; request++; listRequest++; reader.value?.dispose(); reader.value = null
   closeEdit(); items.value = []; listReady.value = false; loading.value = false; listLoading.value = false
   catalogMessage.value=''
-  positions.clear(); listViews.clear(); businessViews.clear(); clearGalleryCache()
+  auditionPositions.clear(); positions.clear(); listViews.clear(); businessViews.clear(); clearGalleryCache()
   try { sessionStorage.removeItem(scrollStorageKey); sessionStorage.removeItem(viewsKey); sessionStorage.removeItem(viewsKey + ':last'); sessionStorage.removeItem(businessViewsKey) } catch { /* Storage can be disabled. */ }
   error.value = '当前会话已退出，请登录后刷新。'; listError.value = error.value
 }

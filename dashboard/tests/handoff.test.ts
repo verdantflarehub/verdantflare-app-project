@@ -367,3 +367,49 @@ for (const kind of ['script', 'music'] as const) {
     })
   })
 }
+
+test('previewing a different mix keeps existing MVs reachable but cannot silently create one from the old mix', async (t) => {
+  const project = song()
+  project.head_revision_id = project.revision_id
+  project.can_write = true
+  const other = { file_id: id(14), path: 'mix/demo.wav', content_ref: { ...file.content_ref, version_id: id(15) } }
+  project.manifest.files.push(other)
+  const { ui, sent } = host(t, () => ({ items: [{
+    category: 'creative_video', production_format: 'mv', name: '舞台版',
+    project_id: id(50), head_revision_id: id(51), source_work: ref,
+  }] }))
+  const reader = { project, media: async () => 'blob:audio' }
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { reader, page: 'desk', focus: ref.object, link: () => '/projects' }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  assert.match(view.html(), /再制作一个 MV/)
+  await view.fill('preview-version', other.file_id)
+  assert.match(view.html(), /打开 MV · 舞台版/)
+  assert.doesNotMatch(view.html(), /begin-handoff/)
+  assert.match(view.html(), /回到已选版/)
+  await view.fill('preview-version', '')
+  await view.click('begin-handoff')
+  const dialog = view.html().split('<dialog').at(-1)
+  assert.match(dialog, /第二首.*master.wav/)
+  assert.doesNotMatch(dialog, /create-category|production-format|mv-source-mode/)
+  assert.match(dialog, /制作 MV/)
+  assert.equal(sent.length, 0)
+})
+
+test('an open MV form cannot retarget to a changed source revision before submission', async (t) => {
+  const { shallowReactive } = await import('vue')
+  const project = shallowReactive(song())
+  const { ui, sent } = host(t, () => ({ items: [] }))
+  const view = await ui.mount('components/ProjectHandoff.vue',
+    { project, object: ref.object, fields: project.manifest.extensions['studio.workbench'][ref.object], disabled: false },
+    '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  await view.click('begin-handoff')
+  await view.fill('project-name', '试看片')
+  project.revision_id = id(32)
+  await view.settle()
+  await view.submit('submit-project')
+  assert.match(view.html(), /来源已变化/)
+  assert.match(view.html(), /type="submit" disabled/)
+  assert.equal(sent.length, 0)
+})
