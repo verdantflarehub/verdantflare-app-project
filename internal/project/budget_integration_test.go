@@ -222,7 +222,6 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 		"delete":              {"project_id": pid, "expected_revision_id": rev, "expected_lifecycle_version": 1},
 		"restore":             {"project_id": pid, "expected_revision_id": rev, "expected_lifecycle_version": 1},
 		"lifecycle_status":    {"project_id": pid, "change_id": newID()},
-		"thumbnail":           {"project_id": pid, "revision_id": rev, "file_id": newID(), "edge": 320},
 		"review_open":         {"target_locator": locator},
 		"review_append":       {"target_locator": locator, "expected_target_hash": strings.Repeat("a", 64), "expected_record_id": nil, "action": "comment", "scope": scope, "body": "PRIVATE", "expected_revision_id": rev},
 		"review_status":       {"project_id": pid, "commit_id": newID()},

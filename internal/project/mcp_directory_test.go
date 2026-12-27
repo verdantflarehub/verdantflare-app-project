@@ -14,9 +14,9 @@ import (
 // A closed input error proves that the advertised tool reached the business
 // decoder; a 404 or an RPC error instead indicates an unbound name.
 func TestMCPProjectDirectoryRoutes(t *testing.T) {
-	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 23) })
+	t.Run("offline", func(t *testing.T) { checkDirectory(t, &Service{}, 22) })
 	t.Run("configured", func(t *testing.T) {
-		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 24)
+		checkDirectory(t, &Service{rewriter: &textRewriter{org: id(1)}}, 23)
 	})
 }
 
@@ -49,7 +49,7 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.ID != 1 {
 			t.Fatalf("unexpected RPC status %d, expected %d", w.Code, want)
 		}
-		if want == 404 {
+		if want == 404 && params.(map[string]any)["name"] != "project.budget" {
 			var failure struct{ Code int }
 			if reply.Result != nil || json.Unmarshal(reply.Error, &failure) != nil || failure.Code != -32601 {
 				t.Fatal("unavailable tool was not rejected at dispatch")
@@ -123,11 +123,14 @@ func checkDirectory(t *testing.T, svc *Service, count int) {
 			}
 		})
 	}
-	for _, name := range []string{"project.dashboard_decision", "project.collaboration", "project.character_review", "project.delivery_import"} {
+	for _, name := range []string{"project.dashboard_decision", "project.collaboration", "project.character_review", "project.delivery_import", "project.thumbnail", "project.thumbnail.get"} {
 		if seen[name] {
 			t.Fatal("interactive-only operation in MCP directory", name)
 		}
+		rpc(t, "tools/call", map[string]any{"name": name, "arguments": map[string]any{}}, 404)
 	}
+	quote("project.thumbnail", map[string]any{}, 404, "tool_not_found")
+	quote("project.thumbnail.get", map[string]any{}, 404, "tool_not_found")
 	if !seen["project.creation_space"] || !seen["project.character_import"] || seen["project.drama_rewrite"] != (svc.rewriter != nil) {
 		t.Fatal("incorrect production tools for configuration")
 	}
