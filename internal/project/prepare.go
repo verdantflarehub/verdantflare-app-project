@@ -140,7 +140,7 @@ func changedWithInlineLimit(previous Manifest, r CommitRequest, inlineLimit int)
 		}
 	} else {
 		c := r.Changes
-		if c.Workbench != nil {
+		if c.Workbench != nil || c.CreativeExport != nil {
 			return preparePlan{}, ErrInvalid
 		}
 		if c.Metadata != nil {

@@ -7,6 +7,7 @@ import { useRoute } from 'vue-router'
 import ProjectMedia from '../ProjectMedia.vue'
 import CreativeVideoEditor from './CreativeVideoEditor.vue'
 import CreativePlanningEditor from './CreativePlanningEditor.vue'
+import CreativeExport from './CreativeExport.vue'
 import CreativeCutPlayer from './CreativeCutPlayer.vue'
 import CreativeEditEditor from './CreativeEditEditor.vue'
 import CreativeDeliveryEditor from './CreativeDeliveryEditor.vue'
@@ -82,6 +83,7 @@ const emit = defineEmits<{ saved: [revision: string] }>()
 
     <template v-else-if="tab === 'edit'">
       <button v-if="selectedEdit" class="btn" @click="replay=true">回放{{editTitle(selectedEdit.key)}}</button>
+      <CreativeExport v-if="selectedEdit" :key="reader.project!.revision_id" :reader="reader" :edit="selectedEdit" :title="editTitle(selectedEdit.key)" @saved="emit('saved', $event)" />
       <CreativeCutPlayer v-if="replay && selectedEdit" :key="selectedEdit.key" :reader="reader" :edit-key="selectedEdit.key" @close="replay=false" @denied="replay=false" />
       <details v-if="writable"><summary>编辑剪辑方案</summary><CreativeEditEditor :reader="reader" @saved="emit('saved', $event)" /></details>
       <div v-if="!work.edits.length" class="empty">尚未登记剪辑版本。</div><div v-else class="columns"><section><h2>剪辑方案</h2><div v-for="(edit,index) in work.edits" :key="edit.key" class="line"><RouterLink :to="link({ edit: edit.key })">方案 {{index+1}}</RouterLink><span>{{ edit.items.length }} 个片段 · {{ stateLabel(edit.state) }}</span></div></section><section v-if="selectedEdit"><h2>{{ editTitle(selectedEdit.key) }} · 时间线</h2><p v-if="selectedEdit.parent_key" class="muted">基于 {{ editTitle(selectedEdit.parent_key) }}</p><p v-if="selectedEdit.music_source?.kind === 'project_file'" class="muted">音乐来自固定项目版本</p><MaterialSource v-else-if="selectedEdit.music_source?.kind === 'world_asset'" :direct="selectedEdit.music_source" label="配乐" /><div v-for="item in selectedEdit.items" :key="`${item.take_key}:${item.timeline_in_frame}`" class="line"><span>{{ takeTitle(item.take_key) }}</span><span>{{ item.timeline_in_frame }} → {{ item.timeline_in_frame + item.source_out_frame - item.source_in_frame }} 帧</span></div><ProjectMedia v-if="selectedEdit.project_file_id" :reader="reader" :file-id="selectedEdit.project_file_id" kind="file" label="剪辑工程" /></section></div>

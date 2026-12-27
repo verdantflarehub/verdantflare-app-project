@@ -165,6 +165,16 @@
           "additionalProperties": false,
           "required": [],
           "properties": {
+            "creative_export": {
+              "description": "Submit alone to export a saved creative_video edit to a new MP4 candidate. Uses the pinned takes, not current substitutes. Use commit_id to find the resulting variant and package. No approval or delivery.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["edit_key", "aspect"],
+              "properties": {
+                "edit_key": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,96}$" },
+                "aspect": { "enum": ["original", "landscape", "portrait", "square"] }
+              }
+            },
             "workbench": {
               "description": "Submit alone. Read manifest.extensions[studio.workbench][object][field] first. draft initializes an unset field only. suggest requires base=field.version, reason and impact. A human decides in Studio. Repeated alternatives already pending or declined on that field version are ignored. reference and selected use project file IDs. mv/soundtrack is read-only here and reserved for the MV audio import in Studio. No formal shoot or selection is authorized here.",
               "type": "array", "minItems": 1, "maxItems": 128,

@@ -157,3 +157,25 @@ test('image projects retain identity and expose works, materials and shared mana
   const item = { project_id: id(1), head_revision_id: id(2), category: 'image', name: '静水' }
   assert.deepEqual(await collectProjects('image', async args => { assert.equal(args.category, 'image'); return { items: [item] } }, () => true), [item])
 })
+
+test('a lost creative export recovers independently without another render or an ordinary edit', async () => {
+  const f = fixture()
+  const editor = createProjectEditor(f.sdk, f.storage, id(10), 'export')
+  const changes = { creative_export: { edit_key: 'cut-1', aspect: 'portrait' as const } }
+  await assert.rejects(editor.begin(id(11), { ...changes, set_metadata: { name: 'unrelated' } }))
+  await assert.rejects(editor.begin(id(11), { creative_export: { ...changes.creative_export, edit_key: '../source' } }))
+  await editor.begin(id(11), changes)
+  const original = editor.pending()!
+  await assert.rejects(editor.submit())
+  editor.dispose()
+  const ordinary = createProjectEditor(f.sdk, f.storage, id(10))
+  assert.equal(ordinary.pending(), undefined)
+  await assert.rejects(ordinary.begin(id(11), changes))
+  ordinary.dispose()
+  const resume = createProjectEditor(f.sdk, f.storage, id(10), 'export')
+  assert.deepEqual(resume.pending(), original)
+  assert.equal((await resume.status()).revision, id(12))
+  assert.deepEqual(f.calls.map(x => x.path), ['/api/v1/project/edit', '/api/v1/project/commit_status'])
+  await resume.clearTerminal()
+  resume.dispose()
+})

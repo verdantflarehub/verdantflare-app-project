@@ -330,18 +330,20 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
       ),
     ),
   )
-  c?.creative_video?.shots.forEach((t) =>
+  c?.creative_video?.shots.forEach((t) => {
+    const key = 'shot/' + t.key
+    const original = /^source-([1-9][0-9]*)$/.exec(t.key)
     add(
-      'shot/' + t.key,
-      t.key,
+      key,
+      w[key]?.title?.value || (original ? '原片镜头 ' + original[1] : t.key),
       null,
       [
         t.storyboard_file_id,
         ...(c.creative_video?.takes.filter((k) => k.shot_key === t.key).map((k) => k.file_id) || []),
       ],
       { shot: t.key },
-    ),
-  )
+    )
+  })
   c?.video?.storyboards.forEach((t) =>
     add('board/' + t.key, t.title, t.prompt, [t.image_file_id, ...t.result_file_ids], { item: t.key }),
   )

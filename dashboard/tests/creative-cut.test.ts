@@ -192,3 +192,13 @@ test('only human imports pinned to a current video version are originals, ordina
     [id(4)],
   )
 })
+test('original shots keep stable identifiers, prefer human titles and are not named like normal shots', () => {
+  const p = fixture()
+  const content = parseProjectContent(JSON.stringify(first(p).doc), p)
+  const board = workbench(p)
+  const shot = workObjects(content, board, '镜头')[0]
+  assert.equal(shot.key, 'shot/source-1')
+  assert.equal(shot.name, '原片镜头 1')
+  board[shot.key] = { title: { value: '窗边的灯', version: id(50), human: true } }
+  assert.equal(workObjects(content, board, '镜头')[0].name, '窗边的灯')
+})

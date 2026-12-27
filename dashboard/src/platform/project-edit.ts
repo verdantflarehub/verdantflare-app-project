@@ -7,7 +7,10 @@ import { parseProjectContent, type ProjectOpen } from './project-content.ts'
 
 import { orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workbench.ts'
 
+export const exportAspects = { original:'原画幅', landscape:'横版 16:9', portrait:'竖版 9:16', square:'方形 1:1' } as const
+export type ExportAspect = keyof typeof exportAspects
 export interface EditChanges {
+  creative_export?: { edit_key: string; aspect: ExportAspect }
   workbench?: WorkbenchChange[]
   set_score_source?: { key: string; project_id: string; revision_id: string; song_key: string }
   set_drama_text?: DramaTextEdit
@@ -33,8 +36,15 @@ export function hasProjectEditRecovery(context: Readonly<Context>, storage: Reco
 /** Match Go CommitRequest / Changes field order and escaping for exact recovery. */
 export function orderedEdit(request: EditRequest): EditRequest {
   const c = request.changes
-  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_score_source'].includes(k))) fail('保存请求不完整。')
+  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['creative_export', 'workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_score_source'].includes(k))) fail('保存请求不完整。')
   const changes: EditChanges = {}
+  if ('creative_export' in c) {
+    const op = c.creative_export
+    if (!op || Object.keys(c).length !== 1 || Object.keys(op).sort().join(',') !== 'aspect,edit_key' ||
+        typeof op.edit_key !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(op.edit_key) ||
+        typeof op.aspect !== 'string' || !Object.hasOwn(exportAspects, op.aspect)) return fail('请核对剪辑和输出画幅。')
+    changes.creative_export = { edit_key: op.edit_key, aspect: op.aspect }
+  }
   if ('workbench' in c) {
     if (Object.keys(c).length!==1 || !c.workbench) return fail('工作台不能与其他修改同时提交。')
     changes.workbench = orderWorkbench(c.workbench)
@@ -69,7 +79,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
       return { document_type: d.document_type, file_id: d.file_id }
     })
   }
-  if (!changes.workbench && !changes.set_score_source && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
+  if (!changes.creative_export && !changes.workbench && !changes.set_score_source && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
   const result = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes }
   if (new TextEncoder().encode(JSON.stringify(result)).length > 1024 * 1024) fail('修改超过单次保存大小，请缩短内容。')
   return result
@@ -92,6 +102,17 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
   if (request.changes.workbench) {
     if (project.parent_revision_id!==request.expected_revision_id) fail('项目修订已改变。')
     verifyWorkbench(project, request.changes.workbench, request.commit_id)
+  }
+  const output = request.changes.creative_export
+  if (output) {
+    const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
+    if (!doc || project.parent_revision_id !== request.expected_revision_id) return fail('导出依据的修订不一致。')
+    const film = parseProjectContent((await document(doc.file_id)).text, project).creative_video
+    const pack = film?.packages.find(v => v.key === request.commit_id && v.edit_key === output.edit_key && v.variant_key === request.commit_id)
+    const variant = film?.delivery_variants.find(v => v.key === request.commit_id && v.edit_key === output.edit_key)
+    const file = project.manifest.files.find(f => f.file_id === pack?.media_file_id)
+    if (!variant || pack?.state !== 'candidate' || !file || file.role !== 'video' ||
+        file.path !== 'Production/Edits/' + request.commit_id + '/' + output.aspect + '.mp4') fail('成片与原剪辑或画幅不匹配。')
   }
   const edit = request.changes.set_drama_text
   const source = request.changes.set_score_source
@@ -136,10 +157,10 @@ export function albumLimitRejection(data: unknown): string | undefined {
   if (typeof path !== 'string' || !/(^|[/.])extensions([/.[]|$)/.test(path) || typeof reason !== 'string' || !reason.trim() || reason.length > 512) return
   return reason
 }
-export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, projectID: string) {
+export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, projectID: string, scope: 'edit' | 'export' = 'edit') {
   const context = sdk.context.get(), initial = identity(context)
   if (context.appId !== 'project' || !validID(projectID)) fail('项目地址无效。')
-  const key = recoveryKey(context, projectID)
+  const key = recoveryKey(context, projectID) + (scope === 'export' ? ':export' : '')
   let disposed = false, hidden = false, working = false, state: EditState = 'unknown'
   const controllers = new Set<AbortController>()
   function live() { if (disposed || identity(sdk.context.get()) !== initial) fail('会话已变化，请重新打开项目。原保存记录已保留。') }
@@ -150,6 +171,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (raw.length > 1024 * 1024 + 4096) fail('原保存记录过大。')
       const record = JSON.parse(raw) as EditRecord
       if (!record || Object.keys(record).sort().join(',') !== 'request,requestHash' || !/^[0-9a-f]{64}$/.test(record.requestHash) || record.request.project_id !== projectID) fail('原保存记录不完整。')
+      if (!!record.request.changes.creative_export !== (scope === 'export')) fail('原操作与当前页面不匹配。')
       orderedEdit(record.request)
       return record
     } catch { return fail('无法读取原保存记录，请保留记录并检查本机存储。') }
@@ -176,7 +198,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
         if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' &&
-            (record?.request.changes.workbench || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
+            (record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
           const error = new Error('未查到原提交，可使用相同的提交编号重试。')
           error.name = 'EditNotReceived'
           throw error
@@ -196,6 +218,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
     } finally { controllers.delete(controller) }
   }
   async function begin(revision: string, changes: EditChanges, explicitCommitId?: string) {
+    if (!!changes.creative_export !== (scope === 'export')) fail('请从剪辑页生成成片。')
     live(); if (record || read() || working || hidden) fail('请先确认原保存结果。')
     working = true
     try {

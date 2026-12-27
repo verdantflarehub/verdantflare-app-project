@@ -292,6 +292,9 @@ func (s *Service) createProject(ctx context.Context, p Principal, r CreateReques
 	return s.resume(ctx, p, id, r.CommitID)
 }
 func (s *Service) Commit(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
+	if r.Changes != nil && r.Changes.CreativeExport != nil {
+		return s.commitWithPreparation(ctx, p, r, false, prepareExport)
+	}
 	if r.Changes != nil && r.Changes.Workbench != nil {
 		return s.commitWithPreparation(ctx, p, r, false, prepareWorkbench(false))
 	}
@@ -376,7 +379,7 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 		if err != nil {
 			return Result{}, err
 		}
-		if r.Changes != nil && r.Changes.Workbench != nil && previous.Category == "creative_video" {
+		if r.Changes != nil && (r.Changes.Workbench != nil || r.Changes.CreativeExport != nil) && previous.Category == "creative_video" {
 			phase, e := productionPhase(ctx, tx, p.OrganizationID, r.ProjectID, r.ExpectedRevisionID)
 			if e != nil {
 				return Result{}, e
@@ -515,6 +518,12 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 	}
 	if head != c.Expected {
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
+	}
+	if e = s.executeExport(ctx, p, &c); e != nil {
+		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
+			return s.terminal(ctx, p, c, "failed", e)
+		}
+		return Result{}, e
 	}
 	if e = s.executeFilmCut(ctx, p, &c); e != nil {
 		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {

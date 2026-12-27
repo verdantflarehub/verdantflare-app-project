@@ -83,6 +83,7 @@ type FileUpdate struct {
 	MIME    string      `json:"mime,omitempty"`
 }
 type Changes struct {
+	CreativeExport  *CreativeExport    `json:"creative_export,omitempty"`
 	Workbench       *[]WorkbenchChange `json:"workbench,omitempty"`
 	Metadata        *MetadataChange    `json:"set_metadata,omitempty"`
 	UpsertFiles     *[]FileUpdate      `json:"upsert_files,omitempty"`
@@ -246,6 +247,7 @@ type WorldReceipt struct {
 	Result  *WorldResult `json:"result,omitempty"`
 }
 type preparePlan struct {
+	Export          *exportPlan             `json:"creative_export,omitempty"`
 	FilmRehearsal   string                  `json:"film_rehearsal,omitempty"`
 	Film            *filmState              `json:"film,omitempty"`
 	DirectorTrace   *directorBatch          `json:"director_trace,omitempty"`
