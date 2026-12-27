@@ -54,6 +54,20 @@ export function shootingList(film: CreativeVideoContent) {
   return [...keys].flatMap(k => shots.get(k) || [])
 }
 
+export function takeTitles(film: CreativeVideoContent) {
+  const order = new Map(shootingList(film).map((s, i) => [s.key, i + 1]))
+  const counts = new Map<string, number>()
+  const titles = new Map<string, string>()
+  for (const take of film.takes) {
+    const shot = order.get(take.shot_key)
+    if (!shot) continue
+    const clip = (counts.get(take.shot_key) || 0) + 1
+    counts.set(take.shot_key, clip)
+    titles.set(take.key, '第 ' + shot + ' 镜 · 素材 ' + clip)
+  }
+  return titles
+}
+
 // An episode can reuse shot numbers. A creative film can reuse a shot across sequences.
 export function firstShotChanges(board: Workbench, scope: string[], object: string, first: boolean, proposal?: Proposal) {
   if (!scope.includes(object)) throw Error('请核对首拍范围。')

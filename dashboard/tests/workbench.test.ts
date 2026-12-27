@@ -336,6 +336,7 @@ test('suspended workbench restores the same unsaved retake, requires review on c
 
 test('panorama links the exact production shot and refuses ambiguous, stale and unscoped tasks', async (t) => {
   const project = {
+    can_write: true,
     project_id: id(1),
     revision_id: id(2),
     head_revision_id: id(2),
@@ -952,4 +953,77 @@ test('overlong director input keeps the saved brief available for handoff only',
   assert.match(view.html(), /240/)
   assert.match(view.html(), /复制委托/)
   assert.doesNotMatch(view.html(), /保存本次安排|核对应用中心/)
+})
+
+function creativeProgress(can_write = true) {
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write,
+    manifest: { category: 'creative_video', files: [{ file_id: id(6), content_ref: { version_id: id(7) } }] },
+  }
+  return {
+    project,
+    content: { creative_video: { shots: [{ key: 'same' }] } },
+    link: (tab, where) => '/' + tab + '/' + where.shot,
+  }
+}
+const workRow = {
+  task_id: 'active', kind: 'crew', phase: 'working', generation: 'now',
+  input_revision_id: id(2), production_revision_id: id(2), input_count: 0,
+  target_kind: 'shot', target_key: 'same', brief: '灯光',
+}
+const workPage = (items) => ({ project_id: id(1), head_revision_id: id(2), items })
+
+test('creative progress requires current crew binding or scoped craft advice and fixed inputs', async () => {
+  const craft = { ...workRow, kind: 'craft', production_revision_id: undefined, task_id: 'advice' }
+  const inputs = { ...craft, input_count: 1, input_files: [{ file_id: id(6), version_id: id(7) }] }
+  const page = workPage([
+    { ...workRow, opinion: { generation: 'old', note: '旧意见' } },
+    { ...inputs, opinion: { generation: 'now', note: '当前意见' } },
+    { ...workRow, task_id: 'other', scene_key: 's1' },
+    { ...workRow, task_id: 'expired', production_revision_id: undefined },
+    { ...craft, task_id: 'episode', episode_key: 'ep1' },
+    { ...craft, task_id: 'missing', input_count: 1 },
+    { ...inputs, task_id: 'changed', input_files: [{ file_id: id(6), version_id: id(8) }] },
+  ])
+  const view = await renderer({ read: async () => page }).mount('components/ProjectCrewProgress.vue', creativeProgress())
+  try {
+    assert.equal(view.html().match(/href="\/shots\/same"/g)?.length, 2)
+    assert.match(view.html(), /当前意见/)
+    assert.doesNotMatch(view.html(), /旧意见/)
+  } finally { view.unmount() }
+})
+
+test('read-only panorama never requests protected task lists', async () => {
+  let calls = 0
+  const ui = renderer({ read: async () => { calls++; return workPage([workRow]) } })
+  const view = await ui.mount('components/ProjectCrewProgress.vue', creativeProgress(false))
+  try {
+    ui.lifecycle('hidden')
+    ui.lifecycle('active')
+    await view.settle()
+    assert.equal(calls, 0)
+    assert.doesNotMatch(view.html(), /导演分工|灯光/)
+  } finally { view.unmount() }
+})
+
+test('creative progress ignores late reads from before a suspension and reloads on return', async () => {
+  let calls = 0, finish
+  const ui = renderer({ read: async () => {
+    if (++calls === 1) return new Promise(resolve => { finish = resolve })
+    return workPage([{ ...workRow, brief: '新进度' }])
+  } })
+  const view = await ui.mount('components/ProjectCrewProgress.vue', creativeProgress())
+  try {
+    ui.lifecycle('hidden')
+    ui.lifecycle('active')
+    await view.settle()
+    finish(workPage([workRow]))
+    await view.settle()
+    assert.equal(calls, 2)
+    assert.match(view.html(), /新进度/)
+    assert.doesNotMatch(view.html(), /灯光/)
+    ui.lifecycle('hidden')
+    await view.settle()
+    assert.doesNotMatch(view.html(), /新进度/)
+  } finally { view.unmount() }
 })

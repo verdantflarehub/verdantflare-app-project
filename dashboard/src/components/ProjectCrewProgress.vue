@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
+import { useProductionWatch } from '../platform/production-watch'
 import { callTool } from '../platform/mcp'
 import { accessStatus } from '../platform/client'
 import {
@@ -30,6 +31,8 @@ const bound = ref(false)
 const rows = ref<WorkItem[]>([]),
   message = ref(''),
   retry = ref(0)
+// Only refresh on return or explicit retry. The watcher below owns the initial read.
+const paused = useProductionWatch(() => {}, () => {}, false)
 // Never infer a shot from a title or take an ambiguous same-numbered shot in another episode.
 const destinations = computed(() => {
   const targets = new Map<string, RouteLocationRaw>()
@@ -49,13 +52,16 @@ const destinations = computed(() => {
       targets.set(row.task_id, props.link(target.tab, position))
     }
   } else {
+    const versions = new Map(props.project.manifest.files.map(file => [file.file_id, file.content_ref.version_id]))
     for (const row of rows.value) {
       const shot = row.target_key
       if (
         row.target_kind !== 'shot' ||
-        !shot ||
+        !shot || row.episode_key || row.scene_key ||
         row.input_revision_id !== revision ||
-        (row.production_revision_id && row.production_revision_id !== revision)
+        (row.kind === 'crew' ? row.production_revision_id !== revision : !!row.production_revision_id) ||
+        (row.input_files?.length ?? 0) !== row.input_count ||
+        row.input_files?.some(file => !file?.version_id || versions.get(file.file_id) !== file.version_id)
       )
         continue
       if (props.content?.creative_video?.shots.some((s) => s.key === shot))
@@ -67,7 +73,7 @@ const destinations = computed(() => {
   return targets
 })
 watch(
-  [() => props.project, retry],
+  [() => props.project, () => props.project.can_write, () => props.project.revision_id, () => props.project.head_revision_id, paused, retry],
   async (_, __, cleanup) => {
     let active = true
     cleanup(() => {
@@ -77,7 +83,7 @@ watch(
     rows.value = []
     bound.value = false
     message.value = ''
-    if (head !== revision) return
+    if (paused.value || !props.project.can_write || head !== revision) return
     try {
       let scoped = false
       const tasks = await readProduction(
@@ -109,7 +115,7 @@ watch(
           : '暂时无法读取岗位任务。'
     }
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 </script>
 <template>
@@ -128,7 +134,7 @@ watch(
         <small>{{ [row.episode_key, row.scene_key, row.target_key].filter(Boolean).join(' / ') }}</small>
         <p>{{ row.brief }}</p>
         <p v-if="row.progress">{{ row.progress }}</p>
-        <p v-if="row.opinion?.note">意见　{{ row.opinion.note }}</p>
+        <p v-if="row.generation && row.opinion?.generation === row.generation && row.opinion.note">意见　{{ row.opinion.note }}</p>
         <p v-if="row.last_revision_note">返修　{{ row.last_revision_note }}</p>
       </div>
       <small>{{

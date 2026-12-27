@@ -352,3 +352,157 @@ test('edit status identifies plans by order without requiring a typed internal k
     view.unmount()
   }
 })
+
+function reorderedFilm() {
+  const reader = deliveryFixture()
+  const prepared: string[] = []
+  const film = reader.content.creative_video
+  Object.assign(film, {
+    concepts: [{ key: 'secret-concept', status: 'selected', file_id: null }],
+    selected_concept_key: 'secret-concept',
+    shots: [
+      { key: 'a', planned_frames: 30, take_keys: ['ta'] },
+      { key: 'b', planned_frames: 60, take_keys: ['tb'] },
+    ],
+    sequences: [{ key: 'start', shot_keys: ['b', 'a'] }],
+    takes: [
+      { key: 'ta', shot_key: 'a', status: 'candidate', file_id: null, run_ref: null },
+      { key: 'tb', shot_key: 'b', status: 'candidate', file_id: null, run_ref: null, input_file_ids: [id(3)] },
+    ],
+  })
+  reader.project.manifest.files.push({ ...media(10, 'domain'), path: 'project-content.json' })
+  return {
+    ...reader,
+    prepared,
+    projectID: reader.project.project_id,
+    prepareShot: (key: string) => prepared.push(key),
+    document: async () => ({
+      text: JSON.stringify({ schema_version: 1, kind: 'project-content', category: 'creative_video', creative_video: film }),
+    }),
+  }
+}
+
+const filmPage = 'components/creative/CreativeVideoProject.vue'
+test('shooting and quality reject missing, empty and repeated shot addresses', async () => {
+  for (const tab of ['shots', 'quality']) {
+    const reader = reorderedFilm()
+    const view = await renderer().mount(filmPage, { reader, tab })
+    try {
+      for (const query of ['shot=gone', 'shot=', 'shot', 'shot=a&shot=b']) {
+        await view.navigate('/projects?' + query)
+        assert.match(view.html(), /请重新选择镜头/)
+        assert.match(view.html(), /shot=b/)
+        assert.doesNotMatch(view.html(), /新增镜头素材|尚无分镜画面|工艺咨询/)
+        assert.equal(reader.prepared.at(-1), '')
+      }
+      await view.navigate('/projects?shot=a')
+      assert.match(view.html(), /尚无分镜画面/)
+    } finally {
+      view.unmount()
+    }
+  }
+})
+
+test('invalid cut links do not replay, export or edit the first plan', async () => {
+  const view = await renderer().mount(filmPage, { reader: reorderedFilm(), tab: 'edit' })
+  try {
+    for (const query of ['edit=gone', 'edit=', 'edit', 'edit=cut-a&edit=cut-b']) {
+      await view.navigate('/projects?' + query)
+      assert.match(view.html(), /请重新选择剪辑方案/)
+      assert.match(view.html(), /edit=cut-b/)
+      assert.doesNotMatch(view.html(), /回放方案|导出|编辑剪辑方案|时间线/)
+    }
+    await view.navigate('/projects?edit=cut-b')
+    assert.match(view.html(), /回放方案 2/)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('cut picker numbers shots in shooting order and counts unselected takes', async () => {
+  const reader = reorderedFilm()
+  Object.assign(reader.content.creative_video, {
+    takes: [...reader.content.creative_video.takes, { key: 'b2', shot_key: 'b', status: 'selected', file_id: id(5) }],
+  })
+  const view = await renderer().mount('components/creative/CreativeEditEditor.vue', { reader })
+  try {
+    assert.match(view.html(), /第 1 镜 · 素材 2/)
+  } finally {
+    view.unmount()
+  }
+})
+
+function planningHarness(t: import('node:test').TestContext) {
+  const storage = new Map<string, string>()
+  const doc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  t.after(() => doc ? Object.defineProperty(globalThis, 'document', doc) : Reflect.deleteProperty(globalThis, 'document'))
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    } },
+  })
+  t.after(() => old ? Object.defineProperty(globalThis, 'window', old) : Reflect.deleteProperty(globalThis, 'window'))
+  const writes: any[] = []
+  const ui = renderer({ request: async (args: any) => {
+    if (args.path === '/api/v1/project/edit') writes.push(args.body)
+    throw Error('offline')
+  } })
+  return { ui, storage, writes }
+}
+
+test('plans, groups and shots are added without typing internal keys or replacing existing records', async (t) => {
+  const { ui, writes } = planningHarness(t)
+  const reader = reorderedFilm()
+  const view = await ui.mount('components/creative/CreativePlanningEditor.vue', { reader, view: 'story' })
+  try {
+    assert.doesNotMatch(view.html().replace(/<[^>]*>/g, ''), /方案键|序列键|镜头键|secret-concept|selected/)
+    await view.fill('shot-group', 'start')
+    await view.click('add-shot')
+    assert.equal(writes.length, 1)
+    const film = JSON.parse(writes[0].changes.upsert_files[0].text).creative_video
+    assert.deepEqual(film.sequences, [{ key: 'start', shot_keys: ['b', 'a', film.shots[2].key] }])
+    assert.equal(film.shots[2].planned_frames, 75)
+    assert.match(film.shots[2].key, /^SH[0-9]+$/)
+    assert.deepEqual(film.concepts, reader.content.creative_video.concepts)
+  } finally { view.unmount() }
+})
+
+test('switching shots keeps independent drafts and writes only the displayed shot on disconnect', async (t) => {
+  const { ui, writes, storage } = planningHarness(t)
+  const reader = reorderedFilm()
+  const run = { service_id: 'video', run_id: id(19) }
+  Object.assign(reader.project.manifest, { run_refs: [run] })
+  const view = await ui.mount(filmPage, { reader, tab: 'shots' })
+  try {
+    assert.equal(reader.prepared.at(-1), 'b')
+    assert.match(view.html(), /第 1 镜 · 素材 1 媒体文件/)
+    assert.doesNotMatch(view.html().replace(/<[^>]*>/g, ''), /候选键|candidate|01900000-/)
+    await view.fill('take-file', id(5))
+    await view.fill('take-run', 'video:' + id(19))
+    await view.navigate('/projects?shot=a')
+    assert.match(view.html(), /第 2 镜 · 素材 1 媒体文件/)
+    assert.doesNotMatch(view.html(), /第 1 镜 · 素材 1 媒体文件/)
+    await view.fill('take-file', id(4))
+    await view.navigate('/projects?shot=b')
+    await view.click('add-take')
+    assert.equal(writes.length, 1)
+    const film = JSON.parse(writes[0].changes.upsert_files[0].text).creative_video
+    const key = film.takes.at(-1).key
+    assert.match(key, /^[0-9a-f-]{36}$/)
+    assert.deepEqual(film.takes.at(-1), {
+      key, shot_key: 'b', status: 'candidate', file_id: id(5), run_ref: run,
+    })
+    assert.deepEqual(film.takes[1].input_file_ids, [id(3)])
+    assert.deepEqual(film.shots.map((s: any) => s.take_keys), [['ta'], ['tb', key]])
+    assert.deepEqual(film.sequences[0].shot_keys, ['b', 'a'])
+    assert.match(view.html(), /恢复原提交/)
+    assert.equal(JSON.parse([...storage.values()][0]).request.commit_id, writes[0].commit_id)
+  } finally {
+    view.unmount()
+  }
+})

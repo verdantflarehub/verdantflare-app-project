@@ -2,11 +2,11 @@
 import ObjectTextEdit from "../ObjectTextEdit.vue"
 import UnassignedSources from "../UnassignedSources.vue"
 import MaterialSource from "../MaterialSource.vue"
-import { computed, ref, watchEffect } from 'vue'
+import { computed, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import ShotOrder from '../ShotOrder.vue'
 import { workbench } from '../../platform/workbench'
-import { shootingList } from '../../platform/shot-order'
+import { shootingList, takeTitles } from '../../platform/shot-order'
 import ProjectMedia from '../ProjectMedia.vue'
 import CreativeVideoEditor from './CreativeVideoEditor.vue'
 import CreativePlanningEditor from './CreativePlanningEditor.vue'
@@ -21,17 +21,24 @@ import type { ProjectReader } from '../../platform/project-reader'
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
 const route = useRoute()
 const work = computed(() => props.reader.content!.creative_video!)
-const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
+function selection<T extends { key: string }>(key: string, rows: T[]) {
+  const value = route.query[key]
+  if (value === undefined) return rows[0]
+  return typeof value === 'string' && value ? rows.find(row => row.key === value) : undefined
+}
+const revision = computed(() => props.reader.project!.project_id + '/' + props.reader.project!.revision_id)
 const link = (change: Record<string, string | undefined>) => ({ path: route.path, query: { ...route.query, ...change } })
-watchEffect(() => {
-  props.reader.prepareShot(props.tab === 'shots' ? query('shot') : '')
-})
 const arranging = ref<{sequence:string;shot:string}>()
 const replay = ref(false)
-const selectedEdit = computed(() => work.value.edits.find(e => e.key === query('edit')) || work.value.edits[0])
+const selectedEdit = computed(() => selection('edit', work.value.edits))
 const shots = computed(()=>shootingList(work.value))
+const titles = computed(() => takeTitles(work.value))
 const notes = computed(()=>workbench(props.reader.project!))
-const selectedShot = computed(() => shots.value.find(s => s.key === query('shot')) || shots.value[0])
+const selectedShot = computed(() => selection('shot', shots.value))
+watchEffect(() => {
+  props.reader.prepareShot(props.tab === 'shots' ? selectedShot.value?.key || '' : '')
+})
+watch([revision, selectedEdit, () => props.tab], () => { replay.value = false })
 const row = computed(()=>notes.value['shot/'+selectedShot.value?.key])
 const byKey = computed(()=>new Map(shots.value.map(s=>[s.key,s])))
 const labels = computed(() => briefLabels(props.reader.project?.manifest.extensions?.['studio.production_format']))
@@ -42,12 +49,6 @@ const stateLabel=(key?:string|null)=>states[key||'']||'待确认'
 function editTitle(key?:string|null){
   const i=work.value.edits.findIndex(e=>e.key===key)
   return i<0?'待选剪辑':'方案 '+(i+1)
-}
-function takeTitle(key:string){
-  const t=work.value.takes.find(t=>t.key===key)
-  const i=shots.value.findIndex(s=>s.key===t?.shot_key)
-  if(!t||i<0)return '待核对素材'
-  return '第 '+(i+1)+' 镜 · 素材 '+(1+work.value.takes.filter(v=>v.shot_key===t.shot_key).indexOf(t))
 }
 const label = (value: string | null | undefined) => value || '未填写'
 const emit = defineEmits<{ saved: [revision: string] }>()
@@ -96,16 +97,18 @@ const emit = defineEmits<{ saved: [revision: string] }>()
     </template>
 
     <template v-else-if="tab === 'shots' || tab === 'quality'">
-      <details v-if="writable && tab!=='quality'"><summary>新增镜头素材</summary><CreativePlanningEditor :reader="reader" view="shots" @saved="emit('saved', $event)" /></details>
-      <div v-if="!work.shots.length" class="empty">尚未登记镜头。</div><div v-else class="columns"><section><h2>{{ tab==='quality'?'质检与选用':'拍摄进度' }}</h2><div v-for="(shot,index) in shots" :key="shot.key" class="line"><RouterLink :to="link({ shot: shot.key })">第 {{index+1}} 镜</RouterLink><span>{{ shot.planned_frames }} 帧 · {{ shot.take_keys.length }} 个候选</span></div></section><section v-if="selectedShot"><h2>第 {{ shots.indexOf(selectedShot)+1 }} 镜{{ row?.first?.value==='1'?' · 本片首拍':'' }}</h2><p v-if="row?.priority?.value">关键镜 · {{ row.priority.value }}</p><p v-if="row?.board?.value">{{ row.board.value }}</p><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'shot/'+selectedShot.key" /><ProjectMedia v-if="selectedShot.storyboard_file_id" :reader="reader" :file-id="selectedShot.storyboard_file_id" kind="image" label="分镜" /><p v-else class="muted">尚无分镜画面。</p><div v-for="take in work.takes.filter(t => t.shot_key === selectedShot?.key)" :key="take.key" class="take"><strong>{{ takeTitle(take.key) }} · {{ stateLabel(take.status) }}</strong><ProjectMedia v-if="take.file_id" :reader="reader" :file-id="take.file_id" kind="video" label="镜头候选" /></div><CreativeCraftConsultation v-if="tab==='shots'" :reader="reader" :shot-key="selectedShot.key" /></section></div>
+      <p v-if="route.query.shot !== undefined && !selectedShot" role="status">镜头链接已失效，请重新选择镜头。</p>
+      <details v-if="writable && selectedShot && tab==='shots'"><summary>新增镜头素材</summary><CreativePlanningEditor :key="revision" :reader="reader" view="shots" :current-shot="selectedShot.key" @saved="emit('saved', $event)" /></details>
+      <div v-if="!work.shots.length" class="empty">尚未登记镜头。</div><div v-else class="columns"><section><h2>{{ tab==='quality'?'质检与选用':'拍摄进度' }}</h2><div v-for="(shot,index) in shots" :key="shot.key" class="line"><RouterLink :to="link({ shot: shot.key })">第 {{index+1}} 镜</RouterLink><span>{{ shot.planned_frames }} 帧 · {{ shot.take_keys.length }} 个候选</span></div></section><section v-if="selectedShot"><h2>第 {{ shots.indexOf(selectedShot)+1 }} 镜{{ row?.first?.value==='1'?' · 本片首拍':'' }}</h2><p v-if="row?.priority?.value">关键镜 · {{ row.priority.value }}</p><p v-if="row?.board?.value">{{ row.board.value }}</p><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'shot/'+selectedShot.key" /><ProjectMedia v-if="selectedShot.storyboard_file_id" :reader="reader" :file-id="selectedShot.storyboard_file_id" kind="image" label="分镜" /><p v-else class="muted">尚无分镜画面。</p><div v-for="take in work.takes.filter(t => t.shot_key === selectedShot?.key)" :key="take.key" class="take"><strong>{{ titles.get(take.key) || '待核对素材' }} · {{ stateLabel(take.status) }}</strong><ProjectMedia v-if="take.file_id" :reader="reader" :file-id="take.file_id" kind="video" label="镜头候选" /></div><CreativeCraftConsultation v-if="tab==='shots'" :reader="reader" :shot-key="selectedShot.key" /></section></div>
     </template>
 
     <template v-else-if="tab === 'edit'">
+      <p v-if="route.query.edit !== undefined && !selectedEdit" role="status">剪辑链接已失效，请重新选择剪辑方案。</p>
       <button v-if="selectedEdit" class="btn" @click="replay=true">回放{{editTitle(selectedEdit.key)}}</button>
-      <CreativeExport v-if="selectedEdit" :key="reader.project!.revision_id" :reader="reader" :edit="selectedEdit" :title="editTitle(selectedEdit.key)" @saved="emit('saved', $event)" />
+      <CreativeExport v-if="selectedEdit" :key="revision + '/' + selectedEdit.key" :reader="reader" :edit="selectedEdit" :title="editTitle(selectedEdit.key)" @saved="emit('saved', $event)" />
       <CreativeCutPlayer v-if="replay && selectedEdit" :key="selectedEdit.key" :reader="reader" :edit-key="selectedEdit.key" @close="replay=false" @denied="replay=false" />
-      <details v-if="writable"><summary>编辑剪辑方案</summary><CreativeEditEditor :reader="reader" @saved="emit('saved', $event)" /></details>
-      <div v-if="!work.edits.length" class="empty">尚未登记剪辑版本。</div><div v-else class="columns"><section><h2>剪辑方案</h2><div v-for="(edit,index) in work.edits" :key="edit.key" class="line"><RouterLink :to="link({ edit: edit.key })">方案 {{index+1}}</RouterLink><span>{{ edit.items.length }} 个片段 · {{ stateLabel(edit.state) }}</span></div></section><section v-if="selectedEdit"><h2>{{ editTitle(selectedEdit.key) }} · 时间线</h2><p v-if="selectedEdit.parent_key" class="muted">基于 {{ editTitle(selectedEdit.parent_key) }}</p><p v-if="selectedEdit.music_source?.kind === 'project_file'" class="muted">音乐来自固定项目版本</p><MaterialSource v-else-if="selectedEdit.music_source?.kind === 'world_asset'" :direct="selectedEdit.music_source" label="配乐" /><div v-for="item in selectedEdit.items" :key="`${item.take_key}:${item.timeline_in_frame}`" class="line"><span>{{ takeTitle(item.take_key) }}</span><span>{{ item.timeline_in_frame }} → {{ item.timeline_in_frame + item.source_out_frame - item.source_in_frame }} 帧</span></div><ProjectMedia v-if="selectedEdit.project_file_id" :reader="reader" :file-id="selectedEdit.project_file_id" kind="file" label="剪辑工程" /></section></div>
+      <details v-if="writable && (route.query.edit === undefined || selectedEdit)"><summary>编辑剪辑方案</summary><CreativeEditEditor :key="revision" :reader="reader" @saved="emit('saved', $event)" /></details>
+      <div v-if="!work.edits.length" class="empty">尚未登记剪辑版本。</div><div v-else class="columns"><section><h2>剪辑方案</h2><div v-for="(edit,index) in work.edits" :key="edit.key" class="line"><RouterLink :to="link({ edit: edit.key })">方案 {{index+1}}</RouterLink><span>{{ edit.items.length }} 个片段 · {{ stateLabel(edit.state) }}</span></div></section><section v-if="selectedEdit"><h2>{{ editTitle(selectedEdit.key) }} · 时间线</h2><p v-if="selectedEdit.parent_key" class="muted">基于 {{ editTitle(selectedEdit.parent_key) }}</p><p v-if="selectedEdit.music_source?.kind === 'project_file'" class="muted">音乐来自固定项目版本</p><MaterialSource v-else-if="selectedEdit.music_source?.kind === 'world_asset'" :direct="selectedEdit.music_source" label="配乐" /><div v-for="item in selectedEdit.items" :key="`${item.take_key}:${item.timeline_in_frame}`" class="line"><span>{{ titles.get(item.take_key) || '待核对素材' }}</span><span>{{ item.timeline_in_frame }} → {{ item.timeline_in_frame + item.source_out_frame - item.source_in_frame }} 帧</span></div><ProjectMedia v-if="selectedEdit.project_file_id" :reader="reader" :file-id="selectedEdit.project_file_id" kind="file" label="剪辑工程" /></section></div>
     </template>
 
     <CreativeDelivery v-else-if="tab === 'delivery'" :reader="reader" :writable="writable" @saved="emit('saved',$event)"/>
