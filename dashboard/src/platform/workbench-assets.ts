@@ -41,13 +41,15 @@ export function assetMatch(search: string) {
   }
 }
 
-export function matchingAssets(rows: AssetEntry[], search: string, kind = '') {
+export function matchingAssets(rows: AssetEntry[], search: string, kind = '', links?: ReadonlyMap<string, AssetUse[]>) {
   const matches = assetMatch(search)
   return rows.filter((row) => {
     if (kind && row.kind !== kind) return false
     // Generated titles borrow one usage label. Grouped text borrows its first draft's version.
     const title = row.generatedPath && row.uses.length > 1 ? undefined : row.title
-    return matches([row.kind, title, row.source, row.file?.path, row.file && row.version, row.text], row.uses)
+    const related = row.file && links?.get(row.file.file_id)
+    return matches([row.kind, title, row.source, row.file?.path, row.file && row.version, row.text],
+      related ? [...row.uses, ...related] : row.uses)
   })
 }
 

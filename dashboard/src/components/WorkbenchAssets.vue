@@ -5,7 +5,8 @@ import { matchingAssets, type AssetEntry, type AssetView } from '../platform/wor
 import { collectProjects } from '../platform/project-management'
 import { ProjectReader, isProjectID, type ProjectItem } from '../platform/project-reader'
 import { callTool } from '../platform/mcp'
-import { mediaKind, selectedAudio, workbench } from '../platform/workbench'
+import { musicDestinations, type Destination } from '../platform/music-uses'
+import { mediaKind, workbench } from '../platform/workbench'
 import ProjectMedia from './ProjectMedia.vue'
 
 const props = defineProps<{
@@ -29,7 +30,8 @@ const filter = ref(saved?.kind || '')
 const search = ref(saved?.search || '')
 const selected = ref(saved?.key)
 const kinds = computed(() => [...new Set(props.rows.map((r) => r.kind))])
-const matching = computed(() => matchingAssets(props.rows, search.value, filter.value))
+const links = ref(new Map<string, Destination[]>())
+const matching = computed(() => matchingAssets(props.rows, search.value, filter.value, links.value))
 const current = computed(
   () =>
     matching.value.find((r) => r.key === selected.value) ||
@@ -58,28 +60,43 @@ const canReuse = computed(
 )
 // Resolve handoffs against the pinned source revision. A new master or a
 // different screenplay draft must never inherit an older work's destinations.
-const destinations = ref<ProjectItem[]>([])
+const destinations = computed(() => links.value.get(current.value?.file?.file_id || current.value?.key || '') || [])
 const looking = ref(false),
   incomplete = ref(false)
+const lookup = computed(() => {
+  const category = props.reader.project?.manifest.category
+  if (category === 'music' && props.rows.some(row => row.kind === '音频')) return 'music'
+  return category === 'script' && current.value?.scriptObject ? current.value.key : ''
+})
 watch(
-  [current, () => props.reader],
-  async ([entry, reader], _, cleanup) => {
-    destinations.value = []
+  [lookup, () => props.reader],
+  async ([key, reader], _, cleanup) => {
+    links.value = new Map()
     incomplete.value = looking.value = false
     const project = reader.project
-    if (!entry || !project) return
-    const song = project.manifest.category === 'music' && entry.kind === '音频'
-    const script = project.manifest.category === 'script' && entry.scriptObject
-    if (!song && !script) return
-    const target = song ? 'creative_video' : 'ai_short_drama'
+    const entry = current.value
+    if (!key || !project) return
     let active = true
+    const controller = new AbortController()
     let history: ProjectReader | undefined
     cleanup(() => {
       active = false
+      controller.abort()
       history?.dispose()
     })
     looking.value = true
     try {
+      if (key === 'music') {
+        const result = await musicDestinations(reader, () => active, controller.signal)
+        if (active) {
+          links.value = result.links
+          incomplete.value = result.incomplete
+        }
+        return
+      }
+      if (!entry) return
+      const script = entry.scriptObject
+      const target = 'ai_short_drama'
       const items = await collectProjects(
         target,
         (args) => callTool('project.list', args),
@@ -92,8 +109,7 @@ watch(
         if (
           item.category !== target ||
           src?.project_id !== project.project_id ||
-          (song && item.production_format !== 'mv') ||
-          (script && src.object !== script)
+          src.object !== script
         )
           continue
         if (!isProjectID(src.revision_id)) continue
@@ -128,20 +144,13 @@ watch(
             fields.prompt?.version === entry.version
           )
             linked.push(child)
-          if (song) {
-            const file = selectedAudio(original, fields)
-            if (
-              file &&
-              file.file_id === entry.file?.file_id &&
-              file.content_ref.version_id === entry.version &&
-              file.content_ref.artifact_id === entry.file.content_ref.artifact_id &&
-              file.content_ref.store_id === entry.file.content_ref.store_id
-            )
-              linked.push(child)
-          }
         }
       }
-      if (active) destinations.value = linked
+      if (active) links.value.set(entry.key, linked.map(item => ({
+        key: item.project_id,
+        label: '影视剧 · ' + item.name,
+        to: { path: '/projects', query: { category: item.category, project: item.project_id, tab: 'desk' } },
+      })))
     } catch {
       if (active) incomplete.value = true
     } finally {
@@ -186,7 +195,8 @@ watch(
         >
           <span>{{ r.kind }} · {{ r.source }}</span>
           <strong>{{ r.title }}</strong>
-          <small>{{
+          <small v-if="r.file && links.get(r.file.file_id)?.length">{{ links.get(r.file.file_id)?.[0].label }}</small>
+          <small v-else>{{
             r.text?.slice(0, 48) ||
             (r.uses.length > 1
               ? r.uses.length + ' 个项目内使用位置'
@@ -228,18 +238,15 @@ watch(
         </button>
         <h3>使用位置</h3>
         <p v-if="looking" role="status">正在核对关联作品…</p>
-        <p v-else-if="incomplete">暂时无法核对关联作品。</p>
+        <p v-else-if="incomplete">{{ destinations.length ? '部分关联作品暂时无法核对。' : '暂时无法核对关联作品。' }}</p>
         <p v-else-if="!current.uses.length && !destinations.length">当前修订未登记使用位置。</p>
         <div class="uses" @click="rememberSelection">
           <RouterLink
             v-for="item in destinations"
-            :key="item.project_id"
-            :to="{
-              path: '/projects',
-              query: { category: item.category, project: item.project_id, tab: 'desk' },
-            }"
+            :key="item.key"
+            :to="item.to"
           >
-            {{ item.category === 'creative_video' ? 'MV' : '影视剧' }} · {{ item.name }} ›
+            {{ item.label }} ›
           </RouterLink>
           <RouterLink
             v-for="(use, i) in current.uses"
@@ -253,11 +260,16 @@ watch(
         </div>
       </article>
     </div>
+    <p v-else-if="looking" role="status">正在核对关联作品…</p>
+    <p v-else-if="incomplete">暂时无法核对关联作品。</p>
     <p v-else-if="rows.length">没有匹配的资产，试试其他名称或分类。</p>
     <p v-else>项目还没有素材。可在工作台导入文件或保存稿件。</p>
   </section>
 </template>
 <style scoped>
+.inventory {
+  color: var(--ink);
+}
 .inventory,
 article,
 .shelf,

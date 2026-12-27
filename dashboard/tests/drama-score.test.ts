@@ -265,3 +265,18 @@ test('fixed score returns to the drama cue and hides the old song after access i
   assert.match(panel.html(),/来源不可访问/)
   assert.doesNotMatch(panel.html(),/归来|打开歌曲最新版/)
 })
+
+test('only a selected, non-rejected catalog output counts as a fixed score file', () => {
+  const { scoreSongs } = renderer().module('platform/project-source.ts')
+  const file = { ...project.manifest.files[0], path: 'master.wav' }
+  const music = { project_id: id(70), revision_id: id(71), manifest: { name: '潮声', category: 'music', files: [file] } }
+  const version = { key: 'mix', review: { state: 'approved' }, file_refs: [{ purpose: 'output', file_id: file.file_id, content_ref: file.content_ref }] }
+  const production = { selected_version_key: '', versions: [version] }
+  const content = { music: { songs: [{ key: 'song', title: '片头', production }] } }
+  const selected = () => scoreSongs(music, content)[0].file
+  assert.equal(selected(), undefined)
+  production.selected_version_key = 'mix'
+  assert.equal(selected(), file.file_id)
+  version.review.state = 'rejected'
+  assert.equal(selected(), undefined)
+})

@@ -4,7 +4,14 @@ import { parseMusicProduction, type MusicProduction, type MusicGroup } from './m
 export type Category = 'script' | 'image' | 'character' | 'music' | 'video' | 'ai_short_drama' | 'creative_video'
 export interface ContentRef { store_id: string; artifact_id: string; version_id: string }
 export type SourceWork = { project_id:string; revision_id:string; object:string }
-export interface ProjectItem { source_work?:SourceWork; production_format?: string; project_id: string; head_revision_id: string; name: string; category: string; updated_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number }
+export type MusicUse =
+  | { kind: 'score'; revision_id: string; key: string; song_key: string; name: string; episodes?: string[] }
+  | ({ revision_id: string; file_id: string; content_ref: ContentRef } & (
+      | { kind: 'brief' }
+      | { kind: 'edit'; key: string; number: number }
+      | { kind: 'package'; key: string; number: number; variant_key: string; state: string }
+    ))
+export interface ProjectItem { music_uses?: MusicUse[]; source_work?:SourceWork; production_format?: string; project_id: string; head_revision_id: string; name: string; category: string; updated_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number }
 export interface ProjectFile { file_id: string; path: string; role?: string; content_ref: ContentRef }
 export interface ProjectOpen {
   production_phase?: string

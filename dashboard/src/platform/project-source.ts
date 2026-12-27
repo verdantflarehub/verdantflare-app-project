@@ -130,7 +130,10 @@ export function scoreSongs(project: ProjectOpen, content: ProjectContent | null)
     if (registered.has(entry.key)) throw Error('固定修订中的曲目编号重复。')
     registered.add(entry.key)
     const file = selectedAudio(project, board['song/' + entry.key])
-    songs.push({ key: entry.key, title: entry.title, file: file?.file_id })
+    const selected = entry.production?.selected_version_key
+    const version = selected && entry.production?.versions.find(v => v.key === selected && v.review.state !== 'rejected')
+    const output = version ? version.file_refs.find(f => f.purpose === 'output') : undefined
+    songs.push({ key: entry.key, title: entry.title, file: file?.file_id ?? output?.file_id })
   }
   const objects = new Map<string, string | null>()
   for (const object of Object.keys(board)) {

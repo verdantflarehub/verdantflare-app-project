@@ -918,6 +918,14 @@ func (s *Service) List(ctx context.Context, p Principal, r ListRequest) (ListRes
 	if r.Limit < 1 || r.Limit > 100 || (r.Cursor != "" && !ValidID(r.Cursor)) || (r.Category != "" && !tokenPattern.MatchString(r.Category)) {
 		return out, ErrInvalid
 	}
+	if r.IncludeMusicUsesOf != "" {
+		if !ValidID(r.IncludeMusicUsesOf) || deleted || (r.Category != "ai_short_drama" && r.Category != "creative_video") {
+			return out, ErrInvalid
+		}
+		// Limit the number of content documents per request. The usual cursor
+		// points to the last returned project, including projects without a match.
+		r.Limit = min(r.Limit, 12)
+	}
 	rows, e := s.db.Query(ctx, `SELECT p.project_id::text,p.head_revision_id::text,p.name,p.category,p.status,p.created_at,r.created_at,m.role,p.owner_id=$2::uuid,p.lifecycle_version,COALESCE(r.manifest_json->'extensions'->>'studio.production_format',''),r.manifest_json->'extensions'->'studio.source_work' FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id) JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id AND r.revision_id=p.head_revision_id WHERE p.organization_id=$1 AND m.subject_id=$2 AND p.head_revision_id IS NOT NULL AND NOT p.creation_space AND p.deleted=$7 AND (NOT $7 OR CASE WHEN p.category='ai_short_drama' THEN m.role='owner' AND p.owner_id=$2::uuid ELSE $8 AND m.role IN ('owner','editor') END) AND ($3='' OR p.category=$3) AND ($4='' OR p.project_id>NULLIF($4,'')::uuid) AND (NOT $6 OR m.role IN ('owner','editor')) ORDER BY p.project_id LIMIT $5`, p.OrganizationID, p.SubjectID, r.Category, r.Cursor, r.Limit+1, r.RequireWrite, deleted, lifecycleAdmin(ctx, p))
 	if e != nil {
 		return out, e
@@ -968,6 +976,11 @@ func (s *Service) List(ctx context.Context, p Principal, r ListRequest) (ListRes
 	if len(out.Items) > r.Limit {
 		out.Items = out.Items[:r.Limit]
 		out.NextCursor = out.Items[len(out.Items)-1].ProjectID
+	}
+	if r.IncludeMusicUsesOf != "" {
+		if err := s.listMusicUses(ctx, p, r.IncludeMusicUsesOf, out.Items); err != nil {
+			return ListResult{}, err
+		}
 	}
 	return out, nil
 }

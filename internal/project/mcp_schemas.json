@@ -77,6 +77,11 @@
       "additionalProperties": false,
       "required": [],
       "properties": {
+        "include_music_uses_of": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "For active ai_short_drama or creative_video projects, include music_uses pointing to this readable music project. Existing MV links remain in source_work. Check the pinned source revision, not the latest selection. Omitted when the document cannot be verified."
+        },
         "include_creation_groups": {
           "type": "boolean",
           "description": "Also return only the caller’s eligible project creation groups, with group_id and name."

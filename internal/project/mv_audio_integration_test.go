@@ -178,6 +178,39 @@ func checkMVAudioSwitch(t *testing.T, object, songKey string, registered bool) {
 	if !bytes.Equal(content.bytes[episode.Manifest.Files[0].Content], publicationJSON(t, f.root)) {
 		t.Fatal("wrong cue, episode or source")
 	}
+	var plain, scored ListResult
+	call("list", ListRequest{Category: "ai_short_drama"}, &plain)
+	if len(plain.Items) != 1 || plain.Items[0].MusicUses != nil {
+		t.Fatal("unscoped request")
+	}
+	scope := ListRequest{Category: "ai_short_drama", IncludeMusicUsesOf: song.ProjectID}
+	call("list", scope, &scored)
+	if len(scored.Items) != 1 || scored.Items[0].ProjectID != episode.ProjectID || scored.Items[0].MusicUses == nil || len(*scored.Items[0].MusicUses) != 1 {
+		t.Fatal("missing cue")
+	}
+	u := (*scored.Items[0].MusicUses)[0]
+	if u.Kind != "score" || u.RevisionID != first.RevisionID || u.SongKey != songKey || u.Key != cue.Key || u.Name != "片尾" || len(u.Episodes) != 1 || u.Episodes[0] != "第一集" {
+		t.Fatal("wrong score usage")
+	}
+	video := ListRequest{Category: "creative_video", IncludeMusicUsesOf: song.ProjectID, Limit: 2}
+	for _, count := range []int{2, 1} {
+		var page ListResult
+		if status, err := wire.call(p, "project.list", video, false, &page); err != nil || status != 200 || len(page.Items) != count || (page.NextCursor == "") != (count == 1) {
+			t.Fatal("video page", status, err)
+		}
+		for _, item := range page.Items {
+			if item.MusicUses == nil || len(*item.MusicUses) != 0 || item.SourceWork == nil || item.SourceWork.ProjectID != song.ProjectID || item.ProjectID <= video.Cursor {
+				t.Fatal("duplicate or missing MV source")
+			}
+		}
+		video.Cursor = page.NextCursor
+	}
+	deleted := true
+	for _, bad := range []ListRequest{{IncludeMusicUsesOf: song.ProjectID}, {Category: "ai_short_drama", IncludeMusicUsesOf: film.ProjectID}, {Category: "creative_video", Deleted: &deleted, IncludeMusicUsesOf: song.ProjectID}} {
+		if _, err := s.List(ctx, p, bad); !errors.Is(err, ErrInvalid) {
+			t.Fatal("invalid scope", err)
+		}
+	}
 	req.ProjectID = noDoc.ProjectID
 	req.ExpectedRevisionID = noDoc.RevisionID
 	req.CommitID = newID()
@@ -203,6 +236,9 @@ func checkMVAudioSwitch(t *testing.T, object, songKey string, registered bool) {
 	content.fail = false
 	if _, err := s.db.Exec(ctx, "DELETE FROM studio.project_members WHERE organization_id=$1 AND project_id=$2 AND subject_id=$3", p.OrganizationID, song.ProjectID, p.SubjectID); err != nil {
 		t.Fatal(err)
+	}
+	if status, err := wire.call(p, "project.list", scope, false, nil); err != nil || status != 403 {
+		t.Fatal("revoked usage", status, err)
 	}
 	if _, err := s.dashboardMVAudio(ctx, p, req); !errors.Is(err, ErrForbidden) {
 		t.Fatal("revoked", err)

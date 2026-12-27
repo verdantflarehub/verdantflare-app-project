@@ -127,6 +127,7 @@ type CommitStatus struct {
 	CurrentRevisionID string  `json:"current_revision_id,omitempty"`
 }
 type ListRequest struct {
+	IncludeMusicUsesOf    string `json:"include_music_uses_of,omitempty"`
 	IncludeCreationGroups *bool  `json:"include_creation_groups,omitempty"`
 	Deleted               *bool  `json:"deleted,omitempty"`
 	RequireWrite          bool   `json:"require_write,omitempty"`
@@ -135,6 +136,7 @@ type ListRequest struct {
 	Limit                 int    `json:"limit,omitempty"`
 }
 type ListItem struct {
+	MusicUses        *[]MusicUse `json:"music_uses,omitempty"`
 	SourceWork       *SourceWork `json:"source_work,omitempty"`
 	ProductionFormat string      `json:"production_format,omitempty"`
 	IsOwner          bool        `json:"is_owner"`

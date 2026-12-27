@@ -177,12 +177,16 @@ test('one master can feed multiple MVs, a newer master never inherits those link
     category: 'creative_video',
     production_format: 'mv',
     name: '已关联' + n,
+    music_uses: [],
     source_work: { project_id: id(1), revision_id: id(5), object: 'main' },
   }))
   let reads = 0
   const ui = renderer({
     read: async (tool, args) => {
-      if (tool === 'project.list') return { items }
+      if (tool === 'project.list') {
+        assert.equal(args.include_music_uses_of, project.project_id)
+        return { items: args.category === 'creative_video' ? items : [] }
+      }
       assert.equal(tool, 'project.open')
       assert.equal(args.revision_id, id(5))
       reads++
@@ -204,10 +208,14 @@ test('one master can feed multiple MVs, a newer master never inherits those link
   assert.match(view.html(), /已关联7/)
   assert.equal(reads, 1)
   await view.click('asset-' + rows[1].key)
-  assert.doesNotMatch(view.html(), /已关联/)
+  assert.doesNotMatch(view.html().split('<article').at(-1), /已关联/)
+  assert.equal(reads, 1)
   const denied = await renderer({
-    read: async (tool) => {
-      if (tool === 'project.list') return { items }
+    read: async (tool, args) => {
+      if (tool === 'project.list') {
+        assert.equal(args.include_music_uses_of, project.project_id)
+        return { items: args.category === 'creative_video' ? items : [] }
+      }
       throw Error()
     },
   }).mount('components/WorkbenchAssets.vue', props)
@@ -359,4 +367,67 @@ test('legacy projects retain file search when workbench data cannot be used', as
   )
   assert.match(html, /archive\/still.webp/)
   assert.doesNotMatch(html, /old.mov/)
+})
+
+test('scoped pages share one music read and keep exact episode, edit and export destinations', async t => {
+  const document = globalThis.document
+  globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
+  t.after(() => {
+    if (document) globalThis.document = document
+    else delete globalThis.document
+  })
+  const audio = file(3, 'old.wav')
+  const project = manifest('music', [audio, file(4, 'new.wav')])
+  const previous = manifest('music', [audio])
+  previous.revision_id = id(5)
+  previous.manifest.extensions = { 'studio.workbench': { main: { selected: selected(3) } } }
+  const basis = { revision_id: id(5), file_id: id(3), content_ref: audio.content_ref }
+  const video = {
+    project_id: id(6), head_revision_id: id(16), category: 'creative_video', name: '旧混音',
+    music_uses: [
+      { ...basis, kind: 'edit', key: 'e1', number: 1 },
+      { ...basis, kind: 'package', variant_key: 'v1', key: 'p1', state: 'candidate', number: 1 },
+      { ...basis, kind: 'package', variant_key: 'v1', key: 'p2', state: 'delivered', number: 2 },
+      { ...basis, kind: 'edit', key: 'e3', number: 3, content_ref: { ...basis.content_ref, store_id: id(30) } },
+    ],
+  }
+  const drama = {
+    project_id: id(7), head_revision_id: id(17), category: 'ai_short_drama', name: '归航',
+    music_uses: [{ kind: 'score', revision_id: id(5), key: 'ending', song_key: 'main', name: '片尾', episodes: ['第三集'] }],
+  }
+  let reads = 0, lists = 0
+  const ui = renderer({ read: async (tool, args) => {
+    if (tool === 'project.list') {
+      lists++
+      assert.equal(args.include_music_uses_of, id(1))
+      if (args.category === 'creative_video') return { items: [video] }
+      return args.cursor === id(9) ? { items: [drama] } : { items: [], next_cursor: id(9) }
+    }
+    assert.equal(tool, 'project.open')
+    assert.equal(args.project_id, id(1))
+    assert.equal(args.revision_id, id(5))
+    reads++
+    return previous
+  } })
+  const rows = assets(project)
+  const view = await ui.mount('components/WorkbenchAssets.vue', {
+    reader: { project }, rows, link: tab => '/' + tab, focus: 'main', referenceFiles: [],
+  })
+  t.after(() => view.unmount())
+  assert.match(view.html(), /归航 · 第三集 · 片尾/)
+  assert.match(view.html(), /materials\/music\/ending/)
+  assert.match(view.html(), /剪辑方案 1/)
+  assert.match(view.html(), /导出 1 · 候选/)
+  assert.match(view.html(), /导出 2 · 已交付/)
+  assert.match(view.html(), /variant=v1.*package=p2/)
+  assert.doesNotMatch(view.html(), /剪辑方案 3/)
+  assert.match(view.html(), /部分关联作品暂时无法核对/)
+  await view.click('asset-' + rows[1].key)
+  await view.fill('asset-search', '归航 片尾')
+  assert.match(view.html(), /旧混音/)
+  assert.doesNotMatch(view.html(), /new.wav/)
+  await view.fill('asset-search', '旧混音 片尾')
+  assert.doesNotMatch(view.html(), /old.wav/)
+  assert.equal(reads, 1)
+  assert.equal(lists, 3)
 })
