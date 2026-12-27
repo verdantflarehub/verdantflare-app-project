@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {shotPreviewOptions} from '../src/platform/shot-preview-options.ts'
 import {inspectFrame,shotFrames,firstFrameRequest,shotIntent,shotAt,readShotRun} from '../src/platform/shot-work.ts'
 import {renderer} from './vue-render.ts'
 
@@ -284,4 +285,26 @@ test('image readiness is bound to the entire shot, and cannot be mistaken for ge
   assert.match(await call(503),/暂时无法/)
   await assert.rejects(call(403),{name:'ProjectAccessChanged'})
   await assert.rejects(call(409),{name:'ProjectRevisionChanged'})
+})
+
+test('shot preview checks episode, scene, version and fixed original independently of the shooting input',()=>{
+  const owner = {...project,manifest:{...project.manifest,category:'ai_short_drama'}}
+  const current = {key:'shot/e2/room/door',files:[],name:'夜景',position:{episode:'e2',scene:'room',shot:'door'}}
+  const item = {...shot,reference_file_ids:[],image_file_id:null,versions:versions.slice(0,2)}
+  const content = {ai_short_drama:{episodes:[
+    body.episodes[0],{key:'e2',scenes:[{key:'room',shots:[item]}]},
+  ]}}
+  const opts = (project=owner,board={})=>[...shotPreviewOptions(project,content,current,board)!.values()]
+  assert.deepEqual(opts().map(v=>[v.version,v.file,v.selected]),[['v0',id(3),true],['v1',id(4),false]])
+  for(const change of ['store_id','artifact_id','version_id']){
+    const changed = structuredClone(owner)
+    changed.manifest.files[1].content_ref[change]=id(97)
+    assert.deepEqual(opts(changed).map(o=>o.version),['v0'])
+  }
+  const pinned = (n:number)=>({[current.key]:{reference:{value:id(5),file_version:id(n),human:true}}})
+  assert.equal(opts(owner,pinned(15)).length,3)
+  assert.equal(opts(owner,pinned(16)).length,2)
+  assert.equal(shotFrames(item,files)[0].file,id(3))
+  assert.equal(shotPreviewOptions(owner,content,{...current,position:{...current.position,scene:'other'}},{}).size,0)
+  assert.equal(shotPreviewOptions({...owner,manifest:{...owner.manifest,category:'creative_video'}},content,current,{}),undefined)
 })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationRaw } from 'vue-router'
+import { shotPreviewOptions } from '../platform/shot-preview-options'
 import { useHost } from '../platform/host'
 import { useOriginalDownload } from '../platform/original-download'
 import { ProjectReader } from '../platform/project-reader'
@@ -57,6 +58,7 @@ const props = defineProps<{
   focus: string
   suspended?: WorkbenchDraft
   assetView?: AssetView
+  shotVersion?: string
 }>()
 const emit = defineEmits<{
   resumed: []
@@ -303,11 +305,21 @@ watch(
     if (version && key === before && version !== oldVersion) preview.value = fields.value.candidate.value
   },
 )
-const available = computed(() =>
-  [...new Set([...current.value.files, ...media.value.map((f) => f.file_id)])].filter((id) =>
-    media.value.some((f) => id === f.file_id),
-  ),
-)
+const shotOptions = computed(() => shotPreviewOptions(project.value, props.reader.content, current.value, data.value))
+if (props.shotVersion && current.value.key === props.focus && shotOptions.value) {
+  preview.value = [...shotOptions.value].find(([, item]) => item.version === props.shotVersion)?.[0] || 'version:missing'
+}
+const shownVersion = computed(() => shotOptions.value?.get(preview.value))
+const missingVersion = computed(() => !!shotOptions.value && preview.value.startsWith('version:') && !shownVersion.value)
+const available = computed(() => {
+  if (shotOptions.value) return [...new Set([...shotOptions.value.values()].map(item => item.file))]
+  const ids = new Set(media.value.map(f => f.file_id))
+  return [...new Set([...current.value.files.filter(id => ids.has(id)), ...ids])]
+})
+const continuePosition = computed(() => {
+  const version = shownVersion.value?.version
+  return version ? { ...current.value.position, version } : current.value.position || {}
+})
 const shotReview = computed(() => video.value
   ? reviewShots(props.reader.content, current.value, project.value, data.value)
   : undefined)
@@ -323,8 +335,12 @@ const cover = (item: { key: string; files: string[] }) =>
 const extractLook = computed(() => category.value === 'image' && skill.value === '提取造型和光线')
 const lookSource = computed(() => extractLook.value && !dirty.value ? pictures.value?.reference : undefined)
 const visibleMedia = computed(() =>
+  missingVersion.value ? undefined :
+  shownVersion.value ? shownVersion.value.file :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
-  [preview.value, shotReview.value?.current.file?.file_id || '', selected.value, read('candidate'), ...current.value.files, read('reference')].find((id) =>
+  [preview.value, shotReview.value?.current.file?.file_id || '', selected.value, read('candidate'),
+    shotOptions.value && [...shotOptions.value.values()].find(item => item.selected)?.file || '',
+    ...current.value.files, read('reference'), shotOptions.value ? available.value[0] : ''].find((id) =>
     available.value.includes(id),
   ),
 )
@@ -1294,8 +1310,14 @@ function exportText() {
               <span>{{ label }}</span>
             </button>
           </nav>
-          <div v-if="available.length && !script" class="row">
-            <select v-model="preview" data-testid="preview-version" aria-label="预览版本">
+          <p v-if="missingVersion" role="alert">当前修订没有此版原件，请重新选择本镜版本。</p>
+          <div v-if="(available.length || missingVersion) && !script" class="row">
+            <select v-if="shotOptions" v-model="preview" data-testid="preview-version" aria-label="预览版本">
+              <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
+              <option value="">本镜默认预览</option>
+              <option v-for="[key, item] in shotOptions" :key="key" :value="key">{{ item.label }}</option>
+            </select>
+            <select v-else v-model="preview" data-testid="preview-version" aria-label="预览版本">
               <option value="">
                 {{ chosenFile ? '已选用 · ' + fileLabel(chosenFile.file_id) : '预览项目原件' }}
               </option>
@@ -1567,11 +1589,11 @@ function exportText() {
               </button>
             </div>
           </div>
-          <div v-if="!script && (writer || project.production_phase)" :hidden="!!skill">
+          <div v-if="!script && !missingVersion && (writer || project.production_phase)" :hidden="!!skill">
             <RouterLink
               v-if="formal || project.production_phase"
               class="btn"
-              :to="link(category === 'ai_short_drama' ? 'production' : 'shots', current.position || {})"
+              :to="link(category === 'ai_short_drama' ? 'production' : 'shots', continuePosition)"
               >按原拍摄流程继续</RouterLink
             >
             <WorkbenchGeneration

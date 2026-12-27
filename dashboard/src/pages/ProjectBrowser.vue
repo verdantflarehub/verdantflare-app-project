@@ -135,6 +135,8 @@ const deskPage = computed(()=>{
 const assetView = ref<AssetView>()
 watch(projectID, () => { assetView.value = undefined })
 const focusObject=ref('')
+const shotVersion=ref('')
+watch([projectID,focusObject],()=>{ shotVersion.value='' },{flush:'sync'})
 watch([projectID,()=>query('target')],([id,key])=>{
   focusObject.value = id && query('tab')==='desk' && ['music','script'].includes(query('category')) &&
     /^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(key) ? key : ''
@@ -142,12 +144,14 @@ watch([projectID,()=>query('target')],([id,key])=>{
 // A shot number can repeat across episodes. Restore only the exact shot that is
 // still present in the same project when leaving its professional view.
 watch(dramaLocation, (next, from) => {
+  if (from?.tab === 'desk') shotVersion.value = ''
   if (next?.tab !== 'desk' || from?.tab !== 'production' || !from.shot ||
       from.projectId !== next.projectId || project.value?.project_id !== next.projectId) return
   const scene = reader.value?.content?.ai_short_drama?.episodes.find(ep => ep.key === from.episode)
     ?.scenes.find(sc => sc.key === from.scene)
   if (scene?.shots.some(sh => sh.key === from.shot)) {
     focusObject.value = ['shot', from.episode, from.scene, from.shot].join('/')
+    shotVersion.value = from.query.version || ''
   }
 })
 const desk = shallowRef<InstanceType<typeof ProjectWorkbench>>()
@@ -596,7 +600,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <nav v-if="hasDesk" class="business-tabs" aria-label="项目视图">
           <RouterLink v-for="t in deskTabs" :key="t.key" :to="menuLink(t.key)" :class="{active:deskPage===t.key}" :aria-current="deskPage===t.key?'page':undefined">{{t.label}}</RouterLink>
         </nav>
-        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
+        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" :shot-version="shotVersion" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
         <template v-else>
         <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" />
         <nav v-else-if="family" class="business-tabs family-stages" aria-label="作品阶段">

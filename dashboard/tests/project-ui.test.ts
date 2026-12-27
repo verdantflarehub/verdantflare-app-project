@@ -963,7 +963,7 @@ function storyboardFixture() {
   }}})
   const r = renderer()
   const view = (suffix: string) => r.render('components/drama/ShortDramaProject.vue', {reader,tab:'production'}, path + suffix)
-  return {path, where, sc, view, r}
+  return {path, where, sc, view, r, reader}
 }
 
 test('storyboard selection keeps scene order and human directions on both sides of the shooting link', async () => {
@@ -1009,4 +1009,58 @@ test('storyboard filters and invalid deep links never open another shot in place
   const fixed = await view('boards/' + where + 'SH003?version=absent')
   assert.match(fixed, /没有此镜头制作版本/)
   assert.doesNotMatch(fixed, /进入拍摄|风灯亮着/)
+})
+
+test('workbench shot returns from a fixed version, scopes choices and preserves the production link', async t => {
+  const previous = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = { localStorage: { getItem: () => null } }
+  globalThis.document = Object.assign(new EventTarget(), { activeElement:null })
+  let page
+  t.after(() => {
+    page?.unmount()
+    for (const key of ['window','document']) {
+      if (previous[key]) globalThis[key] = previous[key]
+      else delete globalThis[key]
+    }
+  })
+  const {where,sc,r,reader} = storyboardFixture()
+  const {project}=reader
+  const frame = (n:number) => ({
+    file_id: id(n), path: 'frame/' + n + '.png', role: 'image',
+    content_ref: {store_id:id(120),artifact_id:id(130+n),version_id:id(230+n)},
+  })
+  const [old, recent, unrelated] = [41,42,43].map(frame)
+  project.manifest.files.push(old,recent,unrelated)
+  Object.assign(project,{can_write:true,head_revision_id:project.revision_id})
+  Object.assign(reader,{dispose(){},media:async (key:string)=>'blob:'+key,thumbnail:async(key:string)=>'blob:'+key})
+  const shot=sc.shots[1]
+  const make=(key,label,f)=>({key,label,purpose:'storyboard',basis_revision_id:id(50),change_note:'版本说明',
+    file_refs:[{...f,purpose:'image'}],generation_record_file_ids:[],review:{state:'unreviewed',record_file_id:null}})
+  shot.versions=[make('v1','原分镜',old),make('v2','夜景稿',recent),make('v3','同图不同方案',recent)]
+  shot.selected_versions=[{purpose:'storyboard',version_key:'v1'}]
+  sc.shots[0].versions=[make('v2','他镜版本',unrelated)]
+  const before=JSON.stringify([project,reader.content])
+  const root='/ai_short_drama/'+project.project_id
+  const detail=root+'/production/shots/'+where+'SH003'
+  page=await r.mount('pages/ProjectBrowser.vue',{testReader:reader},detail+'?version=v2',{routerView:true})
+  assert.match(page.html(),/夜景稿/)
+  await page.navigate(root+'/desk')
+  const options=()=>page.html().match(/<select[^>]*data-testid="preview-version"[^>]*>(.*?)<\/select>/s)?.[1]||''
+  assert.match(options(),/原分镜 · 项目选用/)
+  assert.match(options(),/夜景稿 · 未选用/)
+  assert.doesNotMatch(options(),/他镜版本|43.png/)
+  assert.ok(page.html().includes(detail+'?version=v2'))
+  await page.fill('preview-version','version:v3:'+recent.file_id+':'+recent.content_ref.version_id)
+  assert.ok(page.html().includes(detail+'?version=v3'))
+  await page.click('object-shot/'+where+'SH002')
+  assert.match(options(),/他镜版本/)
+  assert.doesNotMatch(options(),/夜景稿|同图不同方案/)
+  assert.doesNotMatch(page.html(),/选用当前版本|生成视频|生成模型/)
+  await page.navigate(detail+'?version=missing')
+  await page.navigate(root+'/desk')
+  assert.match(page.html(),/当前修订没有此版原件/)
+  assert.doesNotMatch(page.html(),/按原拍摄流程继续|生成视频|生成模型/)
+  await page.fill('preview-version','version:v1:'+old.file_id+':'+old.content_ref.version_id)
+  assert.ok(page.html().includes(detail+'?version=v1'))
+  assert.equal(JSON.stringify([project,reader.content]),before)
 })
