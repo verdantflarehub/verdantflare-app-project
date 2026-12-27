@@ -6,11 +6,11 @@ import { reviewPath } from '../../platform/set-review'
 import { spaceReviewTarget } from '../../platform/drama-set-review'
 import { rememberReviewContext, reviewContextKey } from '../../platform/set-review-memory'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaScene, type DramaShot } from '../../platform/project-reader'
-import { dramaText, materialPreview, stagePreview, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
+import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
 import { workbench } from '../../platform/workbench'
 import ShotSheet from './ShotSheet.vue'
 import DramaProse from './DramaProse.vue'
-import ProjectMedia, { type MediaGallery } from '../ProjectMedia.vue'
+import ProjectMedia from '../ProjectMedia.vue'
 
 const props = defineProps<{
   reader: ProjectReader
@@ -120,15 +120,6 @@ function sceneStats(s: DramaScene): string {
   const timing = missing ? (known.length ? `已知 ${total} 秒 · ` : '') + `${missing} 镜时长未定` : `计划 ${total} 秒`
   const visualCount = s.shots.filter(sh => previewOf(sh).tier !== 'missing').length
   return `${s.shots.length} 镜 · ${timing} · ${visualCount}/${s.shots.length} 已有画面`
-}
-
-function sceneGallery(s: DramaScene, fileId: string): MediaGallery | undefined {
-  const items = s.shots
-    .map(sh => ({ sh, preview: previewOf(sh) }))
-    .filter(entry => entry.preview.kind === 'image' && entry.preview.fileId)
-    .map(entry => ({ fileId: entry.preview.fileId!, label: `${s.title} · ${entry.sh.title}` }))
-  const index = items.findIndex(item => item.fileId === fileId)
-  return index >= 0 && items.length > 1 ? { id: `scene-${s.key}`, items, index } : undefined
 }
 
 function onCardHover(event: MouseEvent, playing: boolean) {
@@ -301,7 +292,7 @@ function onGridKeydown(e: KeyboardEvent) {
                 thumbnail
                 contain
                 :edge="640"
-                :gallery="previewOf(sh).kind === 'image' ? sceneGallery(s, previewOf(sh).fileId!) : undefined"
+                :gallery="previewOf(sh).kind === 'image' ? sceneGallery(s, sh.key, previewOf) : undefined"
               />
               <RouterLink v-else class="shot-slate" :replace="board" :to="shotLink(s.key, sh.key)" tabindex="-1" :aria-label="sh.title">
                 <svg class="slate-reticle" viewBox="0 0 160 90" aria-hidden="true">
@@ -560,7 +551,16 @@ function onGridKeydown(e: KeyboardEvent) {
   background: #0d1210;
 }
 
-.shot-stage :deep(img),
+.storyboard .shot-stage :deep(.image-open) {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.storyboard .shot-stage :deep(.image-open > img) {
+  object-fit: contain;
+  min-height: 0;
+  min-width: 0;
+  background: #0d1210;
+}
+.shot-stage :deep(.image-open > img),
 .shot-stage :deep(video.thumb-video) {
   width: 100%;
   height: 100%;

@@ -216,6 +216,12 @@ function usageMaterial(u: DramaUsage) {
 </template>
 
 <style scoped>
+.with-shots :deep(.image-open > img),
+.with-shots :deep(video[controls]) {
+  width: 100%;
+  max-height: clamp(240px, 47vh, 650px);
+  object-fit: contain;
+}
 .thumb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 720px) { .thumb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .thumb-grid :deep(.drama-file) { min-width: 0; min-height: 0; }

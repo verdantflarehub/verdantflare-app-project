@@ -1,4 +1,4 @@
-import type { DramaGlobal, DramaShot, DramaVersion, ProjectContent } from './project-content'
+import type { DramaGlobal, DramaScene, DramaShot, DramaVersion, ProjectContent } from './project-content'
 
 export interface ShotPreview {
   tier: 'ready' | 'previs' | 'missing'
@@ -203,4 +203,17 @@ export function stagePreview(shot:DramaShot, stage:string, path:(file:string)=>s
   const file=boards?shot.image_file_id:shot.result_file_ids?.find(id=>path(id))
   if (file && path(file)) return {tier:'ready',kind:boards?'image':'video',fileId:file,selected:false,badge:boards?'分镜图':'已有镜头结果'}
   return {tier:'missing',kind:null,selected:false,badge:boards?'待补分镜':'尚无镜头结果'}
+}
+
+/** Different shots can deliberately reuse the same frame. Keep their positions distinct. */
+export function sceneGallery(scene: DramaScene, shotKey: string, previewOf: (shot: DramaShot) => Pick<ShotPreview, 'kind' | 'fileId'>) {
+  const items: { fileId:string; label:string }[] = []
+  let index = -1
+  for (const shot of scene.shots) {
+    const preview = previewOf(shot)
+    if (preview.kind !== 'image' || !preview.fileId) continue
+    if (shot.key === shotKey) index = items.length
+    items.push({fileId:preview.fileId, label:scene.title + ' · ' + shot.title})
+  }
+  return index >= 0 && items.length > 1 ? { id: 'scene-' + scene.key, items, index } : undefined
 }

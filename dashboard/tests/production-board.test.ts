@@ -150,3 +150,16 @@ test('stage breadcrumbs preserve the right search across three views of the same
     }
   }
 })
+
+test('two storyboard shots sharing a frame open their own position in scene order', async () => {
+  const { sceneGallery } = await import('../src/platform/drama-presentation.ts')
+  const scene = {key:'dock',title:'渡口',shots:[
+    {key:'SH001', title:'文字镜头'}, {key:'SH002',title:'接绳',image_file_id:'rope.webp'},
+    {key:'SH003',title:'回望',image_file_id:'rope.webp'}, {key:'SH004',title:'灯灭',image_file_id:'night.webp'},
+  ]}
+  const gallery = sceneGallery(scene,'SH003',sh => ({kind:'image',fileId:sh.image_file_id}))
+  assert.equal(gallery?.index,1)
+  assert.equal(gallery?.items[1].label,'渡口 · 回望')
+  assert.equal(gallery?.items.length,3)
+  assert.equal(sceneGallery(scene,'SH001',sh => ({kind:'image',fileId:sh.image_file_id})),undefined)
+})
