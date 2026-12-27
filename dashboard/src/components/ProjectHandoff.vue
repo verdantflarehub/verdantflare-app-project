@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { collectProjects } from '../platform/project-management'
 import { callTool } from '../platform/mcp'
 import {
@@ -12,6 +12,9 @@ import {
 import { selectedAudio, workbench, type WorkField, type WorkbenchChange } from '../platform/workbench'
 import CreateProjectPage from '../pages/CreateProjectPage.vue'
 import ProjectMedia from './ProjectMedia.vue'
+import MVAudioComparison from './MVAudioComparison.vue'
+import type { MVAudioChange } from '../platform/project-edit'
+import { useHost } from '../platform/host'
 
 const props = defineProps<{
   project: ProjectOpen
@@ -20,13 +23,26 @@ const props = defineProps<{
   disabled: boolean
   previewFile?: string
   audioLabel?: string
+  shots?: string[]
+  editCount?: number
 }>()
-const emit = defineEmits<{ record: [ops: WorkbenchChange[]] }>()
+const emit = defineEmits<{ record: [ops: WorkbenchChange[]]; replaceAudio: [change: MVAudioChange] }>()
+const comparing = ref(false)
+const hidden = ref(false)
+function toggleSource(event: Event) {
+  if (!(event.currentTarget as HTMLDetailsElement).open) comparing.value = false
+}
 const script = computed(() => props.project.manifest.category === 'script')
 const target = computed(() => (script.value ? 'ai_short_drama' : 'creative_video'))
 const source = computed(
   () => props.project.manifest.extensions?.['studio.source_work'] as SourceWork | undefined,
 )
+const off = useHost().appSDK.lifecycle.subscribe(e => {
+  if (!source.value) return
+  if (e === 'hidden' || e === 'dispose') hidden.value = true
+  if (e === 'active') hidden.value = false
+})
+onBeforeUnmount(off)
 const audio = computed(() => selectedAudio(props.project, props.fields))
 const previewingOther = computed(() => !!audio.value && !!props.previewFile && props.previewFile !== audio.value.file_id)
 const ready = computed(() =>
@@ -109,6 +125,7 @@ watch(
     () => props.fields.prompt?.version,
     () => props.fields.selected?.version,
     retry,
+    hidden,
   ],
   async (_, __, cleanup) => {
     let active = true
@@ -119,6 +136,7 @@ watch(
       checkingReader?.dispose()
       checkingReader = undefined
     })
+    comparing.value = false
     original.value = undefined
     originalFields.value = undefined
     destinations.value = []
@@ -128,6 +146,7 @@ watch(
     checking.value = false
     updated.value = false
     failed.value = false
+    if (hidden.value) return
     loading.value = true
     try {
       const ref = source.value
@@ -233,7 +252,7 @@ function close() {
 }
 </script>
 <template>
-  <div class="handoff">
+  <div v-if="!hidden" class="handoff">
     <span v-if="loading">正在核对关联作品…</span>
     <span v-else-if="failed"
       >暂时无法读取{{ source ? '原作的固定版本，请检查原作权限' : '关联作品' }}。<button
@@ -243,7 +262,7 @@ function close() {
         重试
       </button></span
     >
-    <details v-else-if="original && originalFields">
+    <details v-else-if="original && originalFields" @toggle="toggleSource">
       <summary>
         制作来源 · {{ original.project?.manifest.name
         }}<template v-if="originalFields.title?.value"> · {{ originalFields.title.value }}</template> ·
@@ -279,14 +298,29 @@ function close() {
           </template>
         </template>
       </template>
-      <ProjectMedia
-        v-else
-        :reader="original"
-        :file-id="originalFields.selected.value"
-        kind="audio"
-        label="选用音频"
+      <MVAudioComparison
+        v-else-if="comparing && source"
+        :source="source"
+        :disabled="disabled"
+        :shots="shots || []"
+        :edit-count="editCount || 0"
+        @confirm="emit('replaceAudio', $event)"
+        @cancel="comparing = false"
         @denied="denyOriginal"
       />
+      <template v-else>
+        <ProjectMedia
+          :reader="original"
+          :file-id="originalFields.selected.value"
+          kind="audio"
+          label="选用音频"
+          @denied="denyOriginal"
+        />
+        <button
+          v-if="updated && project.can_write && !project.production_phase && project.head_revision_id === project.revision_id"
+          class="btn" type="button" data-testid="replace-audio" :disabled="disabled" @click="comparing = true"
+        >更换音源</button>
+      </template>
       <RouterLink
         v-if="source"
         :to="{
@@ -365,6 +399,7 @@ function close() {
 .handoff:has(> dialog:only-child:not([open])) {
   display: none;
 }
+details { min-width: 0; width: 100%; overflow-wrap: anywhere; }
 summary {
   cursor: pointer;
 }

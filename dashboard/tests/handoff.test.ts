@@ -413,3 +413,135 @@ test('an open MV form cannot retarget to a changed source revision before submis
   assert.match(view.html(), /type="submit" disabled/)
   assert.equal(sent.length, 0)
 })
+
+function linkedMV() {
+  return {
+    project_id: id(40), revision_id: id(41), head_revision_id: id(41), can_write: true,
+    manifest: { name: '舞台版', category: 'creative_video', files: [], domain_documents: [],
+      extensions: { 'studio.production_format': 'mv', 'studio.source_work': ref } },
+  }
+}
+
+test('only an editable MV can compare mixes, and changes to other songs never offer a replacement', async t => {
+  const project = linkedMV()
+  const { ui, sent } = host(t, (tool, args) => {
+    assert.equal(tool, 'project.open')
+    return { ...song(), revision_id: args.revision_id || id(22) }
+  })
+  for (const state of [{can_write: false}, {production_phase:'approved'}, {head_revision_id:id(99)}, {}]) {
+    const view = await ui.mount('components/ProjectHandoff.vue', {
+      project: { ...project, ...state }, fields: {}, object: 'main', disabled: false,
+    })
+    try {
+      if (Object.keys(state).length) assert.doesNotMatch(view.html(), /更换音源/)
+      else {
+        await view.click('replace-audio')
+        assert.match(view.html(), /原曲选用的音源没有变化/)
+        assert.doesNotMatch(view.html(), /仅替换本片音源/)
+        ui.lifecycle('hidden')
+        await view.settle()
+        assert.doesNotMatch(view.html(), /第二首|更换音源/)
+        ui.lifecycle('active')
+        await view.settle()
+        assert.match(view.html(), /第二首/)
+        assert.doesNotMatch(view.html(), /仅替换本片音源/)
+      }
+    } finally { view.unmount() }
+  }
+  assert.equal(sent.length, 0)
+})
+
+test('MV recovery binds both revisions, target song, parent and brief', async () => {
+  const ui = renderer()
+  const { orderedEdit, verifyEditReadback, editHash } = ui.module('platform/project-edit.ts')
+  const project = linkedMV()
+  const audio = { project_id: ref.project_id, object: ref.object, from_revision_id: ref.revision_id, to_revision_id: id(22) }
+  const req = { project_id: project.project_id, expected_revision_id: project.revision_id, commit_id: id(44), changes: { set_mv_audio: audio } }
+  assert.deepEqual(orderedEdit(req), req)
+  const { createHash } = await import('node:crypto')
+  assert.equal(await editHash(req), createHash('sha256').update(JSON.stringify(req)).digest('hex'))
+  for (const patch of [{project_id:req.project_id}, {object:'../a'}, {object:''}, {from_revision_id:id(22)}, {extra:true}]) {
+    assert.throws(() => orderedEdit({ ...req, changes:{ set_mv_audio: {...audio, ...patch} } }))
+  }
+  assert.throws(() => orderedEdit({ ...req, changes:{ ...req.changes, set_metadata:{name:'other'} } }))
+  const updated = { ...project, parent_revision_id: req.expected_revision_id, revision_id:id(43) }
+  await assert.rejects(verifyEditReadback(req, updated), /本片音源/)
+  updated.manifest.extensions['studio.source_work'] = { ...ref, revision_id:id(22) }
+  await verifyEditReadback(req, updated)
+  await assert.rejects(verifyEditReadback(req, { ...updated, parent_revision_id:id(91) }), /本片音源/)
+  updated.manifest.domain_documents = [{ document_type:'project-content',file_id:id(51) }]
+  const document = async () => ({text:JSON.stringify({
+    schema_version:1,kind:'project-content',category:'creative_video',
+    creative_video:{direction:'music_video',brief:{key:'main',file_id:null,goal:'拍摄'},rights:[],concepts:[],selected_concept_key:null,
+      sequences:[],shots:[],takes:[],edits:[],delivery_variants:[],reviews:[],packages:[],
+      music_source:{kind:'project_file',project_id:ref.project_id,revision_id:ref.revision_id,file_id:file.file_id,content_ref:file.content_ref}},
+  })})
+  await assert.rejects(verifyEditReadback(req, updated, document), /任务书音源/)
+})
+
+test('a late take from the old mix is retained but cannot be selected against the new mix', () => {
+  const { previewSelectable, previewInputsFor } = renderer().module('platform/workbench.ts')
+  const project=linkedMV()
+  const row={prompt:field('按副歌摇镜')}
+  const candidate={...file,path:'workbench/candidate/shot.mp4'}
+  project.manifest.files=[candidate]
+  const basis=previewInputsFor(project,row)
+  const board={main:{...row,generation:{candidate_inputs:{[file.content_ref.version_id]:basis}}}}
+  assert.equal(previewSelectable(project,board,'main',file.file_id),true)
+  project.manifest.extensions['studio.source_work']={...ref,revision_id:id(22)}
+  assert.equal(previewSelectable(project,board,'main',file.file_id),false)
+  assert.equal(project.manifest.files[0],candidate)
+})
+
+test('MV workbench compares pinned audio, cancels cleanly and recovers the exact human switch', async t => {
+  const { ui, sent, store } = host(t, (name, args) => {
+    assert.equal(name, 'project.open')
+    assert.equal(args.project_id, ref.project_id)
+    const next = structuredClone(song())
+    if (args.revision_id === ref.revision_id) return next
+    assert.equal(args.revision_id, undefined)
+    next.revision_id = id(22)
+    next.manifest.files[0].content_ref.version_id = id(33)
+    next.manifest.extensions['studio.workbench'][ref.object].selected.file_version = id(33)
+    return next
+  })
+  const requested = []
+  ui.module('platform/project-reader.ts').ProjectReader.prototype.media = async function (key) {
+    requested.push([this.project.revision_id, key])
+    return 'blob:' + this.project.revision_id
+  }
+  const project = linkedMV()
+  project.manifest.extensions['studio.workbench'] = { main: {title: field('副歌 · 侧面近景')} }
+  const view = await ui.mount('components/ProjectWorkbench.vue', { reader:{project}, page:'desk', focus:'main', link:()=>'/projects' }, '/projects', {routerView:true})
+  try {
+    await view.click('replace-audio')
+    assert.deepEqual(requested, [[ref.revision_id,file.file_id],[id(22),file.file_id]])
+    await view.click('confirm-mix')
+    assert.equal(sent.length,0)
+    await view.mediaMetadata('mix-0',5,1)
+    await view.mediaMetadata('mix-1',3,1.25)
+    await view.click('beat-0')
+    await view.click('beat-1')
+    assert.match(view.html(), /缩短2.00 秒.*拍点晚0.25 秒/)
+    assert.match(view.html(), /换源后需复核的镜头.*副歌 · 侧面近景/)
+    await view.click('cancel-mix')
+    assert.equal(sent.length,0)
+    assert.equal(store.size,0)
+    await view.click('replace-audio')
+    await view.mediaMetadata('mix-0',5)
+    await view.mediaMetadata('mix-1',3)
+    await view.click('confirm-mix')
+    assert.equal(sent.length,1)
+    assert.equal(sent[0].path,'/api/v1/project/edit')
+    const request=sent[0].body
+    assert.equal(request.project_id,project.project_id)
+    assert.equal(request.expected_revision_id,project.revision_id)
+    assert.deepEqual(request.changes,{set_mv_audio:{project_id:ref.project_id,object:ref.object,from_revision_id:ref.revision_id,to_revision_id:id(22)}})
+    assert.match(view.html(),/查询原单/)
+    await view.click('query-save')
+    assert.equal(sent[1].path,'/api/v1/project/commit_status')
+    assert.deepEqual(sent[1].body,{project_id:project.project_id,commit_id:request.commit_id})
+    assert.equal(sent.filter(r=>r.path.endsWith('/edit')).length,1)
+    assert.equal(project.manifest.extensions['studio.source_work'].revision_id,ref.revision_id)
+  } finally { view.unmount() }
+})

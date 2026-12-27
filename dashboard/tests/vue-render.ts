@@ -24,7 +24,7 @@ function memoryOps() {
   const remove = (child: Node) => { const parent = child.parent; if (parent) { parent.children.splice(parent.children.indexOf(child), 1); child.parent = undefined } }
   return {
     // Element refs may call common DOM methods during mount/unmount (e.g. dialog.close()); keep them inert.
-    createElement: (tag: string) => Object.assign(node(tag), { options: [], selectedIndex: -1, value: '', close() {}, showModal() {}, querySelector(this:Node, tag:string) { return this.children.find(el=>el.tag===tag) ?? null }, pause() {}, focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }),
+    createElement: (tag: string) => Object.assign(node(tag), { options: [], selectedIndex: -1, value: '', close() {}, showModal() {}, querySelector(this:Node, tag:string) { return this.children.find(el=>el.tag===tag) ?? null }, pause() {}, load() {}, removeAttribute(this: Node, name: string) { delete this.props[name] }, focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }),
     createText: (text: string) => node('#text', text),
     createComment: (text: string) => node('#comment', text),
     setText: (n: Node, text: string) => { n.text = text },
@@ -116,6 +116,13 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         ;(target.props.onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} })
         await settle()
       }
+      async function mediaMetadata(testid: string, duration: number, currentTime = 0) {
+        const el = find(testid)
+        if (!el || typeof el.props.onLoadedmetadata !== 'function') throw Error('Missing media: ' + testid)
+        Object.assign(el, { duration, currentTime })
+        el.props.onLoadedmetadata({ currentTarget: el })
+        await settle(2)
+      }
       async function fill(testid: string, value: string) {
         const target = find(testid)
         const update = target?.props['onUpdate:modelValue']
@@ -142,7 +149,7 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         await settle()
       }
       async function navigate(to: string) { await router.push(to); await settle() }
-      return { html: () => serialize(root), settle, click, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
+      return { html: () => serialize(root), settle, click, mediaMetadata, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
     },
     /** The client-mode instance of a source module, e.g. to throw the same MCPRequestError class the page checks. */
     module(path: string) { return load(resolve(frontend, 'src', path), false) },

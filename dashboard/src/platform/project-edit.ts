@@ -10,7 +10,9 @@ import { orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workben
 
 export const exportAspects = { original:'原画幅', landscape:'横版 16:9', portrait:'竖版 9:16', square:'方形 1:1' } as const
 export type ExportAspect = keyof typeof exportAspects
+export type MVAudioChange = { project_id: string; object: string; from_revision_id: string; to_revision_id: string }
 export interface EditChanges {
+  set_mv_audio?: MVAudioChange
   creative_export?: { edit_key: string; aspect: ExportAspect }
   workbench?: WorkbenchChange[]
   set_score_source?: { key: string; project_id: string; revision_id: string; song_key: string }
@@ -38,8 +40,16 @@ export function hasProjectEditRecovery(context: Readonly<Context>, storage: Reco
 /** Match Go CommitRequest / Changes field order and escaping for exact recovery. */
 export function orderedEdit(request: EditRequest): EditRequest {
   const c = request.changes
-  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['creative_export', 'workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_shot_look', 'set_score_source'].includes(k))) fail('保存请求不完整。')
+  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_mv_audio', 'creative_export', 'workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_shot_look', 'set_score_source'].includes(k))) fail('保存请求不完整。')
   const changes: EditChanges = {}
+  if ('set_mv_audio' in c) {
+    const a = c.set_mv_audio
+    if (!a || Object.keys(c).length !== 1 || Object.keys(a).sort().join(',') !== 'from_revision_id,object,project_id,to_revision_id' ||
+        !validID(a.project_id) || a.project_id === request.project_id || !validID(a.from_revision_id) || !validID(a.to_revision_id) ||
+        a.from_revision_id === a.to_revision_id || typeof a.object !== 'string' || !/^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(a.object))
+      return fail('请核对原曲和新选用的音源。')
+    changes.set_mv_audio = { project_id: a.project_id, object: a.object, from_revision_id: a.from_revision_id, to_revision_id: a.to_revision_id }
+  }
   if ('creative_export' in c) {
     const op = c.creative_export
     if (!op || Object.keys(c).length !== 1 || Object.keys(op).sort().join(',') !== 'aspect,edit_key' ||
@@ -85,7 +95,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
       return { document_type: d.document_type, file_id: d.file_id }
     })
   }
-  if (!changes.creative_export && !changes.workbench && !changes.set_score_source && !changes.set_shot_look && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
+  if (!changes.set_mv_audio && !changes.creative_export && !changes.workbench && !changes.set_score_source && !changes.set_shot_look && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
   const result = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes }
   if (new TextEncoder().encode(JSON.stringify(result)).length > 1024 * 1024) fail('修改超过单次保存大小，请缩短内容。')
   return result
@@ -108,6 +118,20 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
   if (request.changes.workbench) {
     if (project.parent_revision_id!==request.expected_revision_id) fail('项目修订已改变。')
     verifyWorkbench(project, request.changes.workbench, request.commit_id)
+  }
+  const audio = request.changes.set_mv_audio
+  if (audio) {
+    const m = project.manifest
+    const src = m.extensions?.['studio.source_work'] as { project_id: string; object: string; revision_id: string } | undefined
+    if (project.parent_revision_id !== request.expected_revision_id || m.category !== 'creative_video' || m.extensions?.['studio.production_format'] !== 'mv' ||
+        src?.project_id !== audio.project_id || src.object !== audio.object || src.revision_id !== audio.to_revision_id)
+      fail('本片音源与确认的版本不匹配，请核对原提交。')
+    const doc = m.domain_documents.find(d => d.document_type === 'project-content')
+    if (doc) {
+      const fixed = parseProjectContent((await document(doc.file_id)).text, project).creative_video?.music_source
+      if (fixed?.kind !== 'project_file' || fixed.project_id !== audio.project_id || fixed.revision_id !== audio.to_revision_id)
+        fail('任务书音源与本片不一致。')
+    }
   }
   const output = request.changes.creative_export
   if (output) {
@@ -206,7 +230,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
         if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' &&
-            (record?.request.changes.upsert_files || record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_shot_look || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
+            (record?.request.changes.set_mv_audio || record?.request.changes.upsert_files || record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_shot_look || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
           const error = new Error('未查到原提交，可使用相同的提交编号重试。')
           error.name = 'EditNotReceived'
           throw error

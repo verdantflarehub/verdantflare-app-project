@@ -8,7 +8,7 @@ import { ProjectReader } from '../platform/project-reader'
 import { projectMenus } from '../platform/project-management'
 import { deliveryUploader, uploadAccessDenied } from '../platform/delivery-import'
 import { commitID } from '../platform/asset-import'
-import { createProjectEditor, verifyEditReadback } from '../platform/project-edit'
+import { createProjectEditor, verifyEditReadback, type MVAudioChange } from '../platform/project-edit'
 import {
   creationAccessHint,
   generationPrompt,
@@ -211,7 +211,11 @@ function selectText(e: Event) {
   selection.value = text.trim() ? { start, end, text } : undefined
 }
 const editor = createProjectEditor(appSDK, window.localStorage, project.value.project_id)
-const recovery = ref(!!editor.pending()?.request.changes.workbench)
+function pendingWork() {
+  const edits = editor.pending()?.request.changes
+  return !!(edits?.workbench || edits?.set_mv_audio)
+}
+const recovery = ref(pendingWork())
 const drama = computed(() =>
   category.value === 'ai_short_drama'
     ? projectContentView(project.value, props.reader.content)?.ai_short_drama
@@ -619,20 +623,20 @@ function edits(): WorkbenchChange[] {
     base: bases.value[field],
   }))
 }
-async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | 'retry' = 'save') {
+async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | 'retry' = 'save', audio?: MVAudioChange) {
   if (
     busy.value ||
     (!writer.value && mode !== 'query') ||
     conflict.value ||
-    (mode === 'save' && unresolved.value)
+    (mode === 'save' && (unresolved.value || (audio && (dirty.value || recovery.value || generating.value))))
   )
     return false
   busy.value = true
   note.value = '正在保存…'
   try {
-    if (mode === 'save') await editor.begin(project.value.revision_id, { workbench: ops })
+    if (mode === 'save') await editor.begin(project.value.revision_id, audio ? { set_mv_audio: audio } : { workbench: ops })
     const original = editor.pending()?.request
-    if (!original?.changes.workbench) throw Error('请先在项目中恢复原操作。')
+    if (!original || (!original.changes.workbench && !original.changes.set_mv_audio)) throw Error('请先在项目中恢复原操作。')
     const r =
       mode === 'query'
         ? await editor.status(project.value.revision_id !== original.expected_revision_id)
@@ -678,7 +682,7 @@ async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | '
     return false
   } finally {
     busy.value = false
-    recovery.value = !!editor.pending()?.request.changes.workbench
+    recovery.value = pendingWork()
   }
 }
 async function add(count = 1) {
@@ -1021,6 +1025,9 @@ function exportText() {
       :audio-label="category === 'music' && chosenFile ? [current.name, fileLabel(chosenFile.file_id)].join(' · ') : undefined"
       :fields="fields"
       :disabled="!writer || busy || dirty || conflict || generating || recovery"
+      :shots="form === 'mv' ? objects.filter(item => item.position?.shot || data[item.key]).map(item => item.name) : undefined"
+      :edit-count="reader.content?.creative_video?.edits.length"
+      @replace-audio="save([], 'save', $event)"
       @record="save($event)"
     />
     <div
@@ -1527,7 +1534,7 @@ function exportText() {
           <div class="row" aria-live="polite">
             <button v-if="conflict" class="btn" @click="refresh">读取当前稿</button>
             <template v-else-if="recovery"
-              ><button class="btn" :disabled="busy" @click="save([], 'query')">查询原单</button
+              ><button class="btn" data-testid="query-save" :disabled="busy" @click="save([], 'query')">查询原单</button
               ><button class="btn" :disabled="busy" @click="save([], 'retry')">恢复原提交</button></template
             >
             <button

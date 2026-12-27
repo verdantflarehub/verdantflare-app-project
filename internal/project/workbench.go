@@ -363,6 +363,17 @@ func (s *Service) previewInputs(ctx context.Context, p Principal, r CommitReques
 	})
 }
 
+// Bind a generated MV candidate to the song that was in use at submission.
+// The short legacy receipt can still be archived using its immutable revision.
+func previewInputsFor(m Manifest, row map[string]workField) string {
+	inputs := generationInputs(m.Category, row)
+	var source SourceWork
+	if m.Category == "creative_video" && json.Unmarshal(m.Extensions[sourceWorkKey], &source) == nil && ValidID(source.RevisionID) {
+		inputs += "|" + source.RevisionID
+	}
+	return inputs
+}
+
 func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load func(string) (Manifest, error)) (string, error) {
 	current, err := load(expected)
 	if err != nil {
@@ -395,10 +406,10 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 		}
 		row := original[op.Object]
 		if strings.TrimSpace(row["prompt"].Value) == "" || receipt.Versions == "" ||
-			generationInputs(source.Category, row) != receipt.Versions {
+			(previewInputsFor(source, row) != receipt.Versions && generationInputs(source.Category, row) != receipt.Versions) {
 			return "", ErrConflict
 		}
-		return receipt.Versions, nil
+		return previewInputsFor(source, row), nil
 	}
 	return "", ErrConflict
 }
@@ -409,7 +420,7 @@ func previewSelectable(m Manifest, w workbench, object string, choice workField)
 		return choice.Value == ""
 	}
 	if inputs, ok := w[object]["generation"].CandidateInputs[version]; ok {
-		return inputs != "" && inputs == generationInputs(m.Category, w[object])
+		return inputs != "" && inputs == previewInputsFor(m, w[object])
 	}
 	for _, row := range w {
 		if _, ok := row["generation"].CandidateInputs[version]; ok {

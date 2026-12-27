@@ -379,7 +379,7 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 		if err != nil {
 			return Result{}, err
 		}
-		if r.Changes != nil && (r.Changes.Workbench != nil || r.Changes.CreativeExport != nil) && previous.Category == "creative_video" {
+		if plan.MVAudio != nil || (r.Changes != nil && (r.Changes.Workbench != nil || r.Changes.CreativeExport != nil) && previous.Category == "creative_video") {
 			phase, e := productionPhase(ctx, tx, p.OrganizationID, r.ProjectID, r.ExpectedRevisionID)
 			if e != nil {
 				return Result{}, e
@@ -518,6 +518,12 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 	}
 	if head != c.Expected {
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
+	}
+	if e = s.executeMVAudio(ctx, p, &c); e != nil {
+		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
+			return s.terminal(ctx, p, c, "failed", e)
+		}
+		return Result{}, e
 	}
 	if e = s.executeExport(ctx, p, &c); e != nil {
 		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
@@ -760,6 +766,18 @@ func (s *Service) publish(ctx context.Context, p Principal, c commitRecord) (Res
 	if head != c.Expected {
 		_ = tx.Rollback(ctx)
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
+	}
+	if a := c.Plan.MVAudio; a != nil {
+		if e = a.lockSource(ctx, tx, p); e != nil {
+			_ = tx.Rollback(ctx)
+			if errors.Is(e, ErrConflict) {
+				return s.terminal(ctx, p, c, "conflict", e)
+			}
+			if errors.Is(e, ErrForbidden) {
+				return s.terminal(ctx, p, c, "failed", e)
+			}
+			return Result{}, e
+		}
 	}
 	result := Result{ProjectID: c.ProjectID, RevisionID: c.Revision, ManifestRef: *c.Plan.ManifestRef, Manifest: c.Plan.Manifest, Invalidated: c.Plan.Invalidated}
 	ref, _ := json.Marshal(result.ManifestRef)

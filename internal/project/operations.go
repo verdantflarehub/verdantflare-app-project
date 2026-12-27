@@ -247,6 +247,7 @@ type WorldReceipt struct {
 	Result  *WorldResult `json:"result,omitempty"`
 }
 type preparePlan struct {
+	MVAudio         *mvAudioChange          `json:"mv_audio,omitempty"`
 	Export          *exportPlan             `json:"creative_export,omitempty"`
 	FilmRehearsal   string                  `json:"film_rehearsal,omitempty"`
 	Film            *filmState              `json:"film,omitempty"`

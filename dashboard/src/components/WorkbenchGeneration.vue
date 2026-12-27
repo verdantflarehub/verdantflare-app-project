@@ -4,7 +4,7 @@ import { useHost } from '../platform/host'
 import { commitID } from '../platform/asset-import'
 import type { Json } from '../platform/types'
 import type { ProjectOpen } from '../platform/project-content'
-import { creationAccessHint, inputVersions, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
+import { creationAccessHint, previewInputsFor, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
 
 type Model = {
   promptLimit?: number
@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
 })
 const category = computed(() => props.project.manifest.category)
 const prompt = computed(() => generationPrompt(category.value, (k) => props.fields[k]?.value || ''))
-const versions = computed(() => inputVersions(category.value, props.fields))
+const versions = computed(() => previewInputsFor(props.project, props.fields))
 const stale = computed(() => result.value && result.value.versions !== versions.value)
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const invalid = computed(() => {
