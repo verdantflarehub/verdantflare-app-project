@@ -182,6 +182,8 @@ function toggleLoop() {
   grid-template-columns: minmax(0, 1fr);
 }
 audio {
+  min-width: 0;
+  max-width: 100%;
   width: 100%;
 }
 .switch {

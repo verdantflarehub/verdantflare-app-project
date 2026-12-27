@@ -1249,6 +1249,17 @@ function exportText() {
 </template>
 
 <style scoped>
+.workbench {
+  container: project-workbench / inline-size;
+}
+.stageview,
+.editor {
+  grid-template-columns: minmax(0, 1fr);
+}
+.preview,
+.preview > div {
+  min-width: 0;
+}
 .workbench,
 .box,
 fieldset {
@@ -1415,25 +1426,33 @@ textarea {
 .workbench .item-name:focus {
   border-color: var(--line-strong);
 }
-@media (max-width: 960px) {
+@container project-workbench (max-width: 960px) {
   .desk,
-  .desk.writing,
-  .tiles {
-    grid-template-columns: 1fr 1fr;
+  .desk.writing {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 740px) {
+@container project-workbench (max-width: 740px) {
   .desk,
   .desk.writing,
-  .tiles,
   .pair {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .stageview {
     min-height: 0;
   }
   .preview {
     min-height: 120px;
+  }
+}
+@media (max-width: 960px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 740px) {
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .tiles.story-links {
