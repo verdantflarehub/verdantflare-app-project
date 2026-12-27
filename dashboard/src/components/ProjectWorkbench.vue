@@ -13,6 +13,7 @@ import {
   generationPrompt,
   importedTrack,
   previewSelectable,
+  selectedAudio,
   mvAudioObject,
   originalVideoObject,
   mediaKind,
@@ -39,6 +40,7 @@ import { projectAssets, type AssetView, type AssetEntry } from '../platform/work
 import ShotPlayback from './ShotPlayback.vue'
 import { imageReview } from '../platform/image-review'
 import VisibleThumbnail from './VisibleThumbnail.vue'
+import { rangeLabel, rangeProblem, rangeText, rangeValue, savedRange } from '../platform/music-range'
 import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
@@ -240,6 +242,7 @@ const labels = computed<Record<string, string>>(() =>
     ['continuity', '检查前后镜'],
     ['check_request', '检查要求'],
     ['revision_request', '修改要求'],
+    ['redraw_range', '副歌选段'],
     ['plan', '导演安排'],
     ['priority', '关键镜 · 优先理由'],
     ['first', '首拍安排'],
@@ -432,6 +435,34 @@ const audition = computed(
   () =>
     category.value === 'music' && visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'audio',
 )
+const trackPlayer = ref<InstanceType<typeof TrackAudition>>()
+const redraw = computed(() => category.value === 'music' && skill.value === '重做副歌')
+const storedRange = computed(() => category.value === 'music' ? savedRange(fields.value, chosenFile.value) : undefined)
+const rangeState = computed(() => {
+  if (!redraw.value) return
+  const source = chosenFile.value, playing = trackPlayer.value?.selection, old = storedRange.value
+  const problem = rangeProblem(source, playing)
+  if (problem || !source || !playing) return { message: problem }
+  const text = rangeText(playing)
+  if (!read('revision_request').trim()) return { message: text + ' · 请填写本段修改要求。' }
+  if (!changes.value.revision_request && !fields.value.revision_request?.human)
+    return { message: '请先核对并填写本段修改要求。' }
+  if (Object.keys(changes.value).some(k => k !== 'revision_request'))
+    return { message: '请先保存其他修改，再确认本段。' }
+  if (!dirty.value && old && old.start === playing.start && old.end === playing.end)
+    return { message: '已保存 · ' + text, ready: true }
+  const value = rangeValue(source, playing, fields.value, !!changes.value.revision_request)
+  return { message: '本次选段 · ' + text, value }
+})
+const rangeEdit = computed(() => writer.value && rangeState.value?.value)
+function saveInput() {
+  const ops = edits()
+  if (rangeEdit.value) ops.push({
+    object: current.value.key, field: 'redraw_range', action: 'edit',
+    base: fields.value.redraw_range?.version, value: rangeEdit.value,
+  })
+  if (ops.length) void save(ops)
+}
 const inSequence = ref(false)
 const playback = computed(() =>
   visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'video'
@@ -679,6 +710,7 @@ function savePlan() {
   if (dirty.value) void save()
 }
 function showValue(field: string, value: string) {
+  if (field === 'redraw_range') return rangeLabel(value)
   if (field === 'first') return value === '1' ? '首拍' : value ? '请核对首拍安排' : '不首拍'
   if (field === 'final') return '保留在确认时的修订中'
   if (field === 'generation') {
@@ -836,6 +868,12 @@ const handoff = computed(() =>
       '，对象 ' +
       current.value.key,
     '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。' + (video.value ? '沿用正式拍摄单和审核条件。' : ''),
+    ...(redraw.value && rangeState.value?.ready && storedRange.value && chosenFile.value ? [
+      '只处理已选音频 ' + chosenFile.value.file_id + '，固定版本 ' + chosenFile.value.content_ref.version_id,
+      '按原时间轴处理 ' + rangeText(storedRange.value) + '。不能缩短选段、重做整曲或修改原件、选用及关联 MV。',
+      '先检查当前修订、音源权限、局部重绘能力和格式。缺少依据请停止并告知，不将试听版用作母带。',
+      ...['voice', 'mix'].map(k => fields.value[k] ? labels.value[k] + ' · ' + (read(k) || '已明确清空') : '').filter(Boolean),
+    ] : []),
     ...(lookSource.value ? [
       '仅提取本图参考的造型和光线，交回可编辑描述，不出图、不改稿。若文件或版本不一致，请停止并提示重选。',
       '参考文件 ' + lookSource.value.file_id + '，固定版本 ' + lookSource.value.content_ref.version_id,
@@ -846,6 +884,7 @@ const handoff = computed(() =>
   ].join('\n'),
 )
 async function copyHandoff() {
+  if (redraw.value && (!rangeState.value?.ready || conflict.value || !storedRange.value)) return
   if (extractLook.value && !lookSource.value) return
   if (!writer.value || dirty.value || busy.value || generating.value || recovery.value || !read(requestField.value).trim()) return
   try {
@@ -1058,7 +1097,9 @@ function exportText() {
           <p v-if="o.description">{{ o.description }}</p>
           <dl v-for="(v, k) in data[o.key]" :key="k">
             <dt>{{ labels[k] || k }} {{ v.human ? '· 人工确认' : '' }}</dt>
-            <dd>{{ showValue(k, v.value) }}</dd>
+            <dd>{{ showValue(k, v.value) }}<template
+              v-if="k === 'redraw_range' && !savedRange(data[o.key], selectedAudio(project, data[o.key]))"
+            > · 待重新确认</template></dd>
             <small v-if="v.suggestions?.length">{{ v.suggestions.length }} 条建议</small>
           </dl>
           <p v-if="pictureViews?.get(o.key)?.summary">{{ pictureViews.get(o.key)?.summary }}</p>
@@ -1146,6 +1187,8 @@ function exportText() {
               <h3 v-if="compareSelected" :title="fileLabel(visibleMedia!)">预览 · {{ fileLabel(visibleMedia!) }}</h3>
               <h3 v-else-if="pictures && second">{{ current.name }}</h3>
               <TrackAudition
+                ref="trackPlayer"
+                :initial="storedRange"
                 v-if="audition && visibleMedia"
                 :key="[project.project_id, project.revision_id, current.key].join('/')"
                 :reader="reader"
@@ -1358,11 +1401,17 @@ function exportText() {
               </template>
               <template v-else-if="!script"
                 ><p v-if="shotScope" class="copy">{{ shotScope }}</p>
+                <template v-if="redraw">
+                  <p v-if="fields.redraw_range && !storedRange" data-testid="previous-range">
+                    原选段 {{ rangeLabel(fields.redraw_range.value) }} · 音源或要求已变化，请重新确认。
+                  </p>
+                  <p data-testid="range-state">{{ rangeState?.message }}</p>
+                </template>
                 <p v-if="extractLook" data-testid="picture-source">
                   {{ dirty ? '请先保存本次修改。' : lookSource ? '只读取本图参考 · ' + fileLabel(lookSource.file_id) : '请返回创作，重新选择并保存本图的参考图片。' }}
                 </p>
-                <p v-if="!extractLook || lookSource">尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
-                <button class="btn" data-testid="copy-handoff" :disabled="dirty || !read(requestField).trim() || (extractLook && !lookSource)" @click="copyHandoff">
+                <p v-if="(!extractLook || lookSource) && (!redraw || rangeState?.ready)">尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
+                <button class="btn" data-testid="copy-handoff" :disabled="dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
                   复制委托
                 </button>
                 <WorkbenchContinuity
@@ -1440,13 +1489,13 @@ function exportText() {
               ><button class="btn" :disabled="busy" @click="save([], 'retry')">恢复原提交</button></template
             >
             <button
-              v-else-if="dirty"
+              v-else-if="dirty || rangeEdit"
               class="btn primary"
               data-testid="save-workbench"
               :disabled="busy || generating || !writer || unresolved"
-              @click="save()"
+              @click="saveInput"
             >
-              保存修改
+              {{ rangeEdit ? (dirty ? '保存选段与要求' : '确认选段') : '保存修改' }}
             </button>
             <button
               v-if="pendingReference && !conflict && !recovery"
