@@ -85,6 +85,9 @@ function parseScript(projectId: string, parts: string[], query: DramaQuery): Dra
   if (!parts.length || parts[0] === 'body' && parts.length === 1) return { projectId, tab: 'script', kind: 'script', query }
   if (parts[0] === 'body' && parts.slice(1).every(isDramaKey)) return { projectId, tab: 'script', kind: 'script', episode: parts[1], scene: parts[2], query }
   if (parts[0] === 'character' && parts.length === 2 && isDramaKey(parts[1])) return { projectId, tab: 'script', kind: 'character', material: parts[1], query }
+  if (parts[0] === 'continuity' && parts.length === 4 && parts.slice(1).every(isDramaKey)) {
+    return { projectId, tab: 'continuity', kind: 'continuity', episode: parts[1], scene: parts[2], continuity: parts[3], query }
+  }
   if (parts[0] === 'continuity' && parts.length === 2 && isDramaKey(parts[1])) return { projectId, tab: 'continuity', kind: 'continuity', continuity: parts[1], query }
   if (parts.length === 1 && scriptKinds.has(parts[0])) return { projectId, tab: parts[0] === 'continuity' ? 'continuity' : 'script', kind: parts[0], query }
   return { projectId, tab: 'script', kind: 'script', query }
@@ -200,7 +203,12 @@ export function dramaPath(view: DramaView): string {
     const mode=view.view==='boards'||view.view==='quality'?view.view:'shots'
     return `${base}/production/${mode}${parts.length ? '/' + parts.join('/') : ''}`
   }
-  if (view.kind === 'continuity' || view.tab === 'continuity') return view.continuity ? `${base}/script/continuity/${view.continuity}` : `${base}/script/continuity`
+  if (view.kind === 'continuity' || view.tab === 'continuity') {
+    const list = `${base}/script/continuity`
+    if (!view.continuity) return list
+    if (!view.episode && !view.scene) return `${list}/${view.continuity}`
+    return view.episode && view.scene ? `${list}/${view.episode}/${view.scene}/${view.continuity}` : list
+  }
   if (view.tab === 'script' && view.kind === 'character' && view.material) return `${base}/script/character/${view.material}`
   if (view.tab === 'script' && view.kind && scriptKinds.has(view.kind) && view.kind !== 'script' && !view.material) return `${base}/script/${view.kind}`
   if (view.tab === 'script' || view.kind === 'script') {

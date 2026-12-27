@@ -121,3 +121,27 @@ test('file detail returns to the filtered batch without leaking its search into 
   assert.equal(files.q,'sample');assert.equal(files.shown,'120');assert.equal(files.fileType,'document')
   assert.notEqual(crumbs[1].to.query.q,'sample')
 })
+
+test('continuity links preserve episode and scene while normalizing to the current project', () => {
+  const base = `/ai_short_drama/${a}/script/continuity`
+  const legacy = `${base}/SH003?revision=${b}`
+  assert.equal(canonicalRoute('project', legacy), base + '/SH003')
+  for (const [episode, scene] of [['E1', 'S1'], ['E2', 'S1'], ['E2', 'S2']]) {
+    const path = `${base}/${episode}/${scene}/SH003`
+    const full = path + '?revision=' + b
+    assert.equal(canonicalRoute('project', full), path)
+    const view = parseDramaPath(full)!
+    assert.deepEqual([view.episode, view.scene, view.continuity, view.query.revision], [episode, scene, 'SH003', b])
+    assert.deepEqual(dramaBrowserTarget(legacy, { episode, scene }), {path, query:{}})
+    assert.equal(dramaBrowserTarget(full, {tab:'production', shot:'SH003', continuity:undefined})?.path,
+      `/ai_short_drama/${a}/production/shots/${episode}/${scene}/SH003`)
+  }
+})
+
+test('incomplete or invalid continuity scopes never become legacy shot links', () => {
+  const base = `/ai_short_drama/${a}/script/continuity`
+  for (const suffix of ['E2/SH003', 'E2/S2/SH003/more', 'E2/S%2F2/SH003', 'E2/' + 's'.repeat(65) + '/SH003']) {
+    assert.equal(parseDramaPath(base + '/' + suffix)?.continuity, undefined)
+  }
+  assert.equal(dramaBrowserTarget(base + '/SH003', {episode:'E2'})?.path, base)
+})
