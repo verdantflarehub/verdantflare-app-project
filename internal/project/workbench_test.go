@@ -465,3 +465,72 @@ func TestRequestedPlanUsesProjectFormat(t *testing.T) {
 		t.Fatal("legacy project routing lost")
 	}
 }
+
+func TestFirstShotDecision(t *testing.T) {
+	for _, tc := range []struct{ category, a, b, other string }{
+		{"creative_video", "shot/SH003", "shot/SH002", ""},
+		{"ai_short_drama", "shot/E2/S1/SH003", "shot/E2/S1/SH002", "shot/E1/S1/SH003"},
+	} {
+		t.Run(tc.category, func(t *testing.T) {
+			m := Manifest{Category: tc.category, SchemaVersion: 1, Kind: "project", ProjectID: newID(), Name: "片", Status: "draft", EntryDocumentID: newID(), Selections: []Selection{}, DomainDocuments: []DomainDocument{}, AssetRefs: []AssetRef{}, RunRefs: []RunRef{}}
+			m.Files = []File{{ID: m.EntryDocumentID, Path: "brief.md", Role: "review", Content: ContentRef{newID(), newID(), newID()}}}
+			apply := func(human bool, want error, ops ...WorkbenchChange) string {
+				t.Helper()
+				id := newID()
+				plan, err := prepareWorkbench(human)(m, CommitRequest{CommitID: id, Changes: &Changes{Workbench: &ops}})
+				if err != want {
+					t.Fatalf("got %v want %v", err, want)
+				}
+				if err == nil {
+					m = plan.Manifest
+				}
+				return id
+			}
+			one, none, bad := "1", "", "yes"
+			first := WorkbenchChange{Object: tc.a, Field: "first", Action: "edit", Value: &one}
+			if tc.other != "" {
+				copy := first
+				copy.Object = tc.other
+				apply(true, nil, copy)
+			}
+			second := WorkbenchChange{Object: tc.b, Field: "first", Action: "draft", Value: &bad}
+			apply(false, ErrInvalid, second)
+			second.Value = &one
+			apply(false, ErrConflict, WorkbenchChange{Object: tc.a, Field: "first", Action: "draft", Value: &one}, second)
+			first.Base = apply(true, nil, first)
+			apply(false, ErrConflict, second)
+			second.Action = "edit"
+			second.Value = &none
+			second.Base = apply(true, nil, second)
+			second.Action = "suggest"
+			second.Reason = "接戏"
+			second.Impact = "替换首拍"
+			second.Value = &bad
+			apply(false, ErrInvalid, second)
+			second.Value = &one
+			suggestion := apply(false, nil, second)
+			choose := WorkbenchChange{Object: tc.b, Field: "first", Action: "adopt", Suggestion: suggestion, Base: second.Base}
+			apply(true, ErrConflict, choose)
+			first.Value = &none
+			stale := first
+			stale.Base = newID()
+			apply(true, ErrConflict, choose, stale)
+			version := apply(true, nil, choose, first)
+			w, _ := readWorkbench(m)
+			if w[tc.a]["first"].Value != "" || w[tc.b]["first"].Value != "1" || w[tc.b]["first"].Version != version || w[tc.a]["first"].Version != version || !w[tc.b]["first"].Human {
+				t.Fatal("incomplete swap")
+			}
+			if tc.other != "" && w[tc.other]["first"].Value != "1" {
+				t.Fatal("changed another scene")
+			}
+			first.Base = version
+			first.Value = &one
+			second.Base = version
+			second.Action = "edit"
+			second.Reason = ""
+			second.Impact = ""
+			second.Value = &none
+			apply(true, nil, second, first)
+		})
+	}
+}

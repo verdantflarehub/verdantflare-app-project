@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { moveShot,saveOrder,shootingList,shotPriorities } from '../src/platform/shot-order.ts'
+import { firstShotChanges,moveShot,saveOrder,shootingList,shotPriorities } from '../src/platform/shot-order.ts'
 import { inputVersions,orderWorkbench,workObjects } from '../src/platform/workbench.ts'
 
 const group={episode:'E2',scene:'pier'}
@@ -45,4 +45,20 @@ test('first shot switches atomically in scope without rewriting human text or ch
  assert.equal(inputVersions('ai_short_drama',row),inputVersions('ai_short_drama',{...row,priority:prior,first:prior}))
  assert.throws(()=>shotPriorities(board,['a'],'a','','原因',true))
  assert.throws(()=>shotPriorities(board,['a'],'b','动作','原因',true))
+})
+
+test('first shot adoption names the displaced shot and cannot reuse a stale or mismatched proposal',()=>{
+ const id=(i:number)=>'01900000-0000-7000-8000-'+String(i).padStart(12,'0')
+ const proposal={base:id(1),id:id(2),value:'1',reason:'手部接点',impact:'本场'}
+ const old={first:{value:'1',human:true,version:id(3)}}
+ const board={a:{first:{value:'',human:true,version:id(1),suggestions:[proposal]}},b:old,c:old}
+ const apply=(s=proposal)=>firstShotChanges(board,['a','b'],'a',true,s)
+ assert.deepEqual(orderWorkbench(apply()),[
+   {object:'b',field:'first',base:id(3),value:'',action:'edit'},
+   {object:'a',field:'first',base:id(1),suggestion:id(2),action:'adopt'},
+ ])
+ assert.throws(()=>apply({...proposal,id:id(5)}))
+ assert.throws(()=>apply({...proposal,value:''}))
+ board.a.first.version=id(4)
+ assert.throws(()=>apply())
 })

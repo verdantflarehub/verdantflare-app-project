@@ -1,5 +1,5 @@
 import type { CreativeVideoContent } from './project-content.ts'
-import type { Workbench, WorkbenchChange } from './workbench.ts'
+import type { Workbench, WorkbenchChange, Proposal } from './workbench.ts'
 
 export type ShotGroup = { episode: string; scene: string } | { sequence: string }
 export type ExtraShot = { key: string; title: string; script_anchor: string; duration_seconds?: number }
@@ -54,6 +54,29 @@ export function shootingList(film: CreativeVideoContent) {
   return [...keys].flatMap(k => shots.get(k) || [])
 }
 
+// An episode can reuse shot numbers. A creative film can reuse a shot across sequences.
+export function firstShotChanges(board: Workbench, scope: string[], object: string, first: boolean, proposal?: Proposal) {
+  if (!scope.includes(object)) throw Error('请核对首拍范围。')
+  const current = board[object]?.first
+  const value = first ? '1' : ''
+  const changes: WorkbenchChange[] = []
+  if (first) for (const key of scope) {
+    const before = board[key]?.first
+    if (key !== object && before?.value === '1') {
+      changes.push({object:key,field:'first',action:'edit',value:'',base:before.version})
+    }
+  }
+  if (proposal) {
+    if (proposal.base !== current?.version || proposal.value !== value ||
+        !current.suggestions?.some(s => s.id === proposal.id && s.base === proposal.base && s.value === value))
+      throw Error('首拍建议已过期，请重读项目。')
+    changes.push({object,field:'first',action:'adopt',base:current.version,suggestion:proposal.id})
+  } else if ((current?.value ?? '') !== value) {
+    changes.push({object,field:'first',action:'edit',value,...(current && {base:current.version})})
+  }
+  return changes
+}
+
 // First to shoot is independent of playback. Change the old and new flags in one CAS.
 export function shotPriorities(board: Workbench, scope: string[], object: string, action: string, reason: string, first: boolean) {
   if (!scope.includes(object) || (reason.trim() && !action.trim())) throw Error('请核对本镜的必拍动作。')
@@ -64,9 +87,5 @@ export function shotPriorities(board: Workbench, scope: string[], object: string
   }
   if (reason.trim()) edit(object,'board',action)
   edit(object,'priority',reason.trim())
-  if (first) for (const key of scope) {
-    if (key !== object && board[key]?.first?.value === '1') edit(key,'first','')
-  }
-  edit(object,'first',first ? '1' : '')
-  return changes
+  return [...changes, ...firstShotChanges(board,scope,object,first)]
 }

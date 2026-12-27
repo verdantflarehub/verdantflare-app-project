@@ -293,3 +293,52 @@ func TestImportedMVTrackAdmission(t *testing.T) {
 		t.Fatal("source drift")
 	}
 }
+
+func TestFirstShotSuggestionCommitAndReplay(t *testing.T) {
+	f, _, _, restart := setupPublicationIntegration(t)
+	s := restart()
+	ctx := t.Context()
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	wire := newEntryWire(t, s)
+	var project Result
+	if status, e := wire.call(p, "project.create", CreateRequest{CommitID: newID(), Name: "雨夜", Category: "ai_short_drama", ProductionFormat: "series", EntryPath: "brief.md", EntryText: "接绳"}, true, &project); e != nil || status != 200 {
+		t.Fatal(status, e)
+	}
+	req := func(rev string, changes ...WorkbenchChange) CommitRequest {
+		return CommitRequest{ProjectID: project.ProjectID, ExpectedRevisionID: rev, CommitID: newID(), Changes: &Changes{Workbench: &changes}}
+	}
+	const a, b, other = "shot/E2/S1/SH003", "shot/E2/S1/SH002", "shot/E1/S1/SH003"
+	one, empty := "1", ""
+	initial := req(project.RevisionID,
+		WorkbenchChange{Object: a, Field: "first", Action: "edit", Value: &empty},
+		WorkbenchChange{Object: b, Field: "first", Action: "edit", Value: &one},
+		WorkbenchChange{Object: other, Field: "first", Action: "edit", Value: &one})
+	saved, err := s.DashboardEdit(ctx, p, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proposed Result
+	suggest := req(saved.RevisionID, WorkbenchChange{Object: a, Field: "first", Action: "suggest", Value: &one, Base: initial.CommitID, Reason: "拍摄接点", Impact: "首拍换镜"})
+	p.RequestID = newID()
+	if status, e := wire.call(p, "project.commit", suggest, true, &proposed); e != nil || status != 200 {
+		t.Fatal(status, e)
+	}
+	accept := WorkbenchChange{Object: a, Field: "first", Action: "adopt", Base: initial.CommitID, Suggestion: suggest.CommitID}
+	if _, err := s.DashboardEdit(ctx, p, req(proposed.RevisionID, accept)); !errors.Is(err, ErrConflict) {
+		t.Fatal("second first shot", err)
+	}
+	swap := req(proposed.RevisionID, accept, WorkbenchChange{Object: b, Field: "first", Action: "edit", Base: initial.CommitID, Value: &empty})
+	result, err := s.DashboardEdit(ctx, p, swap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := restart().DashboardEdit(ctx, p, swap)
+	if err != nil || result.RevisionID != replay.RevisionID {
+		t.Fatal("replay", err)
+	}
+	w, err := readWorkbench(replay.Manifest)
+	if err != nil || w[a]["first"].Value != "1" || w[b]["first"].Value != "" || w[other]["first"].Value != "1" || w[other]["first"].Version != initial.CommitID || len(w[a]["first"].Suggestions) != 0 {
+		t.Fatal("wrong first after reload", err)
+	}
+}

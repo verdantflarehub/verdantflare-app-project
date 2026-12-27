@@ -24,6 +24,7 @@ import {
   type WorkbenchChange,
   type WorkbenchDraft,
 } from '../platform/workbench'
+import { firstShotChanges } from '../platform/shot-order'
 import { accessStatus } from '../platform/client'
 import ProductionBoard from './drama/ProductionBoard.vue'
 import { projectContentView } from '../platform/project-content'
@@ -234,6 +235,8 @@ const labels = computed<Record<string, string>>(() =>
     ['check_request', '检查要求'],
     ['revision_request', '修改要求'],
     ['plan', '导演安排'],
+    ['priority', '关键镜 · 优先理由'],
+    ['first', '首拍安排'],
     ['generation', '生成任务'],
     ['final', '剧本定稿'],
     ['title', '名称'],
@@ -242,6 +245,15 @@ const labels = computed<Record<string, string>>(() =>
     ...config.value.sections,
   ]),
 )
+const firstScope = computed(() => {
+  const pos = current.value.position
+  if (!pos?.shot || !['creative_video', 'ai_short_drama'].includes(category.value)) return []
+  return objects.value.filter(o => o.position?.shot && o.position.episode === pos.episode &&
+    o.position.scene === pos.scene).map(o => o.key)
+})
+const previousFirst = computed(() => firstScope.value
+  .filter(k => k !== current.value.key && data.value[k]?.first?.value === '1')
+  .map(k => k.split('/').at(-1)).join('、'))
 const proposals = computed(() =>
   Object.entries(fields.value).flatMap(([field, f]) =>
     (f.suggestions || []).map((s) => ({
@@ -249,6 +261,7 @@ const proposals = computed(() =>
       s,
       old:
         s.base !== f.version ||
+        (field === 'first' && (!firstScope.value.length || !['1', ''].includes(s.value))) ||
         (field === 'selected' && (!selectable(s.value) || fileVersion(s.value) !== s.file_version)),
     })),
   ),
@@ -609,6 +622,14 @@ function decide(field: string, s: Proposal, action: 'adopt' | 'keep') {
     (action === 'adopt' && s.base !== fields.value[field].version)
   )
     return
+  if (field === 'first' && action === 'adopt') {
+    try {
+      void save(firstShotChanges(data.value, firstScope.value, current.value.key, s.value === '1', s))
+    } catch {
+      note.value = '首拍建议已变化，请重读项目后核对。'
+    }
+    return
+  }
   void save([
     { object: current.value.key, field, action, base: fields.value[field].version, suggestion: s.id },
   ])
@@ -626,6 +647,7 @@ function savePlan() {
   if (dirty.value) void save()
 }
 function showValue(field: string, value: string) {
+  if (field === 'first') return value === '1' ? '首拍' : value ? '请核对首拍安排' : '不首拍'
   if (field === 'final') return '保留在确认时的修订中'
   if (field === 'generation') {
     try {
@@ -1019,8 +1041,8 @@ function exportText() {
           :aria-pressed="o.key === current.key"
           @click="choose(o.key)"
         >
-          {{ draftName(o)
-          }}<template v-if="batch && slot(o.key)">
+          {{ draftName(o) }}<template v-if="data[o.key]?.first?.value === '1'"> · 首拍</template>
+          <template v-if="batch && slot(o.key)">
             {{ data[o.key]?.shortlist?.value === '入围' ? '★' : ''
             }}{{ candidateText(data, o.key)?.trim() ? '' : ' · 未完成' }}</template
           >
@@ -1388,6 +1410,9 @@ function exportText() {
             <small>{{ s.reason }} · {{ s.impact }}</small>
             <p>现稿　{{ showValue(field, fields[field].value) }}</p>
             <p>建议　{{ showValue(field, s.value) }}</p>
+            <p v-if="!old && field === 'first' && s.value === '1' && previousFirst">
+              采用后，{{ current.position?.shot }} 将接替 {{ previousFirst }} 首拍。播放顺序不变。
+            </p>
             <div v-if="writer" class="row">
               <button
                 class="btn"
@@ -1401,7 +1426,7 @@ function exportText() {
                 :disabled="busy || dirty || generating || recovery"
                 @click="decide(field, s, 'adopt')"
               >
-                采用这一处
+                {{ field === 'first' && s.value === '1' ? '改由 ' + current.position?.shot + ' 首拍' : '采用这一处' }}
               </button>
             </div>
           </div>

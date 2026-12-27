@@ -523,6 +523,21 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	})
 }
 
+// First to shoot is scoped to a scene for drama, or the entire creative film.
+// Only check a changed scope so earlier drafts can still be opened and corrected.
+func firstShotScope(category, object string) string {
+	if !strings.HasPrefix(object, "shot/") {
+		return ""
+	}
+	if category == "creative_video" && strings.Count(object, "/") == 1 {
+		return "shot/"
+	}
+	if category == "ai_short_drama" && strings.Count(object, "/") == 3 {
+		return object[:strings.LastIndexByte(object, '/')+1]
+	}
+	return ""
+}
+
 func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, error) {
 	return func(m Manifest, r CommitRequest) (preparePlan, error) {
 		c := r.Changes
@@ -537,6 +552,7 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 			return preparePlan{}, err
 		}
 		seen := map[[2]string]bool{}
+		firstByScope := map[string]bool{}
 		for _, op := range *c.Workbench {
 			k := [2]string{op.Object, op.Field}
 			if !workObject.MatchString(op.Object) || !tokenPattern.MatchString(op.Field) || seen[k] {
@@ -566,6 +582,19 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
 			}
+			if op.Field == "first" && op.Action != "keep" {
+				if scope := firstShotScope(m.Category, op.Object); scope != "" {
+					value := field.Value
+					if op.Action == "suggest" {
+						value = *op.Value // apply has checked that a suggestion contains a value.
+					} else {
+						firstByScope[scope] = false
+					}
+					if value != "" && value != "1" {
+						return preparePlan{}, ErrInvalid
+					}
+				}
+			}
 			if op.Field == "selected" && (op.Action == "edit" || op.Action == "adopt") {
 				sameObjectEdit := slices.ContainsFunc(*c.Workbench, func(other WorkbenchChange) bool {
 					return other.Object == op.Object && other.Field != op.Field
@@ -578,6 +607,21 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 				return preparePlan{}, errDuplicateDraft
 			}
 			w[op.Object][op.Field] = field
+		}
+		// Check the result of the complete operation. A swap is valid in either order.
+		if len(firstByScope) > 0 {
+			for object, row := range w {
+				if row["first"].Value != "1" {
+					continue
+				}
+				scope := firstShotScope(m.Category, object)
+				if assigned, check := firstByScope[scope]; check {
+					if assigned {
+						return preparePlan{}, ErrConflict
+					}
+					firstByScope[scope] = true
+				}
+			}
 		}
 		r.Changes = &Changes{}
 		plan, err := changed(m, r)
