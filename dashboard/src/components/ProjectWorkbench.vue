@@ -37,6 +37,8 @@ import WorkbenchAssets from './WorkbenchAssets.vue'
 import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ShotPlayback from './ShotPlayback.vue'
+import { imageReview } from '../platform/image-review'
+import VisibleThumbnail from './VisibleThumbnail.vue'
 import TrackAudition from './TrackAudition.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
@@ -293,9 +295,9 @@ const previewMatchesKind = computed(
 )
 const canSelect = computed(() => previewMatchesKind.value && selectable(preview.value))
 watch(
-  () => fields.value.candidate?.file_version,
-  (version) => {
-    if (version) preview.value = fields.value.candidate.value
+  () => [current.value.key, fields.value.candidate?.file_version] as const,
+  ([key, version], [before, oldVersion]) => {
+    if (version && key === before && version !== oldVersion) preview.value = fields.value.candidate.value
   },
 )
 const available = computed(() =>
@@ -306,7 +308,19 @@ const available = computed(() =>
 const shotReview = computed(() => video.value
   ? reviewShots(props.reader.content, current.value, project.value, data.value)
   : undefined)
+const pictureViews = computed(() => {
+  if (category.value !== 'image') return
+  const works = new Map(props.reader.content?.image?.works.map(w => ['image/' + w.key, w]))
+  const review = imageReview(project.value)
+  return new Map(objects.value.map(o => [o.key, review(data.value[o.key] || {}, works.get(o.key))]))
+})
+const pictures = computed(() => pictureViews.value?.get(current.value.key))
+const cover = (item: { key: string; files: string[] }) =>
+  pictureViews.value ? pictureViews.value.get(item.key)?.initial : item.files[0]
+const extractLook = computed(() => category.value === 'image' && skill.value === '提取造型和光线')
+const lookSource = computed(() => extractLook.value && !dirty.value ? pictures.value?.reference : undefined)
 const visibleMedia = computed(() =>
+  pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
   [preview.value, shotReview.value?.current.file?.file_id || '', selected.value, read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
@@ -406,6 +420,7 @@ async function openAssetUse(key: string, fileId?: string) {
 const appearances = computed(() => shotLookSummary(props.reader.content?.ai_short_drama, current.value.position))
 const basis = computed(() => generationPrompt(category.value, read))
 const second = computed(() => objects.value.find((o) => o.key === compare.value))
+const secondFile = computed(() => second.value && cover(second.value))
 const generationMedium = computed(() => (video.value ? 'video' : category.value))
 const formal = computed(
   () =>
@@ -423,15 +438,17 @@ const playback = computed(() =>
     ? shotReview.value
     : undefined,
 )
+const comparisonFile = computed(() => pictures.value?.compare || chosenFile.value)
+const comparisonTitle = computed(() => chosenFile.value ? '已选用' : '本图参考')
 const compareSelected = computed(
   () =>
     !second.value &&
     !audition.value &&
     !playback.value &&
     !script.value &&
-    chosenFile.value &&
+    comparisonFile.value &&
     visibleMedia.value &&
-    visibleMedia.value !== chosenFile.value.file_id &&
+    visibleMedia.value !== comparisonFile.value.file_id &&
     mediaKind(fileName(visibleMedia.value)) === outputKind.value,
 )
 let alive = true
@@ -818,13 +835,18 @@ const handoff = computed(() =>
       project.value.revision_id +
       '，对象 ' +
       current.value.key,
-    '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。沿用正式拍摄单和审核条件。',
+    '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。' + (video.value ? '沿用正式拍摄单和审核条件。' : ''),
+    ...(lookSource.value ? [
+      '仅提取本图参考的造型和光线，交回可编辑描述，不出图、不改稿。若文件或版本不一致，请停止并提示重选。',
+      '参考文件 ' + lookSource.value.file_id + '，固定版本 ' + lookSource.value.content_ref.version_id,
+    ] : []),
     ...(shotScope.value ? [shotScope.value] : []),
     ...(appearances.value ? ['本镜出场依据', appearances.value] : []),
     '要求 ' + read(requestField.value),
   ].join('\n'),
 )
 async function copyHandoff() {
+  if (extractLook.value && !lookSource.value) return
   if (!writer.value || dirty.value || busy.value || generating.value || recovery.value || !read(requestField.value).trim()) return
   try {
     await navigator.clipboard.writeText(handoff.value)
@@ -1025,10 +1047,10 @@ function exportText() {
             ><h3>{{ o.name }} ›</h3></RouterLink
           >
           <ProjectMedia
-            v-if="o.files[0] && mediaKind(fileName(o.files[0])) !== 'file'"
+            v-if="cover(o) && mediaKind(fileName(cover(o)!)) !== 'file'"
             :reader="reader"
-            :file-id="o.files[0]"
-            :kind="mediaKind(fileName(o.files[0]))"
+            :file-id="cover(o)"
+            :kind="mediaKind(fileName(cover(o)!))"
             :label="o.name"
             contain
             @denied="emit('denied')"
@@ -1153,6 +1175,7 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
+              <p v-if="pictures && pictures.items.size && !visibleMedia">尚未指定展示版，请选择图片预览。</p>
               <div v-if="batch && slot(current.key)?.story && read('scenes') && !read('prompt')" class="copy">
                 {{ read('scenes') }}
               </div>
@@ -1187,26 +1210,45 @@ function exportText() {
             <div v-if="second">
               <h3>{{ second.name }}</h3>
               <ProjectMedia
-                v-if="second.files[0]"
+                v-if="secondFile"
                 :reader="reader"
-                :file-id="second.files[0]"
-                :kind="mediaKind(fileName(second.files[0]))"
+                :file-id="secondFile"
+                :kind="mediaKind(fileName(secondFile))"
                 :label="second.name"
+                contain
+                @denied="emit('denied')"
               />
               <p class="copy">{{ candidateText(data, second.key) || second.description || '暂无正文' }}</p>
             </div>
-            <div v-else-if="compareSelected && chosenFile">
-              <h3>已选用 · {{ fileLabel(chosenFile.file_id) }}</h3>
+            <div v-else-if="compareSelected && comparisonFile">
+              <h3>{{ comparisonTitle }} · {{ fileLabel(comparisonFile.file_id) }}</h3>
               <ProjectMedia
                 :reader="reader"
-                :file-id="chosenFile.file_id"
+                :file-id="comparisonFile.file_id"
                 :kind="outputKind"
-                :label="fileLabel(chosenFile.file_id)"
+                :label="fileLabel(comparisonFile.file_id)"
                 contain
                 @denied="emit('denied')"
               />
             </div>
           </div>
+          <nav v-if="pictures && pictures.items.size > 1" aria-label="本图版本" class="picture-strip">
+            <button
+              v-for="[id, label] in pictures.items"
+              :key="id"
+              type="button"
+              :aria-pressed="visibleMedia === id"
+              :title="fileLabel(id)"
+              @click="preview = id"
+            >
+              <VisibleThumbnail
+                :cache-key="[project.project_id, project.revision_id, id].join('/')"
+                :load="eligible => reader.thumbnail(id, 320, eligible)"
+                :label="label"
+              />
+              <span>{{ label }}</span>
+            </button>
+          </nav>
           <div v-if="available.length && !script" class="row">
             <select v-model="preview" data-testid="preview-version" aria-label="预览版本">
               <option value="">
@@ -1314,8 +1356,11 @@ function exportText() {
               </template>
               <template v-else-if="!script"
                 ><p v-if="shotScope" class="copy">{{ shotScope }}</p>
-                <p>尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
-                <button class="btn" data-testid="copy-handoff" :disabled="dirty || !read(requestField).trim()" @click="copyHandoff">
+                <p v-if="extractLook" data-testid="picture-source">
+                  {{ dirty ? '请先保存本次修改。' : lookSource ? '只读取本图参考 · ' + fileLabel(lookSource.file_id) : '请返回创作，重新选择并保存本图的参考图片。' }}
+                </p>
+                <p v-if="!extractLook || lookSource">尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
+                <button class="btn" data-testid="copy-handoff" :disabled="dirty || !read(requestField).trim() || (extractLook && !lookSource)" @click="copyHandoff">
                   复制委托
                 </button>
                 <WorkbenchContinuity
@@ -1603,6 +1648,33 @@ fieldset {
 }
 .stageview {
   min-height: 52vh;
+}
+.picture-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 3px;
+  min-width: 0;
+}
+.picture-strip button {
+  flex: 0 0 112px;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  padding: 4px;
+  cursor: pointer;
+}
+.picture-strip button[aria-pressed=true] { outline: 2px solid currentColor; }
+.picture-strip .visible-thumbnail { height: 80px; }
+.picture-strip button > span:last-child {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 4px;
 }
 .preview {
   padding: 16px;
