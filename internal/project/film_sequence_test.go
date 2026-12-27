@@ -35,7 +35,7 @@ func TestPublicFilmUnfinishedCut(t *testing.T) {
 // Use the real shot checks, document schema and edit references. Only the
 // storage writes and Video receipts are substituted by in-memory fixtures.
 func TestFilmSequence(t *testing.T) {
-	for _, lengths := range [][]int{{144, 216}, {120, 120, 120}} {
+	for _, lengths := range [][]int{{144, 216}, {120, 120, 120}, {192, 144, 216, 168, 96, 192}} {
 		t.Run(fmt.Sprint(lengths), func(t *testing.T) {
 			p, base, m := filmExample(t)
 			seq := &filmSequence{Script: "水接触白贝后退去", Preparation: "白贝、黑石，水线自左上向右下"}
@@ -59,7 +59,7 @@ func TestFilmSequence(t *testing.T) {
 					t.Fatal(st.Phase, err)
 				}
 				if st.Phase == "cut" {
-					if err = finishFilmCut(&plan, filmMediaInfo{Width: 1344, Height: 768, Frames: 360}, ContentRef{newID(), newID(), newID()}); err != nil {
+					if err = finishFilmCut(&plan, filmMediaInfo{Width: 1344, Height: 768, Frames: st.Cut.Frames}, ContentRef{newID(), newID(), newID()}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -147,6 +147,21 @@ func TestFilmSequence(t *testing.T) {
 			for i, n := range lengths {
 				op.Clips = append(op.Clips, filmClip{prior.Takes[i].Key, 0, n})
 			}
+			if len(lengths) == 6 {
+				if _, e := makeFilm(p, "test", op, prior); e == nil {
+					t.Fatal("accepted unreviewed sequence")
+				}
+				op.TargetFrames = 1008
+				review := base.Shot.Decisions[0]
+				review.Field, review.Reason = "clips", "先看到落点，再切到岸边。"
+				op.Director = &review
+				op.Clips[0], op.Clips[3] = op.Clips[3], op.Clips[0]
+				stale := op
+				stale.Director = op.Edit
+				if _, e := makeFilm(p, "test", stale, prior); e == nil {
+					t.Fatal("accepted self review")
+				}
+			}
 			wrong := op
 			wrong.Clips = append([]filmClip{}, op.Clips...)
 			wrong.Clips[0].Take = wrong.Clips[1].Take
@@ -225,15 +240,19 @@ func TestFilmHardCut(t *testing.T) {
 			t.Fatal(err, string(out))
 		}
 	}
-	for _, clips := range [][]filmClip{{{"red", 1, 145}, {"blue", 4, 220}}, {{"red", 3, 123}, {"green", 7, 127}, {"blue", 0, 120}}} {
+	for _, clips := range [][]filmClip{{{"red", 1, 145}, {"blue", 4, 220}}, {{"red", 3, 123}, {"green", 7, 127}, {"blue", 0, 120}}, {{"green", 12, 204}, {"red", 12, 156}, {"blue", 12, 228}, {"red", 12, 180}, {"green", 12, 108}, {"blue", 12, 204}}} {
 		data, info, err := renderFilmCut(context.Background(), clips, load)
-		if err != nil || info.Frames != 360 || (len(clips) == 3) != info.Audio {
+		want := 360
+		if len(clips) == 6 {
+			want = 1008
+		}
+		if err != nil || info.Frames != want || (len(clips) >= 3) != info.Audio || (info.Audio && info.Samples != int64(want)*2000) {
 			t.Fatal(info, err)
 		}
 		cmd := exec.Command("ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1")
 		cmd.Stdin = bytes.NewReader(data)
 		pixels, err := cmd.Output()
-		if err != nil || len(pixels) != 3*360 {
+		if err != nil || len(pixels) != 3*want {
 			t.Fatal("decode", err, len(pixels))
 		}
 		offset := 0
@@ -249,5 +268,41 @@ func TestFilmHardCut(t *testing.T) {
 	}
 	if _, _, err := renderFilmCut(context.Background(), []filmClip{{"red", 0, 144}, {"blue", 25, 241}}, load); err == nil {
 		t.Fatal("short source")
+	}
+}
+
+func TestCutBoundsAndSelection(t *testing.T) {
+	var clips []filmClip
+	for i := 0; i < 12; i++ {
+		clips = append(clips, filmClip{newID(), 12, 252})
+	}
+	if frames, err := cutFrames(clips); err != nil || frames != 2880 {
+		t.Fatal("120s", frames, err)
+	}
+	clips[0].Out++
+	for _, bad := range [][]filmClip{clips, append(clips, filmClip{newID(), 0, 1}), clips[:1], {{"a", 0, 361}, {"b", 0, 2}}, {{"a", 360, 385}, {"b", 0, 1}}, {{"a", -1, 2}, {"b", 1, 2}}, {{"a", 1, 1}, {"b", 1, 2}}} {
+		if _, err := cutFrames(bad); err == nil {
+			t.Fatal("invalid frames", bad)
+		}
+	}
+	file := File{ID: newID(), Role: "video", Content: ContentRef{newID(), newID(), newID()}}
+	m := Manifest{Files: []File{file}}
+	c := dramaClip{Episode: "E", Scene: "C", Shot: "S"}
+	shot := contentObject{"result_file_ids": []any{file.ID}, "selected_result_file_id": file.ID}
+	owners := map[string]contentObject{"episodes/E/scenes/C/shots/S": shot, "episodes/E/scenes/C/shots/T": {}}
+	if got, e := dramaSource(owners, c, m, file.Content); e != nil || got != file.ID {
+		t.Fatal("lost pinned selection")
+	}
+	if _, e := dramaSource(owners, c, m, ContentRef{newID(), newID(), newID()}); e == nil {
+		t.Fatal("replaced selection")
+	}
+	other := c
+	other.Shot = "T"
+	if _, e := dramaSource(owners, other, m, file.Content); e == nil {
+		t.Fatal("reassigned bound source")
+	}
+	shot["versions"] = []any{contentObject{"review": contentObject{"state": "rejected"}, "file_refs": []any{contentObject{"purpose": "video", "file_id": file.ID}}}}
+	if _, e := dramaSource(owners, c, m, file.Content); e == nil {
+		t.Fatal("used rejected source")
 	}
 }

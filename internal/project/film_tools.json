@@ -57,7 +57,7 @@
   },
   {
     "name": "project.production_read",
-    "description": "读取当前逐镜进度和原片。多镜以 production.sequence、takes 和 cut 核对计划、选段和候审成片。只读。",
+    "description": "读取创意视频逐镜进度或短剧剪辑进度。多镜以 production.sequence、takes 和 cut 核对计划、选段和候审成片。只读。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -75,7 +75,7 @@
   },
   {
     "name": "project.production_apply",
-    "description": "自然景物 24fps。首图契约 fixed_frame_v1，frame 只传 image_task_id、artifact_id 和 sha256。导演多镜先 sequence 登记 2–3 镜共 360 帧，逐镜收齐再 cut 选段硬切。每镜 rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。cut 会在服务端导出候审片。",
+    "description": "自然景物 24fps。首图契约 fixed_frame_v1，frame 只传 image_task_id、artifact_id 和 sha256。创意视频先 sequence 登记分镜并逐镜收齐。基础剪辑 cut 按顺序传 clips 或短剧 drama_clips（同项目 Video 版本），2–12 镜共至多 2880 帧。带 target_frames、edit_decision、director_review。每镜 rehearse 先排演已确定的逐拍文字和采用项，不传首图，独立留存输入和返回的 rehearsal_receipt。新 draft 含返修须原样回传顶层 rehearsal_receipt 与原文字和 decisions，另补真实 frame、start_check。不一致先停下核对，勿从待核稿补排演。approve 仅按预览摘要确认。cut 会在服务端导出候审片。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -125,7 +125,7 @@
                   "frames": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 359
+                    "maximum": 360
                   }
                 },
                 "required": [
@@ -136,7 +136,7 @@
                 "additionalProperties": false
               },
               "minItems": 2,
-              "maxItems": 3
+              "maxItems": 12
             }
           },
           "required": [
@@ -173,7 +173,7 @@
             "additionalProperties": false
           },
           "minItems": 2,
-          "maxItems": 3
+          "maxItems": 12
         },
         "edit_decision": {
           "type": "object",
@@ -205,6 +205,88 @@
             "reason"
           ],
           "additionalProperties": false
+        },
+        "drama_clips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "episode_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 800
+              },
+              "scene_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 800
+              },
+              "shot_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 800
+              },
+              "artifact_id": {
+                "type": "string",
+                "pattern": "^vfa1_[a-f0-9-]{36}$"
+              },
+              "source_in_frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 383
+              },
+              "source_out_frame": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 384
+              }
+            },
+            "required": [
+              "episode_key",
+              "scene_key",
+              "shot_key",
+              "artifact_id",
+              "source_in_frame",
+              "source_out_frame"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 2,
+          "maxItems": 12
+        },
+        "director_review": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^director-[a-z0-9-]+$"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 800
+            },
+            "field": {
+              "const": "clips"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "role",
+            "ref",
+            "field",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        "target_frames": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2880
         },
         "action": {
           "enum": [
@@ -276,7 +358,11 @@
                   "pattern": "^vfa1_[a-f0-9-]{36}$"
                 }
               },
-              "required": ["image_task_id", "sha256", "artifact_id"],
+              "required": [
+                "image_task_id",
+                "sha256",
+                "artifact_id"
+              ],
               "additionalProperties": false
             },
             "composition": {

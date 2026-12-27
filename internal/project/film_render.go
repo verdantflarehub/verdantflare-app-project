@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Three inputs and an output fit in Project's existing private scratch space.
+// Reserve room for the export and overhead on the 512 MiB scratch volume.
 const filmMediaLimit = 64 << 20
 
 type filmMediaInfo struct {
@@ -50,7 +50,7 @@ func probeFilmMedia(ctx context.Context, path string) (filmMediaInfo, error) {
 			}
 			info.Width, info.Height = stream.Width, stream.Height
 			info.Frames, err = strconv.Atoi(stream.Count)
-			if err != nil || info.Frames < 1 || info.Frames > 24*16 {
+			if err != nil || info.Frames < 1 || info.Frames > filmMaxFrames {
 				return info, ErrInvalid
 			}
 		case "audio":
@@ -95,6 +95,11 @@ func filmFilters(clips []filmClip, inputs []filmMediaInfo, audio bool) string {
 
 func renderFilmCut(ctx context.Context, clips []filmClip, load func(filmClip) ([]byte, error)) ([]byte, filmMediaInfo, error) {
 	var empty filmMediaInfo
+	frames, err := cutFrames(clips)
+	if err != nil {
+		return nil, empty, err
+	}
+	totalBytes := 0
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "vf-cut-")
@@ -110,6 +115,10 @@ func renderFilmCut(ctx context.Context, clips []filmClip, load func(filmClip) ([
 		if err != nil {
 			return nil, empty, err
 		}
+		totalBytes += len(data)
+		if len(data) > filmMediaLimit || totalBytes > 384<<20 {
+			return nil, empty, ErrTooLarge
+		}
 		path := filepath.Join(dir, strconv.Itoa(i)+".mp4")
 		if err = os.WriteFile(path, data, 0600); err != nil {
 			return nil, empty, ErrDependency
@@ -118,7 +127,7 @@ func renderFilmCut(ctx context.Context, clips []filmClip, load func(filmClip) ([
 		if err != nil {
 			return nil, empty, err
 		}
-		if clip.In < 0 || clip.Out <= clip.In || clip.Out > info.Frames || (i > 0 && (info.Width != inputs[0].Width || info.Height != inputs[0].Height)) {
+		if info.Frames > filmMaxSourceFrames || clip.Out > info.Frames || (i > 0 && (info.Width != inputs[0].Width || info.Height != inputs[0].Height)) {
 			return nil, empty, ErrInvalid
 		}
 		audio = audio || info.Audio
@@ -135,7 +144,7 @@ func renderFilmCut(ctx context.Context, clips []filmClip, load func(filmClip) ([
 		return nil, empty, ErrDependency
 	}
 	info, err := probeFilmMedia(ctx, output)
-	if err != nil || info.Frames != filmCutFrames || info.Width != inputs[0].Width || info.Height != inputs[0].Height || info.Audio != audio || (audio && info.Samples != filmCutFrames*2000) {
+	if err != nil || info.Frames != frames || info.Width != inputs[0].Width || info.Height != inputs[0].Height || info.Audio != audio || (audio && info.Samples != int64(frames)*2000) {
 		return nil, empty, ErrDependency
 	}
 	data, err := os.ReadFile(output)

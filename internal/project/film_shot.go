@@ -41,18 +41,21 @@ type filmShot struct {
 	Decisions   []filmDecision  `json:"decisions,omitempty"`
 }
 type filmApply struct {
-	Sequence  *filmSequence `json:"sequence,omitempty"`
-	Clips     []filmClip    `json:"clips,omitempty"`
-	Edit      *filmDecision `json:"edit_decision,omitempty"`
-	Project   string        `json:"project_id"`
-	Expected  string        `json:"expected_revision_id"`
-	Operation string        `json:"operation_id"`
-	Action    string        `json:"action"`
-	Parent    string        `json:"parent,omitempty"`
-	Shot      *filmShot     `json:"shot,omitempty"`
-	Reason    string        `json:"reason"`
-	Hash      string        `json:"input_digest,omitempty"`
-	Receipt   string        `json:"rehearsal_receipt,omitempty"`
+	DramaClips   []dramaClip   `json:"drama_clips,omitempty"`
+	TargetFrames int           `json:"target_frames,omitempty"`
+	Director     *filmDecision `json:"director_review,omitempty"`
+	Sequence     *filmSequence `json:"sequence,omitempty"`
+	Clips        []filmClip    `json:"clips,omitempty"`
+	Edit         *filmDecision `json:"edit_decision,omitempty"`
+	Project      string        `json:"project_id"`
+	Expected     string        `json:"expected_revision_id"`
+	Operation    string        `json:"operation_id"`
+	Action       string        `json:"action"`
+	Parent       string        `json:"parent,omitempty"`
+	Shot         *filmShot     `json:"shot,omitempty"`
+	Reason       string        `json:"reason"`
+	Hash         string        `json:"input_digest,omitempty"`
+	Receipt      string        `json:"rehearsal_receipt,omitempty"`
 }
 type filmRead struct {
 	Project string `json:"project_id"`
@@ -188,6 +191,10 @@ func makeFilm(p Principal, key string, r filmApply, prior *filmState) (filmState
 
 // Only server-written preparation data establishes a state, never a project text file.
 func (s *Service) currentFilm(ctx context.Context, p Principal, id string) (filmResult, error) {
+	return s.loadProduction(ctx, p, id, false)
+}
+
+func (s *Service) loadProduction(ctx context.Context, p Principal, id string, includeDrama bool) (filmResult, error) {
 	if !ValidID(id) {
 		return filmResult{}, ErrInvalid
 	}
@@ -195,13 +202,17 @@ func (s *Service) currentFilm(ctx context.Context, p Principal, id string) (film
 	if e != nil {
 		return filmResult{}, e
 	}
-	if o.Manifest.Category != "creative_video" {
+	drama := includeDrama && o.Manifest.Category == "ai_short_drama"
+	if !drama && o.Manifest.Category != "creative_video" {
 		return filmResult{}, ErrUnsupported
 	}
 	result := filmResult{Project: id, Revision: o.HeadRevisionID}
 	var data []byte
 	e = s.db.QueryRow(ctx, `SELECT plan->'film' FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2 AND revision_id=$3 AND state='committed' AND plan ? 'film'`, p.OrganizationID, id, o.HeadRevisionID).Scan(&data)
 	if errors.Is(e, pgx.ErrNoRows) {
+		if drama {
+			return result, nil
+		}
 		for _, f := range o.Manifest.Files {
 			if strings.HasPrefix(f.Path, "Production/") {
 				return filmResult{}, ErrConflict
@@ -265,6 +276,9 @@ func filmOperation(s *Service, ctx context.Context, p Principal, op filmApply, k
 	}
 	if replay, e := s.filmReplay(ctx, p, op.Project, op.Operation, op); replay != nil || e != nil {
 		return replay, e
+	}
+	if op.Action == "cut" && op.DramaClips != nil {
+		return s.cutDrama(ctx, p, key, op)
 	}
 	cur, e := s.currentFilm(ctx, p, op.Project)
 	if e != nil {

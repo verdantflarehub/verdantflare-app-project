@@ -157,7 +157,7 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			if !decode(&q) {
 				return
 			}
-			result, err = s.currentFilm(r.Context(), p, q.Project)
+			result, err = s.loadProduction(r.Context(), p, q.Project, true)
 		case "/internal/v1/project/production_apply":
 			var q filmApply
 			if !decode(&q) {

@@ -79,6 +79,7 @@ func TestFilmPaperMCP(t *testing.T) {
 	var decisions []filmDecision
 	for _, read := range [][4]string{
 		{"director-film", "story", "怎么按场次目标审稿", "按场次目标"},
+		{"director-film", "review", "返修时如何落实创作者的修改要求", "不得用旧方案"},
 		{"director-film", "shoot", "双人同框的正式拍摄怎么审", "未过审不得投送视频"},
 		{"crew-shot", "shoot", "转头或抬眼要正式关键帧吗", "未过审不得投送视频"},
 		{"crew-lighting", "frame", "商品试光与真实颜色", "实物色样"},

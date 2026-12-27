@@ -107,8 +107,28 @@ func TestFilmReadingPriority(t *testing.T) {
 	}
 }
 
+func TestFilmDirectorRepair(t *testing.T) {
+	for _, problem := range []string{
+		"按创作者明确的改片要求返修，如何核对修改与保留项？",
+		"补拍时用户只改拍法，原来的表演还要保留，该如何派单？",
+		"导演的建议与创作者的修改要求无法兼顾，谁来取舍？",
+	} {
+		q := filmQuery{Role: "director-film", Stage: "review", Problem: problem, Locked: "人物表情、接绳动作"}
+		out := readFilmGuide(t, Principal{}, q)
+		m, _ := out["method"].(filmMethod)
+		if m.Source != "skills/_shared/director-project-workflow.md" || m.ID != "" ||
+			!strings.Contains(m.Text, "保留未涉及的约束") || !strings.Contains(m.Text, "交创作者取舍") ||
+			!strings.Contains(m.Text, "签收时对照原话") {
+			t.Errorf("%s: got %q from %s", problem, m.Title, m.Source)
+		}
+	}
+}
+
 func TestFilmGuidanceRefusal(t *testing.T) {
 	for _, q := range []filmQuery{
+		{Role: "director-film", Stage: "review", Problem: "只按原话抄下来“按创作者明确的改片要求返修”"},
+		{Role: "director-film", Stage: "review", Problem: "不用返修，原样续拍"},
+		{Role: "director-film", Stage: "review", Problem: "返修要求", Locked: "director-film"},
 		{Role: "crew-acting", Stage: "board", Problem: "不要表演验收"},
 		{Role: "crew-acting", Stage: "board", Problem: "只按原话抄下来“把等待演给对手”"},
 		{Role: "crew-acting", Stage: "board", Problem: "查作品例证：把等待演给对手", Locked: "crew-acting"},
@@ -220,7 +240,7 @@ func TestFilmMethodSections(t *testing.T) {
 			}
 		}
 	}
-	if cards != 466 || ordinary != 458 || special != 7 {
+	if cards != 468 || ordinary != 460 || special != 7 {
 		t.Fatal(cards, ordinary, special)
 	}
 }
