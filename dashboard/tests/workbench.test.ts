@@ -674,3 +674,80 @@ test('Music3 distinguishes project references from generation inputs and checks 
   }
   assert.deepEqual(calls, ['catalog', 'catalog', 'catalog'])
 })
+
+for (const interruption of ['submit', 'result', 'save', 'other editor']) {
+  test('a second generation survives interruption at ' + interruption + ' without replacing an unrelated job', async (t) => {
+    const prev = globalThis.window, originalStore = globalThis.localStorage, store = new Map()
+    globalThis.localStorage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    }
+    globalThis.window = { localStorage, confirm: () => true }
+    t.after(() => {
+      globalThis.window = prev
+      if (originalStore) globalThis.localStorage = originalStore
+      else delete globalThis.localStorage
+    })
+    const receipts = [], requests = []
+    let intent, offline = true
+    const ui = renderer({ capability: async (_, req) => {
+      if (req.action === 'catalog') return [{
+        label: '第二单', model: 'test', path: 'test', mode: 'text_to_image',
+        personalBlockers: [], aspectRatios: ['1:1'], resolutions: [], qualityProfiles: [],
+      }]
+      requests.push(req)
+      if (req.action === 'submit') intent = req.intentId
+      if (offline && (req.action === interruption || interruption === 'other editor')) throw Error('timeout')
+      if (req.action === 'result') return { taskId: 'second', outputs: [{ artifactId: 'vfa1_' + id(8), sha256: 'a'.repeat(64) }] }
+      return { status: 'completed', taskId: 'second' }
+    } })
+    const generation = (n) => ({ version: id(n), value: JSON.stringify({
+      model: '已保存' + n, status: 'failed', revision: id(2), intentId: id(n + 10),
+    }) })
+    const props = {
+      project: { project_id: id(1), revision_id: id(2), manifest: { category: 'image', files: [] } },
+      object: 'main', medium: 'image', disabled: false, onRecord: ([op]) => receipts.push(op),
+      fields: { prompt: { value: '试拍', version: id(3) }, generation: generation(4) },
+    }
+    const mount = () => ui.mount('components/WorkbenchGeneration.vue', props)
+    let view = await mount()
+    await view.click('generate')
+    assert.ok(intent)
+    assert.doesNotMatch(view.html(), /data-testid="generate"|查看候选/)
+    assert.equal(receipts.length, interruption === 'save' ? 1 : 0)
+    view.unmount()
+    offline = false
+    receipts.length = 0
+    if (interruption === 'other editor') props.fields.generation = generation(5)
+    props.project.revision_id = id(22)
+    view = await mount()
+    assert.doesNotMatch(view.html(), /data-testid="generate"|查看候选/)
+    await view.click('query-generation')
+    assert.deepEqual(requests.slice(-2).map(r => r.action), ['status', 'result'])
+    assert.ok(requests.every(r => r.intentId === intent))
+    assert.equal(requests.filter(r => r.action === 'submit').length, 1)
+    if (interruption === 'other editor') {
+      assert.equal(receipts.length, 0)
+      assert.match(view.html(), /已保存5/)
+      assert.match(view.html(), /只查询原单/)
+      assert.doesNotMatch(view.html(), /查看候选/)
+    } else {
+      assert.equal(receipts.length, 1)
+      const op = receipts[0], receipt = JSON.parse(op.value)
+      assert.equal(op.base, id(4))
+      assert.equal(op.field, 'generation')
+      assert.equal(receipt.taskId, 'second')
+      assert.equal(receipt.intentId, intent)
+      assert.equal(receipt.revision, id(2))
+      assert.ok(!('baseVersion' in receipt))
+      view.unmount()
+      props.fields.generation = { version: id(6), value: op.value }
+      view = await mount()
+      assert.match(view.html(), /查看候选 1/)
+      assert.match(view.html(), /data-testid="generate"/)
+    }
+    assert.equal(store.size, 0)
+    view.unmount()
+  })
+}

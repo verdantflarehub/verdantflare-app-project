@@ -130,11 +130,15 @@ const ready = computed(
     props.fields.prompt?.value.trim() &&
     (music.value ? musicBounds.value && props.fields.lyrics?.value.trim() : option.value),
 )
-const outstanding = computed(
-  () =>
-    result.value &&
-    !['busy', 'failed', 'canceled', 'cancelled', 'completed', 'succeeded'].includes(result.value.status),
-)
+// Keep the pre-submit field version local. A lost second submission may
+// supersede that exact receipt, never a later task written by another editor.
+let baseVersion: string | undefined
+const recorded = computed(() => !!result.value && props.fields.generation?.value === JSON.stringify(result.value))
+function finished(r: Receipt) {
+  return ['busy', 'failed', 'canceled', 'cancelled'].includes(r.status) ||
+    (['completed', 'succeeded'].includes(r.status) && !!r.outputs?.length)
+}
+const outstanding = computed(() => result.value && (!finished(result.value) || !recorded.value))
 const key =
   'project.generation:' +
   JSON.stringify([
@@ -155,6 +159,11 @@ const statusNames: Record<string, string> = {
   running: '生成中',
   queued: '排队中',
   pending: '等待中',
+  waiting: '等待中',
+  warming: '准备中',
+  partial: '部分完成',
+  canceling: '正在取消',
+  cancelling: '正在取消',
   succeeded: '已生成',
   completed: '已生成',
   failed: '生成失败',
@@ -210,44 +219,59 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(() => {
+function parseReceipt(value?: string | null): Receipt | undefined {
+  if (!value) return
   try {
-    const local = localStorage.getItem(key),
-      stored = props.fields.generation?.value
-    const saved =
-      local &&
-      (!stored ||
-        !['completed', 'succeeded', 'failed', 'canceled', 'cancelled', 'busy'].includes(
-          JSON.parse(local)?.status,
-        ))
-        ? local
-        : stored || local
-    if (saved) {
-      const r = JSON.parse(saved)
-      if (
-        !r ||
-        typeof r.status !== 'string' ||
-        typeof r.model !== 'string' ||
-        typeof r.intentId !== 'string' ||
-        !/^[-0-9a-f]{36}$/.test(r.intentId) ||
-        typeof r.revision !== 'string' ||
-        (r.outputs !== undefined &&
-          (!Array.isArray(r.outputs) ||
-            r.outputs.some(
-              (o: Record<string, unknown>) =>
-                !o || typeof o.artifactId !== 'string' || typeof o.sha256 !== 'string',
-            )))
-      )
-        throw Error()
-      result.value = r
-    }
+    const r = JSON.parse(value)
+    if (
+      !r || typeof r.status !== 'string' || typeof r.model !== 'string' ||
+      typeof r.intentId !== 'string' || !/^[-0-9a-f]{36}$/.test(r.intentId) ||
+      typeof r.revision !== 'string' ||
+      (r.outputs !== undefined &&
+        (!Array.isArray(r.outputs) || r.outputs.some((o: Record<string, unknown>) =>
+          !o || typeof o.artifactId !== 'string' || typeof o.sha256 !== 'string')))
+    ) return
+    return r
   } catch {
-    message.value = '无法读取上次生成记录。'
+    return
+  }
+}
+function journal() {
+  return JSON.stringify({ ...result.value, baseVersion })
+}
+function clearLocal(intent: string) {
+  try {
+    if (parseReceipt(localStorage.getItem(key))?.intentId === intent) localStorage.removeItem(key)
+  } catch {
+    // The project copy is already durable.
+  }
+}
+watch(recorded, (saved) => {
+  if (saved && result.value) clearLocal(result.value.intentId)
+})
+onMounted(() => {
+  const field = props.fields.generation
+  const stored = parseReceipt(field?.value)
+  result.value = stored
+  try {
+    const raw = localStorage.getItem(key)
+    const pending = parseReceipt(raw)
+    if (pending && raw) {
+      const { baseVersion: base, ...local } = JSON.parse(raw)
+      if (stored?.intentId === pending.intentId && (finished(stored) || !finished(pending))) {
+        clearLocal(pending.intentId)
+      } else if (!stored || !finished(pending) || stored.intentId === pending.intentId || field.version === base) {
+        result.value = local
+        baseVersion = base ?? (!field ? '' : undefined)
+      }
+    } else if (raw || (field?.value && !stored)) message.value = '无法读取上次生成记录。'
+  } catch {
+    if (!stored) message.value = '无法读取上次生成记录。'
   }
   if (direct.value) void load()
 })
 function useOutput(artifactId: string, sha256: string) {
-  if (!result.value?.taskId || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
+  if (!recorded.value || !result.value?.taskId || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
   emit('record', [
     {
       object: props.object,
@@ -262,6 +286,7 @@ function useOutput(artifactId: string, sha256: string) {
 }
 async function run(submit: boolean) {
   if (busy.value || props.disabled || (submit && (!ready.value || outstanding.value))) return
+  const startingVersion = props.fields.generation?.version
   const previous = result.value
   const m = option.value
   if (submit) {
@@ -271,6 +296,7 @@ async function run(submit: boolean) {
           .filter(Boolean)
           .join(' · ')
     if (!window.confirm('提交 ' + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
+    baseVersion = props.fields.generation?.version ?? ''
     result.value = {
       versions: versions.value,
       intentId: commitID(),
@@ -286,7 +312,7 @@ async function run(submit: boolean) {
   message.value = ''
   try {
     if (submit) {
-      const original = JSON.stringify(result.value)
+      const original = journal()
       try {
         localStorage.setItem(key, original)
         if (localStorage.getItem(key) !== original) throw Error()
@@ -330,11 +356,7 @@ async function run(submit: boolean) {
     if (submit && raw?.status === 'not_sent' && raw.intentId === intentId) {
       result.value = previous
       message.value = '未提交。请核对当前稿、权限和模型规格后再生成。'
-      const local = localStorage.getItem(key)
-      if (local && JSON.parse(local).intentId === intentId) {
-        if (previous) localStorage.setItem(key, JSON.stringify(previous))
-        else localStorage.removeItem(key)
-      }
+      clearLocal(intentId)
       return
     }
     if (!active) return
@@ -346,7 +368,7 @@ async function run(submit: boolean) {
     )
       throw Error()
     result.value = { ...result.value, status: raw.status, ...(raw.taskId ? { taskId: raw.taskId } : {}) }
-    localStorage.setItem(key, JSON.stringify(result.value))
+    localStorage.setItem(key, journal())
     if (['completed', 'succeeded'].includes(raw.status)) {
       const output = (await call(
         music.value ? { action: 'result', taskId: raw.taskId } : { action: 'result', intentId },
@@ -356,17 +378,26 @@ async function run(submit: boolean) {
         output.artifact && output.sha256
           ? [{ artifactId: output.artifact, sha256: output.sha256 }]
           : output.outputs
-      localStorage.setItem(key, JSON.stringify(result.value))
+      if (!result.value.outputs?.length) throw Error()
+      localStorage.setItem(key, journal())
     }
+    const current = props.fields.generation
+    const saved = parseReceipt(current?.value)
     if (
-      !submit &&
-      props.fields.generation?.value &&
-      JSON.parse(props.fields.generation.value).intentId !== intentId
+      current?.version !== startingVersion ||
+      (saved?.intentId !== intentId && (current?.version ?? '') !== baseVersion)
     ) {
       message.value = '项目已有更新的任务，本次只查询原单。'
+      if (finished(result.value)) {
+        clearLocal(intentId)
+        result.value = saved
+      }
       return
     }
-    if (props.fields.generation?.value === JSON.stringify(result.value)) return
+    if (recorded.value) {
+      clearLocal(intentId)
+      return
+    }
     emit('record', [
       {
         action: 'edit',
@@ -441,9 +472,10 @@ async function run(submit: boolean) {
       </button>
     </p>
     <p v-if="stale">当前稿与生成时不同，旧任务只能作为候选查看。</p>
-    <small v-if="result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
+    <small v-if="result && !busy && !disabled && !recorded && finished(result)">待存入项目，请查询原单确认。</small>
+    <small v-if="recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
     <button
-      v-for="(output, i) in result?.outputs"
+      v-for="(output, i) in recorded ? result?.outputs : []"
       :key="output.artifactId"
       class="btn"
       :disabled="
