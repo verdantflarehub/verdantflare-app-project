@@ -71,3 +71,29 @@ func TestMVAudioReplacementPreservesEditsAndEvidence(t *testing.T) {
 		t.Fatal("other content changed")
 	}
 }
+
+func TestMVAudioLegacyCandidatePinnedOnFirstSwitch(t *testing.T) {
+	source := SourceWork{newID(), newID(), "song/one"}
+	original := source.RevisionID
+	m := Manifest{Category: "creative_video", Extensions: map[string]json.RawMessage{}}
+	m.Extensions[sourceWorkKey], _ = json.Marshal(source)
+	row := map[string]workField{"prompt": {Version: newID()}}
+	choice := workField{workValue: workValue{Value: newID(), FileVersion: newID()}}
+	row["generation"] = workField{CandidateInputs: map[string]string{choice.FileVersion: generationInputs(m.Category, row)}}
+	board := workbench{"main": row}
+	m.Extensions[workbenchKey], _ = json.Marshal(board)
+	if !previewSelectable(m, board, "main", choice) {
+		t.Fatal("lost original verified candidate")
+	}
+	for i := 0; i < 2; i++ {
+		if err := pinLegacyMix(&m, source.RevisionID); err != nil {
+			t.Fatal(err)
+		}
+		source.RevisionID = newID()
+		m.Extensions[sourceWorkKey], _ = json.Marshal(source)
+		next, err := readWorkbench(m)
+		if err != nil || previewSelectable(m, next, "main", choice) || next["main"]["generation"].CandidateInputs[choice.FileVersion] != generationInputs(m.Category, row)+"|"+original {
+			t.Fatal("candidate rebound", err)
+		}
+	}
+}

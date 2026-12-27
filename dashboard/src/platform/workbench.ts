@@ -312,7 +312,8 @@ export function previewSelectable(project: ProjectOpen, board: Workbench, object
   if (!file) return false
   const row = board[object], version = file.content_ref.version_id
   const inputs = row?.generation?.candidate_inputs?.[version]
-  if (inputs !== undefined) return inputs === previewInputsFor(project, row)
+  // The server stamps legacy candidates with the old mix on the first switch.
+  if (inputs !== undefined) return inputs === previewInputsFor(project, row) || inputs === inputVersions(project.manifest.category, row)
   if (Object.values(board).some((r) => r.generation?.candidate_inputs?.[version] !== undefined)) return false
   return !/^workbench\/(candidate|selected)\//.test(file.path)
 }

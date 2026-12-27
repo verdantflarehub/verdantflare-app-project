@@ -767,17 +767,15 @@ func (s *Service) publish(ctx context.Context, p Principal, c commitRecord) (Res
 		_ = tx.Rollback(ctx)
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
 	}
-	if a := c.Plan.MVAudio; a != nil {
-		if e = a.lockSource(ctx, tx, p); e != nil {
-			_ = tx.Rollback(ctx)
-			if errors.Is(e, ErrConflict) {
-				return s.terminal(ctx, p, c, "conflict", e)
-			}
-			if errors.Is(e, ErrForbidden) {
-				return s.terminal(ctx, p, c, "failed", e)
-			}
-			return Result{}, e
+	if e = c.Plan.lockMusicSource(ctx, tx, p); e != nil {
+		_ = tx.Rollback(ctx)
+		if errors.Is(e, ErrConflict) {
+			return s.terminal(ctx, p, c, "conflict", e)
 		}
+		if errors.Is(e, ErrForbidden) {
+			return s.terminal(ctx, p, c, "failed", e)
+		}
+		return Result{}, e
 	}
 	result := Result{ProjectID: c.ProjectID, RevisionID: c.Revision, ManifestRef: *c.Plan.ManifestRef, Manifest: c.Plan.Manifest, Invalidated: c.Plan.Invalidated}
 	ref, _ := json.Marshal(result.ManifestRef)

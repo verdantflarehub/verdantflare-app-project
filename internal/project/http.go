@@ -436,6 +436,11 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				result, err = s.dashboardMVAudio(r.Context(), p, audio)
 				break
 			}
+			var score scoreSourceRequest
+			if strictjson.Decode(bytes.NewReader(data), 1<<20, &score) == nil && score.Changes.Source != nil {
+				result, err = s.dashboardScoreSource(r.Context(), p, score)
+				break
+			}
 			var look shotLookRequest
 			if strictjson.Decode(bytes.NewReader(data), 1<<20, &look) == nil && look.Changes.Look != nil {
 				result, err = s.dashboardShotLook(r.Context(), p, look)

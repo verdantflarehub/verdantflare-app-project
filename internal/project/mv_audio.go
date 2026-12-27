@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -156,6 +157,9 @@ func (s *Service) executeMVAudio(ctx context.Context, p Principal, c *commitReco
 	if err != nil {
 		return err
 	}
+	if err = pinLegacyMix(&plan.Manifest, a.From); err != nil {
+		return err
+	}
 	plan.Manifest.Extensions[sourceWorkKey], err = json.Marshal(SourceWork{ProjectID: a.ProjectID, RevisionID: a.To, Object: a.Object})
 	if err != nil {
 		return err
@@ -166,18 +170,50 @@ func (s *Service) executeMVAudio(ctx context.Context, p Principal, c *commitReco
 	return s.savePlan(ctx, p, *c)
 }
 
-// Hold the source membership and song head stable through the MV head CAS.
-func (a mvAudioChange) lockSource(ctx context.Context, tx pgx.Tx, p Principal) error {
+// Before switching was possible the song was immutable, so verified
+// candidates stored only the shot inputs. Pin those to the old mix once,
+// without rewriting the original revision or rebinding a prior switch.
+func pinLegacyMix(m *Manifest, from string) error {
+	board, err := readWorkbench(*m)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, row := range board {
+		separators := strings.Count(generationInputs(m.Category, row), "|")
+		for version, stamp := range row["generation"].CandidateInputs {
+			if stamp != "" && strings.Count(stamp, "|") == separators {
+				row["generation"].CandidateInputs[version] = stamp + "|" + from
+				changed = true
+			}
+		}
+	}
+	if changed {
+		m.Extensions[workbenchKey], err = json.Marshal(board)
+	}
+	return err
+}
+
+// Both links need read access through publication, including on recovery.
+// Only an MV comparison requires the new selection to still be current.
+func (plan *preparePlan) lockMusicSource(ctx context.Context, tx pgx.Tx, p Principal) error {
+	id, expected := plan.ScoreProject, ""
+	if a := plan.MVAudio; a != nil {
+		id, expected = a.ProjectID, a.To
+	}
+	if id == "" {
+		return nil
+	}
 	var head string
 	err := tx.QueryRow(ctx, `SELECT p.head_revision_id::text FROM studio.project_members m JOIN studio.projects p USING(organization_id,project_id)
- WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted FOR SHARE OF p,m`, p.OrganizationID, a.ProjectID, p.SubjectID).Scan(&head)
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted FOR SHARE OF p,m`, p.OrganizationID, id, p.SubjectID).Scan(&head)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrForbidden
 	}
 	if err != nil {
 		return err
 	}
-	if head != a.To {
+	if expected != "" && head != expected {
 		return ErrConflict
 	}
 	return nil

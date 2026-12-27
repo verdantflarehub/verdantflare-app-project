@@ -480,13 +480,16 @@ test('MV recovery binds both revisions, target song, parent and brief', async ()
 })
 
 test('a late take from the old mix is retained but cannot be selected against the new mix', () => {
-  const { previewSelectable, previewInputsFor } = renderer().module('platform/workbench.ts')
+  const { previewSelectable, previewInputsFor, inputVersions } = renderer().module('platform/workbench.ts')
   const project=linkedMV()
   const row={prompt:field('按副歌摇镜')}
   const candidate={...file,path:'workbench/candidate/shot.mp4'}
   project.manifest.files=[candidate]
   const basis=previewInputsFor(project,row)
-  const board={main:{...row,generation:{candidate_inputs:{[file.content_ref.version_id]:basis}}}}
+  const stamps = {[file.content_ref.version_id]:inputVersions('creative_video',row)}
+  const board={main:{...row,generation:{candidate_inputs:stamps}}}
+  assert.equal(previewSelectable(project,board,'main',file.file_id),true)
+  stamps[file.content_ref.version_id]=basis
   assert.equal(previewSelectable(project,board,'main',file.file_id),true)
   project.manifest.extensions['studio.source_work']={...ref,revision_id:id(22)}
   assert.equal(previewSelectable(project,board,'main',file.file_id),false)

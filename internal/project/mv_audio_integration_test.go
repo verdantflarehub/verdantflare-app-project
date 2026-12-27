@@ -14,7 +14,15 @@ import (
 // Real Project HTTP, MCP, revision storage and restart recovery. The media
 // metadata and external transports come from setupPublicationIntegration.
 func TestMVAudioSwitchSingleFilm(t *testing.T) {
-	f, content, _, restart := setupPublicationIntegration(t)
+	fixture := newPublicationFixture(t)
+	drama := objectOf(fixture.root["ai_short_drama"])
+	drama["episodes"] = []any{contentObject{"key": "ep01", "title": "第一集", "scenes": []any{}}}
+	cueID := newID()
+	cue := dramaTextEdit{Kind: "score", Key: "score_" + strings.ReplaceAll(cueID, "-", ""), Episode: "ep01", Text: "片尾"}
+	if err := cue.addScore(drama, cueID); err != nil {
+		t.Fatal(err)
+	}
+	f, content, _, restart := setupPublicationSource(t, fixture)
 	s := restart()
 	ctx, p := t.Context(), f.principal
 	p.ReviewOrigin = "human_interactive"
@@ -28,6 +36,9 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 	}
 	var song Result
 	call("create", CreateRequest{CommitID: newID(), Name: "同曲", Category: "music", ProductionFormat: "song", EntryPath: "song.md", EntryText: "旋律"}, &song)
+	song = commitProjectContent(t, s, p, song.ProjectID, song.RevisionID, song.Manifest, contentObject{
+		"schema_version": 1, "kind": "project-content", "category": "music", "music": contentObject{"songs": []any{contentObject{"key": "one", "title": "片尾"}}},
+	})
 	const object = "song/one"
 	edit := func(op WorkbenchChange) {
 		t.Helper()
@@ -60,6 +71,10 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 	}
 	film, other, noDoc := makeFilm(), makeFilm(), makeFilm()
 	choose()
+	// The drama deliberately links A after the music project has advanced to B.
+	score := scoreSourceRequest{ProjectID: f.source.ProjectID, ExpectedRevisionID: f.source.RevisionID, CommitID: newID()}
+	score.Changes.Source = &scoreSource{Key: cue.Key, ProjectID: first.ProjectID, RevisionID: first.RevisionID, SongKey: "one"}
+	linked := verifyScoreLink(t, wire, p, score, restart)
 	a := mvAudioChange{song.ProjectID, object, first.RevisionID, song.RevisionID}
 	original, err := a.selected(first.Manifest, first.RevisionID)
 	if err != nil {
@@ -136,6 +151,18 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 			}
 		}
 	}
+	var episode OpenResult
+	call("open", OpenRequest{ProjectID: f.source.ProjectID}, &episode)
+	if episode.RevisionID != linked.RevisionID || episode.ParentRevisionID != f.source.RevisionID {
+		t.Fatal("changed score revision")
+	}
+	if !bytes.Equal(content.bytes[f.source.Manifest.Files[0].Content], publicationJSON(t, f.root)) {
+		t.Fatal("original drama changed")
+	}
+	uniqueDramaObject(drama["globals"], cue.Key)["music_source"] = contentObject{"project_id": first.ProjectID, "revision_id": first.RevisionID, "song_key": "one"}
+	if !bytes.Equal(content.bytes[episode.Manifest.Files[0].Content], publicationJSON(t, f.root)) {
+		t.Fatal("wrong cue, episode or source")
+	}
 	req.ProjectID = noDoc.ProjectID
 	req.ExpectedRevisionID = noDoc.RevisionID
 	req.CommitID = newID()
@@ -151,15 +178,81 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 	}
 	a.To = song.RevisionID
 	req.CommitID = newID()
+	score.ExpectedRevisionID = linked.RevisionID
+	score.CommitID = newID()
+	score.Changes.Source.RevisionID = song.RevisionID
+	content.fail = true
+	if _, err := s.dashboardScoreSource(ctx, p, score); !errors.Is(err, ErrDependency) {
+		t.Fatal("score interruption", err)
+	}
+	content.fail = false
 	if _, err := s.db.Exec(ctx, "DELETE FROM studio.project_members WHERE organization_id=$1 AND project_id=$2 AND subject_id=$3", p.OrganizationID, song.ProjectID, p.SubjectID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.dashboardMVAudio(ctx, p, req); !errors.Is(err, ErrForbidden) {
 		t.Fatal("revoked", err)
 	}
+	if _, err := restart().resume(ctx, p, score.ProjectID, score.CommitID); !errors.Is(err, ErrForbidden) {
+		t.Fatal("link resumed after revocation", err)
+	}
+	if _, err := s.dashboardScoreSource(ctx, p, score); !errors.Is(err, ErrForbidden) {
+		t.Fatal("score source revoked", err)
+	}
+	call("open", OpenRequest{ProjectID: f.source.ProjectID}, &episode)
+	if episode.RevisionID != linked.RevisionID {
+		t.Fatal("revoked song replaced cue")
+	}
 	var unchanged OpenResult
 	call("open", OpenRequest{ProjectID: other.ProjectID}, &unchanged)
 	if unchanged.RevisionID != other.RevisionID {
 		t.Fatal("changed other film")
 	}
+}
+
+func verifyScoreLink(t *testing.T, wire *entryWire, p Principal, score scoreSourceRequest, restart func() *Service) Result {
+	t.Helper()
+	ctx := t.Context()
+	src := *score.Changes.Source
+	for _, change := range []func(*scoreSource){
+		func(a *scoreSource) { a.Key = "hall" },
+		func(a *scoreSource) { a.SongKey = "absent" },
+		func(a *scoreSource) { a.RevisionID = score.ExpectedRevisionID },
+		func(a *scoreSource) { a.ProjectID = score.ProjectID },
+	} {
+		bad := src
+		change(&bad)
+		r := score
+		r.Changes.Source = &bad
+		if status, err := wire.call(p, "project.edit", r, false, nil); err != nil || (status != 400 && status != 404) {
+			t.Fatal("invalid source", status, err)
+		}
+	}
+	mixed := map[string]any{"project_id": score.ProjectID, "expected_revision_id": score.ExpectedRevisionID, "commit_id": score.CommitID, "changes": map[string]any{"set_score_source": src, "set_metadata": map[string]string{"name": "other"}}}
+	if status, err := wire.call(p, "project.edit", mixed, false, nil); err != nil || status != 400 {
+		t.Fatal("mixed edit", status, err)
+	}
+	var linked Result
+	if status, err := wire.call(p, "project.edit", score, false, &linked); err != nil || status != 200 {
+		t.Fatal("link", status, err)
+	}
+	replay, err := restart().dashboardScoreSource(ctx, p, score)
+	if err != nil || replay.RevisionID != linked.RevisionID {
+		t.Fatal("link replay", err)
+	}
+	var state CommitStatus
+	if status, err := wire.call(p, "project.commit_status", StatusRequest{ProjectID: score.ProjectID, CommitID: score.CommitID}, true, &state); err != nil || status != 200 {
+		t.Fatal("score receipt", status, err)
+	}
+	hash, _ := digest(score)
+	if state.State != "committed" || state.RequestHash != hash || state.Result == nil || state.Result.RevisionID != linked.RevisionID {
+		t.Fatal("wrong score receipt")
+	}
+	if len(publicationJSON(t, score)) > 512 {
+		t.Fatal("score payload too large")
+	}
+	score.CommitID = newID()
+	if _, err := restart().dashboardScoreSource(ctx, p, score); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale score", err)
+	}
+	return linked
 }

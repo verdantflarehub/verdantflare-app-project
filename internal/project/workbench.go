@@ -420,7 +420,8 @@ func previewSelectable(m Manifest, w workbench, object string, choice workField)
 		return choice.Value == ""
 	}
 	if inputs, ok := w[object]["generation"].CandidateInputs[version]; ok {
-		return inputs != "" && inputs == previewInputsFor(m, w[object])
+		// The first switch pins every legacy stamp to the original mix.
+		return inputs != "" && (inputs == previewInputsFor(m, w[object]) || inputs == generationInputs(m.Category, w[object]))
 	}
 	for _, row := range w {
 		if _, ok := row["generation"].CandidateInputs[version]; ok {

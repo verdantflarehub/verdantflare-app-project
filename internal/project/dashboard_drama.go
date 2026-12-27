@@ -97,7 +97,11 @@ func (s *Service) commitDramaEdit(ctx context.Context, p Principal, doc publicat
 		if err := dashboardEditDocument(r, previous); err != nil {
 			return preparePlan{}, err
 		}
-		return changedWithInlineLimit(previous, r, MaxManifestBytes)
+		plan, err := changedWithInlineLimit(previous, r, MaxManifestBytes)
+		if link, ok := request.(scoreSourceRequest); ok {
+			plan.ScoreProject = link.Changes.Source.ProjectID
+		}
+		return plan, err
 	})
 }
 
