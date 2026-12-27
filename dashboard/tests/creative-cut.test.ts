@@ -222,8 +222,16 @@ test('saved export versions remain downloadable from a read-only edit and follow
       ],
     },
   }
-  const reader = { project, content, file: (key: string) => project.manifest.files.find(f => f.file_id === key) }
-  const view = await renderer().mount('components/creative/CreativeExport.vue', { reader, edit, title: '方案 1' })
+  const reader = {
+    project,
+    content,
+    file: (key: string) => project.manifest.files.find((f) => f.file_id === key),
+  }
+  const view = await renderer().mount('components/creative/CreativeExport.vue', {
+    reader,
+    edit,
+    title: '方案 1',
+  })
   try {
     assert.doesNotMatch(view.html(), /export-cut|第 3 版/)
     assert.match(view.html(), /download-export/)
@@ -236,26 +244,108 @@ test('saved export versions remain downloadable from a read-only edit and follow
   }
 })
 
-test('managed delivery offers only locked cuts and their variants', async () => {
+function deliveryFixture() {
   const project = fixture()
+  project.manifest.domain_documents = [{ document_type: 'project-content', file_id: id(10) }]
   const creative_video = {
-    edits: [{ key: 'first', state: 'rough' }, { key: 'second', state: 'picture_locked' }],
-    delivery_variants: [{ key: 'rough-format', edit_key: 'first' }, { key: 'fixed-format', edit_key: 'second' }],
-    packages: [{ key: 'preview', edit_key: 'first', state: 'candidate' },
-               { key: 'final', edit_key: 'second', state: 'candidate' }],
-    reviews: [],
+    edits: [
+      { key: 'cut-a', state: 'rough', items: [] },
+      { key: 'cut-b', state: 'picture_locked', items: [] },
+    ],
+    delivery_variants: ['cut-a', 'cut-b'].map((edit_key, i) => ({
+      key: id(50 + i),
+      edit_key,
+      width: i ? 1280 : 720,
+      height: i ? 720 : 1280,
+      target_frames: 45,
+      channel: 'studio',
+      territory: 'internal',
+      language: 'und',
+    })),
+    packages: [0, 1, 1].map((v, i) => ({
+      key: id(60 + i),
+      edit_key: v ? 'cut-b' : 'cut-a',
+      variant_key: id(50 + v),
+      media_file_id: id(3 + i),
+      state: 'candidate',
+      review_keys: [id(70 + i)],
+    })),
+    reviews: [0, 1, 2].map((i) => ({
+      key: id(70 + i),
+      target_kind: 'package',
+      target_key: id(60 + i),
+      kind: ['creative', 'technical', 'client'][i],
+      state: 'pending',
+    })),
+    takes: [],
+    shots: [],
   }
-  const reader = {
-    project: { ...project, manifest: { ...project.manifest, domain_documents: [{ document_type: 'project-content', file_id: id(1) }] } },
+  return {
+    project,
+    content: { creative_video },
+    file: (key: string) => project.manifest.files.find((f) => f.file_id === key),
     document: async () => ({ text: JSON.stringify({ category: 'creative_video', creative_video }) }),
   }
-  const view = await renderer().mount('components/creative/CreativeDeliveryEditor.vue', { reader })
+}
+
+test('delivery keeps the exact package on a shared variant and rejects mismatched links', async () => {
+  const reader = deliveryFixture()
+  const view = await renderer().mount(
+    'components/creative/CreativeDelivery.vue',
+    { reader, writable: false },
+    '/projects?variant=' + id(51) + '&package=' + id(61),
+  )
   try {
-    const html = view.html()
-    assert.doesNotMatch(html, /rough-format/)
-    assert.match(html, /fixed-format/)
-    assert.match(html, /preview · candidate<\/span><span[^>]*>可下载，交付前请先在剪辑页锁片/)
-    assert.equal(html.match(/标记待交付/g)?.length, 1)
+    assert.match(view.html(), /成片 · 技术 · 待审核/)
+    assert.doesNotMatch(view.html(), /成片 · 客户|编辑交付与审核|studio · und/)
+    assert.match(view.html(), /下载成片/)
+    assert.match(view.html(), /回到剪辑 · 方案 2/)
+    await view.navigate('/projects?variant=' + id(50) + '&package=' + id(61))
+    assert.match(view.html(), /请重新选择交付版/)
+    assert.doesNotMatch(view.html(), /下载成片|播放视频/)
+    await view.navigate('/projects?package=' + id(60))
+    assert.match(view.html(), /成片 · 创意 · 待审核/)
+    assert.match(view.html(), /竖版/)
+    await view.navigate('/projects')
+    assert.match(view.html(), /成片 · 客户 · 待审核/)
+    assert.doesNotMatch(view.html(), /成片 · 技术/)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('manual delivery follows the displayed package and exposes only locked cuts for registration', async () => {
+  const reader = deliveryFixture()
+  const path = '/projects?variant=' + id(50) + '&package=' + id(60)
+  const view = await renderer().mount(
+    'components/creative/CreativeDelivery.vue',
+    { reader, writable: true },
+    path,
+  )
+  try {
+    const text = () => view.html().replace(/<[^>]*>/g, '')
+    assert.match(text(), /可下载，交付前请先在剪辑页锁片/)
+    assert.doesNotMatch(text(), /登记导出|标记待交付|审核键|交付键|导出键|candidate|pending|01900000-/)
+    assert.match(text(), /创意审核/)
+    await view.navigate('/projects?variant=' + id(51) + '&package=' + id(61))
+    assert.match(text(), /登记导出/)
+    assert.match(text(), /技术审核/)
+    assert.doesNotMatch(text(), /客户审核 · 第|可下载，交付前请先在剪辑页锁片|标记待交付/)
+    assert.match(text(), /尚需通过创意、权利、技术、客户审核/)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('edit status identifies plans by order without requiring a typed internal key', async () => {
+  const view = await renderer().mount('components/creative/CreativeEditEditor.vue', {
+    reader: deliveryFixture(),
+  })
+  try {
+    const text = view.html().replace(/<[^>]*>/g, '')
+    assert.match(text, /方案 1 · 试剪/)
+    assert.match(text, /方案 2 · 已锁片/)
+    assert.doesNotMatch(text, /版本键|cut-a|cut-b|rough|picture_locked|01900000-/)
   } finally {
     view.unmount()
   }

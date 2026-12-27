@@ -116,7 +116,7 @@ test('originals, distinct edit positions and delivery packages retain separate d
     [{ shot: 'SH003' }, { edit: 'wide' }, { edit: 'vertical' }],
   )
   assert.match(find(rows, 3).uses[2].label, /25 帧/)
-  assert.deepEqual(find(rows, 4).uses[0].position, { variant: 'v' })
+  assert.deepEqual(find(rows, 4).uses[0].position, { variant: 'v', package: 'export' })
   assert.match(find(rows, 4).uses[0].label, /1080 × 1920/)
 })
 

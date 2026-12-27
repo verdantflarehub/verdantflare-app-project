@@ -10,7 +10,7 @@ import CreativePlanningEditor from './CreativePlanningEditor.vue'
 import CreativeExport from './CreativeExport.vue'
 import CreativeCutPlayer from './CreativeCutPlayer.vue'
 import CreativeEditEditor from './CreativeEditEditor.vue'
-import CreativeDeliveryEditor from './CreativeDeliveryEditor.vue'
+import CreativeDelivery from './CreativeDelivery.vue'
 import CreativeCraftConsultation from './CreativeCraftConsultation.vue'
 import { briefLabels, creativeDirections } from '../../platform/project-content'
 import type { ProjectReader } from '../../platform/project-reader'
@@ -23,13 +23,9 @@ const link = (change: Record<string, string | undefined>) => ({ path: route.path
 watchEffect(() => {
   props.reader.prepareShot(props.tab === 'shots' ? query('shot') : '')
 })
-const selectedVariant = computed(() => work.value.delivery_variants.find(v => v.key === query('variant')) || work.value.delivery_variants[0])
 const replay = ref(false)
 const selectedEdit = computed(() => work.value.edits.find(e => e.key === query('edit')) || work.value.edits[0])
 const selectedShot = computed(() => work.value.shots.find(s => s.key === query('shot')) || work.value.shots[0])
-const variantPackages = computed(() => work.value.packages.filter(p => p.variant_key === selectedVariant.value?.key))
-const variantPackage = computed(() => variantPackages.value.find(p => p.key === query('package')) || variantPackages.value[variantPackages.value.length - 1])
-const variantReviews = computed(() => work.value.reviews.filter(r => r.target_key === variantPackage.value?.key || r.target_key === selectedVariant.value?.edit_key))
 const labels = computed(() => briefLabels(props.reader.project?.manifest.extensions?.['studio.production_format']))
 const reviewName: Record<string, string> = { pending: '待审核', in_review: '审核中', approved: '已通过', changes_requested: '需修改', rejected: '未通过' }
 const writable=computed(()=>props.reader.project?.can_write===true && props.reader.project.revision_id===props.reader.project.head_revision_id)
@@ -89,10 +85,7 @@ const emit = defineEmits<{ saved: [revision: string] }>()
       <div v-if="!work.edits.length" class="empty">尚未登记剪辑版本。</div><div v-else class="columns"><section><h2>剪辑方案</h2><div v-for="(edit,index) in work.edits" :key="edit.key" class="line"><RouterLink :to="link({ edit: edit.key })">方案 {{index+1}}</RouterLink><span>{{ edit.items.length }} 个片段 · {{ stateLabel(edit.state) }}</span></div></section><section v-if="selectedEdit"><h2>{{ editTitle(selectedEdit.key) }} · 时间线</h2><p v-if="selectedEdit.parent_key" class="muted">基于 {{ editTitle(selectedEdit.parent_key) }}</p><p v-if="selectedEdit.music_source?.kind === 'project_file'" class="muted">音乐来自固定项目版本</p><MaterialSource v-else-if="selectedEdit.music_source?.kind === 'world_asset'" :direct="selectedEdit.music_source" label="配乐" /><div v-for="item in selectedEdit.items" :key="`${item.take_key}:${item.timeline_in_frame}`" class="line"><span>{{ takeTitle(item.take_key) }}</span><span>{{ item.timeline_in_frame }} → {{ item.timeline_in_frame + item.source_out_frame - item.source_in_frame }} 帧</span></div><ProjectMedia v-if="selectedEdit.project_file_id" :reader="reader" :file-id="selectedEdit.project_file_id" kind="file" label="剪辑工程" /></section></div>
     </template>
 
-    <template v-else-if="tab === 'delivery'">
-      <details v-if="writable"><summary>编辑交付与审核</summary><CreativeDeliveryEditor :reader="reader" @saved="emit('saved', $event)" /></details>
-      <div v-if="!work.delivery_variants.length" class="empty">尚未规划交付版。</div><div v-else class="columns"><section><h2>交付版</h2><div v-for="variant in work.delivery_variants" :key="variant.key" class="line"><RouterLink :to="link({ variant: variant.key, package: undefined })">{{ variant.key }}</RouterLink><span>{{ variant.width }} × {{ variant.height }} · {{ variant.target_frames }} 帧</span></div></section><section v-if="selectedVariant"><h2>{{ selectedVariant.channel }} · {{ selectedVariant.language }}</h2><dl class="facts"><dt>剪辑来源</dt><dd>{{ editTitle(selectedVariant.edit_key) }}</dd><dt>渠道</dt><dd>{{ selectedVariant.channel }}</dd><dt>地域</dt><dd>{{ selectedVariant.territory }}</dd><dt>语言</dt><dd>{{ selectedVariant.language }}</dd><dt>导出状态</dt><dd>{{ variantPackage?stateLabel(variantPackage.state):'尚无导出' }}</dd></dl><h3>导出版本</h3><p v-if="!variantPackages.length" class="muted">尚无固定导出。</p><div v-for="(pack,i) in variantPackages" :key="pack.key" class="line"><RouterLink :to="link({ package: pack.key })">导出 {{ i+1 }}</RouterLink><span>{{stateLabel(pack.state)}}</span></div><ProjectMedia v-if="variantPackage" :reader="reader" :file-id="variantPackage.media_file_id" kind="video" label="固定交付文件" /><h3>逐版审核</h3><p v-if="!variantReviews.length" class="muted">尚无审核记录。</p><div v-for="review in variantReviews" :key="review.key" class="line"><span>{{review.target_kind==='package'?'交付审核':'剪辑审核'}}</span><span>{{ stateLabel(review.state) }}</span></div></section></div>
-    </template>
+    <CreativeDelivery v-else-if="tab === 'delivery'" :reader="reader" :writable="writable" @saved="emit('saved',$event)"/>
   </div>
 </template>
 

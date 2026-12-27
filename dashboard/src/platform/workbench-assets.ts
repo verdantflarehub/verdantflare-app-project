@@ -1,3 +1,4 @@
+import { editName, formatName } from './creative-delivery.ts'
 import { filePurpose } from './file-purpose.ts'
 import { mediaKind, mvAudioObject, originalFiles, types, type Workbench, type WorkObject } from './workbench.ts'
 import type { ContentRef, DramaVersion, ProjectContent, ProjectFile, ProjectOpen } from './project-content.ts'
@@ -211,7 +212,7 @@ export function projectAssets(
     for (const t of film.takes)
       add(t.file_id, at('shots', { shot: t.shot_key }, t.shot_key + ' · 条次 ' + t.key))
     for (const edit of film.edits) {
-      const entry = at('edit', { edit: edit.key }, '剪辑 · ' + edit.key)
+      const entry = at('edit', { edit: edit.key }, '剪辑 · ' + editName(film.edits, edit.key))
       add(edit.project_file_id, entry)
       for (const item of edit.items) {
         const take = takes.get(item.take_key)
@@ -226,13 +227,14 @@ export function projectAssets(
     }
     for (const pack of film.packages) {
       const variant = film.delivery_variants.find((v) => v.key === pack.variant_key)
-      const name = variant ? [variant.channel, variant.width + ' × ' + variant.height] : []
+      const name = variant ? [formatName(variant)] : []
+      const order = film.packages.filter(p=>p.variant_key===pack.variant_key).indexOf(pack) + 1
       add(
         pack.media_file_id,
         at(
           'delivery',
-          { variant: pack.variant_key },
-          ['交付包', ...name, pack.key, '剪辑 ' + pack.edit_key].join(' · '),
+          { variant: pack.variant_key, package: pack.key },
+          ['成片', ...name, '导出 ' + order, editName(film.edits,pack.edit_key)].join(' · '),
         ),
       )
     }

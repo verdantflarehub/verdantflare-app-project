@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { commitID } from '../../platform/asset-import'
+import { deliveryFileName, deliveryState, editName } from '../../platform/creative-delivery'
 import { createCreativeSaver } from '../../platform/creative-save'
 import type { ProjectReader } from '../../platform/project-reader'
 import { useHost } from '../../platform/host'
@@ -16,13 +18,12 @@ catch (reason) { error.value = reason instanceof Error ? reason.message : '无�
 const work = computed(() => original.value?.creative_video as Record<string, any> | undefined)
 const selectedTakes = computed(() => (work.value?.takes || []).filter((take: any) => take.status === 'selected' && take.file_id && project.manifest.files.some(file => file.file_id === take.file_id)))
 const files = computed(() => project.manifest.files.filter(file => !project.manifest.domain_documents.some(doc => doc.file_id === file.file_id)))
-const key = ref(''), parent = ref(''), projectFile = ref(''), fpsNum = ref(25), fpsDen = ref(1), useMusic = ref(false)
+const parent = ref(''), projectFile = ref(''), fpsNum = ref(25), fpsDen = ref(1), useMusic = ref(false)
 const clips = ref<{ take_key: string; source_in_frame: number; source_out_frame: number }[]>([{ take_key: '', source_in_frame: 0, source_out_frame: 25 }])
 const source = computed(() => work.value?.music_source as { kind: string; file_id: string; selection_purpose?: string } | null)
 const sourceKey = ref('')
 const musicRight = computed(() => (work.value?.rights || []).find((right: any) => right.subject_kind === 'music' && right.subject_key === sourceKey.value && right.status === 'cleared' && right.evidence_file_id && right.uses?.includes('music_sync') && right.channels?.length && right.territories?.length && (!right.expires_on || right.expires_on >= new Date().toISOString().slice(0, 10))))
 const musicEvidence = ref(''), channels = ref(''), territories = ref(''), expiresOn = ref('')
-const keyOK = (value: string) => /^[A-Za-z0-9_-]{1,96}$/.test(value)
 
 async function identifySource() {
   const music = source.value as Record<string, any> | null
@@ -67,9 +68,13 @@ async function recover() {
 }
 
 function addClip() { clips.value.push({ take_key: '', source_in_frame: 0, source_out_frame: 25 }) }
+function takeLabel(take: {shot_key:string;key:string}) {
+  const shot = work.value?.shots.findIndex((s:any)=>s.key===take.shot_key)
+  const clip = work.value?.takes.filter((t:any)=>t.shot_key===take.shot_key).findIndex((t:any)=>t.key===take.key)
+  return '第 '+(shot+1)+' 镜 · 素材 '+(clip+1)
+}
 function addEdit() {
-  const editKey = key.value.trim()
-  if (!keyOK(editKey) || work.value?.edits.some((item: any) => item.key === editKey)) { error.value = '剪辑版本键须唯一，且只含字母、数字、下划线或连字符。'; return }
+  const editKey = commitID()
   if (![fpsNum.value, fpsDen.value].every(value => Number.isSafeInteger(value) && value > 0)) { error.value = '帧率分子和分母必须为正整数。'; return }
   if (!clips.value.length || clips.value.some(clip => !selectedTakes.value.some((take: any) => take.key === clip.take_key) || !Number.isSafeInteger(clip.source_in_frame) || !Number.isSafeInteger(clip.source_out_frame) || clip.source_in_frame < 0 || clip.source_out_frame <= clip.source_in_frame)) { error.value = '请逐项选择已选镜头并填写有效的源入/出帧。'; return }
   if (useMusic.value && (source.value?.kind !== 'project_file' || !musicRight.value)) { error.value = '音乐尚无本项目清权证据。'; return }
@@ -116,12 +121,12 @@ onBeforeUnmount(() => { alive = false; stop() })
     <div class="head"><h2>剪辑版本</h2><button v-if="pending" class="btn primary" :disabled="busy || hidden" @click="recover">恢复原提交</button></div>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p><p v-if="busy" class="notice" role="status">正在确认项目修订…</p><p v-if="pending && !busy" class="notice">有一项保存结果待确认，请恢复原提交。</p><p v-if="!ready && !error" role="status">正在读取剪辑内容…</p>
     <template v-if="ready">
-      <div v-if="source" class="block"><h3>音乐使用</h3><p>{{ source.kind === 'project_file' ? '已固定所用音频版本' : '已关联数字世界音乐候选' }} · {{ musicRight ? '本项目已有清权记录' : '本项目尚无清权记录' }}</p><div v-if="!musicRight" class="fields"><label>授权文件<select v-model="musicEvidence" :disabled="pending || busy"><option value="">选择文件</option><option v-for="file in files" :key="file.file_id" :value="file.file_id">{{ file.path }}</option></select></label><label>渠道代码<input v-model="channels" :disabled="pending || busy" placeholder="web social"></label><label>地域代码<input v-model="territories" :disabled="pending || busy" placeholder="CN"></label><label>有效期<input v-model="expiresOn" type="date" :disabled="pending || busy"></label></div><button v-if="!musicRight" class="btn" :disabled="pending || busy || !musicEvidence" @click="recordMusicRight">登记清权证据</button></div>
-      <div class="block"><h3>新剪辑版本</h3><div class="fields"><label>版本键<input v-model="key" :disabled="pending || busy" placeholder="edit-v1"></label><label>基于版本<select v-model="parent" :disabled="pending || busy"><option value="">首版</option><option v-for="edit in work?.edits" :key="edit.key" :value="edit.key">{{ edit.key }}</option></select></label><label>剪辑工程<select v-model="projectFile" :disabled="pending || busy"><option value="">暂无工程文件</option><option v-for="file in files" :key="file.file_id" :value="file.file_id">{{ file.path }}</option></select></label><label>帧率分子<input v-model.number="fpsNum" type="number" min="1" step="1" :disabled="pending || busy"></label><label>帧率分母<input v-model.number="fpsDen" type="number" min="1" step="1" :disabled="pending || busy"></label></div>
-        <div v-for="(clip, index) in clips" :key="index" class="clip-row"><label>镜头候选<select v-model="clip.take_key" :disabled="pending || busy"><option value="">选择已选候选</option><option v-for="take in selectedTakes" :key="take.key" :value="take.key">{{ take.shot_key }} / {{ take.key }}</option></select></label><label>源入帧<input v-model.number="clip.source_in_frame" type="number" min="0" step="1" :disabled="pending || busy"></label><label>源出帧<input v-model.number="clip.source_out_frame" type="number" min="1" step="1" :disabled="pending || busy"></label><button class="btn" :disabled="pending || busy || clips.length === 1" title="移除片段" @click="clips.splice(index, 1)">移除</button></div>
-        <div class="commands"><button class="btn" :disabled="pending || busy" @click="addClip">添加片段</button><label v-if="source?.kind === 'project_file'" class="music-toggle"><input v-model="useMusic" type="checkbox" :disabled="pending || busy || !musicRight">使用固定音乐</label><button class="btn primary" :disabled="pending || busy || !key.trim() || !selectedTakes.length" @click="addEdit">保存新版本</button></div>
+      <div v-if="source" class="block"><h3>音乐使用</h3><p>{{ source.kind === 'project_file' ? '已固定所用音频版本' : '已关联数字世界音乐候选' }} · {{ musicRight ? '本项目已有清权记录' : '本项目尚无清权记录' }}</p><div v-if="!musicRight" class="fields"><label>授权文件<select v-model="musicEvidence" :disabled="pending || busy"><option value="">选择文件</option><option v-for="(file,i) in files" :key="file.file_id" :value="file.file_id">{{ deliveryFileName(file,i) }}</option></select></label><label>渠道代码<input v-model="channels" :disabled="pending || busy" placeholder="web social"></label><label>地域代码<input v-model="territories" :disabled="pending || busy" placeholder="CN"></label><label>有效期<input v-model="expiresOn" type="date" :disabled="pending || busy"></label></div><button v-if="!musicRight" class="btn" :disabled="pending || busy || !musicEvidence" @click="recordMusicRight">登记清权证据</button></div>
+      <div class="block"><h3>新剪辑版本</h3><div class="fields"><label>基于版本<select v-model="parent" :disabled="pending || busy"><option value="">首版</option><option v-for="edit in work?.edits" :key="edit.key" :value="edit.key">{{ editName(work!.edits,edit.key) }}</option></select></label><label>剪辑工程<select v-model="projectFile" :disabled="pending || busy"><option value="">暂无工程文件</option><option v-for="(file,i) in files" :key="file.file_id" :value="file.file_id">{{ deliveryFileName(file,i) }}</option></select></label><label>帧率分子<input v-model.number="fpsNum" type="number" min="1" step="1" :disabled="pending || busy"></label><label>帧率分母<input v-model.number="fpsDen" type="number" min="1" step="1" :disabled="pending || busy"></label></div>
+        <div v-for="(clip, index) in clips" :key="index" class="clip-row"><label>镜头候选<select v-model="clip.take_key" :disabled="pending || busy"><option value="">选择已选候选</option><option v-for="take in selectedTakes" :key="take.key" :value="take.key">{{ takeLabel(take) }}</option></select></label><label>源入帧<input v-model.number="clip.source_in_frame" type="number" min="0" step="1" :disabled="pending || busy"></label><label>源出帧<input v-model.number="clip.source_out_frame" type="number" min="1" step="1" :disabled="pending || busy"></label><button class="btn" :disabled="pending || busy || clips.length === 1" title="移除片段" @click="clips.splice(index, 1)">移除</button></div>
+        <div class="commands"><button class="btn" :disabled="pending || busy" @click="addClip">添加片段</button><label v-if="source?.kind === 'project_file'" class="music-toggle"><input v-model="useMusic" type="checkbox" :disabled="pending || busy || !musicRight">使用固定音乐</label><button class="btn primary" :disabled="pending || busy || !selectedTakes.length" @click="addEdit">保存新版本</button></div>
       </div>
-      <div v-if="work?.edits.length" class="block"><h3>版本状态</h3><div v-for="edit in work.edits" :key="edit.key" class="line"><span>{{ edit.key }} · {{ edit.state || '粗剪' }} · {{ edit.items.length }} 个片段</span><div class="commands"><button v-if="edit.state === 'rough'" class="btn" :disabled="pending || busy" @click="advanceEdit(edit.key, 'review')">送审</button><button v-if="edit.state === 'review'" class="btn" :disabled="pending || busy" @click="advanceEdit(edit.key, 'picture_locked')">锁片</button></div></div></div>
+      <div v-if="work?.edits.length" class="block"><h3>版本状态</h3><div v-for="edit in work.edits" :key="edit.key" class="line"><span>{{ editName(work!.edits,edit.key) }} · {{ deliveryState(edit.state) }} · {{ edit.items.length }} 个片段</span><div class="commands"><button v-if="edit.state === 'rough'" class="btn" :disabled="pending || busy" @click="advanceEdit(edit.key, 'review')">送审</button><button v-if="edit.state === 'review'" class="btn" :disabled="pending || busy" @click="advanceEdit(edit.key, 'picture_locked')">锁片</button></div></div></div>
     </template>
   </section>
 </template>
