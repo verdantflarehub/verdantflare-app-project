@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { editingSources, editNeighbours } from '../src/platform/drama-editing.ts'
 import { dramaHref, parseDramaPath } from '../src/platform/drama-route.ts'
 import { renderer } from './vue-render.ts'
+import { shallowRef } from 'vue'
+import { bindProjectNavigation } from '../src/platform/host-navigation.ts'
 
 const project_id = '01900000-0000-7000-8000-000000000001'
 const files = ['a','b','c','d'].map(file_id => ({
@@ -61,6 +63,32 @@ function panel(write=false, shotKey='SH003'){
  const reader={project,content:{ai_short_drama:body},media:async id=>'blob:'+id}
  return {reader,body,q:k=>({episode:'E2',scene:'S',shot:shotKey})[k]||'',link:change=>dramaHref({projectId:project_id,tab:'production',query:{},...change})}
 }
+test('the rendered player and quality link follow the confirmed episode, including repeated shot numbers', async t=>{
+ const ui=renderer({read:async()=>{throw Error()}})
+ const props=panel()
+ const first=props.link({view:'editing',episode:'E2',scene:'S',shot:'SH003'})
+ const currentPath=shallowRef(()=>first)
+ props.q=key=>parseDramaPath(currentPath.value())?.[key] || ''
+ const page=await ui.mount('components/drama/DramaEditingView.vue',props,first,{routerView:true})
+ currentPath.value=()=>page.router.currentRoute.value.fullPath
+ let host={path:first,revision:1}, received, requested=''
+ const stop=bindProjectNavigation(page.router,{
+   get:()=>host,subscribe:fn=>{received=fn;return ()=>{received=undefined}},
+   request:async input=>{requested=input.path},
+ })
+ t.after(()=>{stop();page.unmount()})
+ await page.change('editing-episode','E1')
+ assert.equal(requested,props.link({view:'editing',episode:'E1'}))
+ assert.match(page.html(),/blob:b/)
+ assert.match(page.html(),/quality\/E2\/S\/SH003/)
+ assert.doesNotMatch(page.html(),/blob:d/)
+ host={path:requested,revision:2}
+ received(host)
+ await page.settle()
+ assert.match(page.html(),/blob:d/)
+ assert.match(page.html(),/quality\/E1\/S\/SH003/)
+ assert.doesNotMatch(page.html(),/blob:b/)
+})
 test('read-only editors can retrieve the exact source without invoking tasks or offering uploads', async t=>{
  let reads=0
  const ui=renderer({read:async()=>{reads++;throw Error()}})

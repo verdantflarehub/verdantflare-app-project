@@ -10,7 +10,7 @@ import CreateFromPromptPage from './pages/CreateFromPromptPage.vue'
 import { connectHost, disconnectHost } from './platform/host'
 import { canonicalRoute } from './platform/route-links'
 import { createProjectHistory } from './platform/project-history'
-import { hostNavigation } from './platform/host-navigation'
+import { bindProjectNavigation } from './platform/host-navigation'
 import './base.css'
 
 const root = document.querySelector<HTMLElement>('#app')!
@@ -35,33 +35,14 @@ async function mount() {
   await router.replace(canonicalRoute('project', sdk.navigation.get().path))
   await router.isReady()
   app.mount(root)
-  let disposed = false, revision = sdk.navigation.get().revision
-  const hostPaths = new Set<string>()
+  let disposed = false
   const stopTheme = sdk.theme.subscribe(theme => { if (!disposed) document.body.dataset.theme = theme })
-  function followHost(path: string) {
-    if (path === router.currentRoute.value.fullPath) return
-    hostPaths.add(path)
-    void router.replace(path).finally(() => hostPaths.delete(path))
-  }
-  const navigation = hostNavigation(
-    path => sdk.navigation.request({ target: 'app', path }),
-    () => followHost(canonicalRoute('project', sdk.navigation.get().path)),
-  )
-  const stopRoute = sdk.navigation.subscribe(route => {
-    if (disposed || route.revision <= revision) return
-    revision = route.revision
-    const path = canonicalRoute('project', route.path)
-    if (navigation.accept(path)) followHost(path)
-  })
-  const stopAfter = router.afterEach((to, _from, failure) => {
-    if (failure || disposed || hostPaths.has(to.fullPath)) return
-    void navigation.request(to.fullPath)
-  })
+  const stopNavigation = bindProjectNavigation(router, sdk.navigation)
   const resize = new ResizeObserver(() => { if (!disposed) host.resize(Math.ceil(root.getBoundingClientRect().height)) })
   resize.observe(root)
   const stopLifecycle = sdk.lifecycle.subscribe(event => {
     if (event !== 'dispose' || disposed) return
-    disposed = true; navigation.stop(); resize.disconnect(); stopTheme(); stopRoute(); stopAfter(); stopLifecycle(); app.unmount(); disconnectHost()
+    disposed = true; stopNavigation(); resize.disconnect(); stopTheme(); stopLifecycle(); app.unmount(); disconnectHost()
   })
   host.ready()
   host.setDirty(false)

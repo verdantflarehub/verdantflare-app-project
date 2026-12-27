@@ -1,3 +1,8 @@
+import type { Router } from 'vue-router'
+import type { AppSDK } from './types.ts'
+import { canonicalRoute } from './route-links.ts'
+import { parseDramaPath } from './drama-route.ts'
+
 // Studio checks the session before each navigation. Do not race two checks
 // against the same URL: an earlier acknowledgement can undo a later click.
 export function hostNavigation(send: (path: string) => Promise<void>, restore: () => void) {
@@ -36,5 +41,47 @@ export function hostNavigation(send: (path: string) => Promise<void>, restore: (
       return !pending || pending === path
     },
     stop() { stopped = true; pending = ''; awaiting.length = 0 },
+  }
+}
+
+export function bindProjectNavigation(router: Router, host: AppSDK['navigation']) {
+  let disposed = false, revision = host.get().revision
+  const hostPaths = new Set<string>()
+  function followHost(path: string) {
+    if (path === router.currentRoute.value.fullPath) return
+    hostPaths.add(path)
+    void router.replace(path).finally(() => hostPaths.delete(path))
+  }
+  const navigation = hostNavigation(
+    path => host.request({ target: 'app', path }),
+    () => followHost(canonicalRoute('project', host.get().path)),
+  )
+  const stopRoute = host.subscribe(route => {
+    if (disposed || route.revision <= revision) return
+    revision = route.revision
+    const path = canonicalRoute('project', route.path)
+    if (navigation.accept(path)) followHost(path)
+  })
+  // The cut and its download target must not switch while Studio still
+  // checks the session. Only the confirmed route may select a new source.
+  const stopEditing = router.beforeResolve((to, from) => {
+    if (disposed || hostPaths.has(to.fullPath) || to.path === from.path) return
+    const target = parseDramaPath(to.path)
+    if (target?.view !== 'editing') return
+    const current = parseDramaPath(from.path)
+    if (current?.view !== 'editing' || current.projectId !== target.projectId) return
+    void navigation.request(to.fullPath)
+    return false
+  })
+  const stopAfter = router.afterEach((to, _from, failure) => {
+    if (failure || disposed || hostPaths.has(to.fullPath)) return
+    void navigation.request(to.fullPath)
+  })
+  return () => {
+    disposed = true
+    navigation.stop()
+    stopRoute()
+    stopEditing()
+    stopAfter()
   }
 }

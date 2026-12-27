@@ -82,7 +82,10 @@ function locate(episode: string, scene?: string, shot?: string, view='editing') 
   return props.link({view, episode, scene, shot, version:undefined, status:undefined, find:undefined})
 }
 function changeEpisode(event: Event) {
-  void router.replace(locate((event.target as HTMLSelectElement).value))
+  const picker = event.target as HTMLSelectElement
+  const target = picker.value
+  picker.value = group.value?.episode.key || ''
+  if (target) void router.replace(locate(target))
 }
 const edits = computed(() => {
   const {kinds} = importedOutputs(props.body.deliverables,files)
@@ -96,7 +99,7 @@ const edits = computed(() => {
   <div class="post">
     <div class="row">
       <h2>可剪素材</h2>
-      <select v-if="groups.length > 1 || (!group && groups.length)" aria-label="剪辑分集" :value="group?.episode.key || ''" @change="changeEpisode">
+      <select v-if="groups.length > 1 || (!group && groups.length)" data-testid="editing-episode" aria-label="剪辑分集" :value="group?.episode.key || ''" @change="changeEpisode">
         <option v-if="!group" value="" disabled>选择分集</option>
         <option v-for="g in groups" :key="g.episode.key" :value="g.episode.key">{{g.episode.title}}</option>
       </select>
