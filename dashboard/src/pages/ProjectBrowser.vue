@@ -6,6 +6,7 @@ import { groupedFileLabels } from '../platform/file-purpose'
 import { isProjectID, ProjectReader, readerError, projectContentView, type Detail, type ProjectItem } from '../platform/project-reader'
 import { formatsFor, formats, creationDestinations } from '../platform/project-create'
 import { videoStages, isVideoFamily, inDirectory } from '../platform/project-management'
+import type { AssetView } from '../platform/workbench-assets'
 import ProjectWorkbench from '../components/ProjectWorkbench.vue'
 import { types as workTypes, type WorkbenchDraft } from '../platform/workbench'
 import { accessStatus } from '../platform/client'
@@ -131,6 +132,8 @@ const deskPage = computed(()=>{
   if(!tab && !query('item'))return 'desk'
   return ''
 })
+const assetView = ref<AssetView>()
+watch(projectID, () => { assetView.value = undefined })
 const focusObject=ref('')
 watch([projectID,()=>query('target')],([id,key])=>{
   focusObject.value = id && query('tab')==='desk' && ['music','script'].includes(query('category')) &&
@@ -438,6 +441,7 @@ async function loadProject() {
   finally { if (alive && current === request) { loading.value = false; void restoreScroll() } }
 }
 function logout() {
+  assetView.value = undefined
   forgetDraft()
   signedOut = true; request++; listRequest++; reader.value?.dispose(); reader.value = null
   closeEdit(); items.value = []; listReady.value = false; loading.value = false; listLoading.value = false
@@ -578,7 +582,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
         <nav v-if="hasDesk" class="business-tabs" aria-label="项目视图">
           <RouterLink v-for="t in deskTabs" :key="t.key" :to="menuLink(t.key)" :class="{active:deskPage===t.key}" :aria-current="deskPage===t.key?'page':undefined">{{t.label}}</RouterLink>
         </nav>
-        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" v-model:focus="focusObject" @saved="acceptReader" @denied="logout" />
+        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
         <template v-else>
         <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" />
         <nav v-else-if="family" class="business-tabs family-stages" aria-label="作品阶段">

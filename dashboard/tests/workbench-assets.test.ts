@@ -1,0 +1,217 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { projectAssets } from '../src/platform/workbench-assets.ts'
+import { workObjects } from '../src/platform/workbench.ts'
+import { renderer } from './vue-render.ts'
+
+const id = (n) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0')
+const file = (n, path = 'same.jpg') => ({
+  file_id: id(n),
+  path,
+  role: 'reference',
+  content_ref: { store_id: id(90), artifact_id: id(91), version_id: id(92) },
+})
+function manifest(category, files) {
+  return {
+    project_id: id(1),
+    revision_id: id(2),
+    head_revision_id: id(2),
+    can_write: true,
+    manifest: { category, files, domain_documents: [], name: '测试资产' },
+  }
+}
+const field = (value, n = 77) => ({ value, version: id(n), human: true })
+const selected = (n, v = 92) => ({ ...field(id(n)), file_version: id(v) })
+const find = (rows, n) => rows.find((r) => r.file?.file_id === id(n))
+const assets = (project, board = {}, content = null) =>
+  projectAssets(project, content, board, workObjects(content, board, '画面'))
+
+test('file and version must both match even if a shot was relinked to the same artifact', () => {
+  const project = manifest('image', [file(3, 'a/same.jpg'), file(4, 'b/same.jpg')])
+  const rows = assets(project, {
+    main: { reference: selected(3), candidate: selected(4, 93), selected: { ...selected(4), human: false } },
+    'draft/a': { selected: selected(3) },
+  })
+  assert.equal(rows.length, 2)
+  assert.deepEqual(
+    find(rows, 3).uses.map((u) => u.object),
+    ['main', 'draft/a'],
+  )
+  assert.equal(find(rows, 4).uses.length, 0)
+  assert.notEqual(rows[0].key, rows[1].key)
+})
+
+test('a costume version links to only its fixed episode and shot, never every appearance', () => {
+  const still = file(3)
+  const other = file(4)
+  const episodes = ['E1', 'E2'].map((e) => ({
+    key: e,
+    title: e,
+    scenes: [
+      {
+        key: 'S1',
+        title: '码头',
+        shots: [
+          {
+            key: 'SH003',
+            title: '接绳',
+            reference_file_ids: [],
+            result_file_ids: [],
+            versions: [],
+            selected_versions: [],
+          },
+        ],
+      },
+    ],
+  }))
+  const role = {
+    key: 'costume',
+    kind: 'wardrobe',
+    name: '雨衣',
+    file_ids: [],
+    reference_file_ids: [],
+    selected_versions: [],
+    versions: [
+      { key: 'v1', label: '雨中', file_refs: [still] },
+      {
+        key: 'v2',
+        label: '雨后',
+        file_refs: [{ ...other, content_ref: { ...other.content_ref, artifact_id: id(21) } }],
+      },
+    ],
+  }
+  const usages = episodes.map((e, i) => ({
+    global_key: role.key,
+    version_key: i === 1 ? 'v1' : null,
+    target: { episode_key: e.key, scene_key: 'S1', shot_key: 'SH003' },
+  }))
+  const drama = { globals: [role], usages, episodes, deliverables: [] }
+  const rows = assets(manifest('ai_short_drama', [still, other]), {}, { ai_short_drama: drama })
+  assert.deepEqual(
+    find(rows, 3).uses.map((u) => u.position),
+    [
+      { material: 'costume', version: 'v1' },
+      { episode: 'E2', scene: 'S1', shot: 'SH003' },
+    ],
+  )
+  assert.equal(find(rows, 4).uses.length, 0)
+})
+
+test('originals, distinct edit positions and delivery packages retain separate destinations', () => {
+  const content = {
+    creative_video: {
+      shots: [{ key: 'SH003', storyboard_file_id: null }],
+      takes: [{ key: 'takeB', shot_key: 'SH003', file_id: id(3) }],
+      edits: ['wide', 'vertical'].map((key, i) => ({
+        key,
+        items: [{ take_key: 'takeB', timeline_in_frame: 24 + i }],
+      })),
+      delivery_variants: [{ key: 'v', width: 1080, height: 1920, channel: '竖版' }],
+      packages: [{ key: 'export', variant_key: 'v', edit_key: 'vertical', media_file_id: id(4) }],
+    },
+  }
+  const rows = assets(manifest('creative_video', [file(3, 'take.mp4'), file(4, 'final.mp4')]), {}, content)
+  assert.deepEqual(
+    find(rows, 3).uses.map((u) => u.position),
+    [{ shot: 'SH003' }, { edit: 'wide' }, { edit: 'vertical' }],
+  )
+  assert.match(find(rows, 3).uses[2].label, /25 帧/)
+  assert.deepEqual(find(rows, 4).uses[0].position, { variant: 'v' })
+  assert.match(find(rows, 4).uses[0].label, /1080 × 1920/)
+})
+
+test('script assets filter on saved drafts, only an exact confirmed text is a final', async (t) => {
+  const previous = globalThis.document
+  globalThis.document = { activeElement: null }
+  t.after(() => {
+    if (previous) globalThis.document = previous
+    else delete globalThis.document
+  })
+  const project = manifest('script', [])
+  const rows = assets(project, {
+    main: {
+      title: field('改编稿'),
+      prompt: field('原文没有更动'),
+      final: field(id(77)),
+      idea: field('新的切入点'),
+    },
+    'draft/2': { title: field('候选稿'), prompt: field('另一种结尾', 78), final: field(id(77)) },
+  })
+  assert.equal(rows.length, 3)
+  assert.deepEqual(
+    rows.map((r) => r.title),
+    ['改编稿 · 定稿', '改编稿 · 故事起点', '候选稿 · 正文'],
+  )
+  const view = await renderer({ read: async () => ({ items: [] }) }).mount('components/WorkbenchAssets.vue', {
+    reader: { project },
+    rows,
+    link: (tab) => '/' + tab,
+    focus: 'main',
+    referenceFiles: [],
+  })
+  t.after(() => view.unmount())
+  await view.fill('asset-search', '候选稿')
+  assert.match(view.html(), /另一种结尾/)
+  assert.doesNotMatch(view.html(), /原文没有更动/)
+  await view.fill('asset-search', '不存在')
+  assert.match(view.html(), /没有匹配的资产/)
+  assert.doesNotMatch(view.html(), /另一种结尾|原文没有更动/)
+})
+
+test('one master can feed multiple MVs, a newer master never inherits those links', async (t) => {
+  const old = file(3, 'mix.wav'),
+    fresh = { ...file(4, 'new.wav'), content_ref: { ...old.content_ref, version_id: id(93) } }
+  const project = manifest('music', [old, fresh])
+  const previous = {
+    ...project,
+    revision_id: id(5),
+    manifest: {
+      ...project.manifest,
+      files: [old],
+      extensions: { 'studio.workbench': { main: { selected: selected(3) } } },
+    },
+  }
+  const items = [6, 7].map((n) => ({
+    project_id: id(n),
+    head_revision_id: id(8),
+    category: 'creative_video',
+    production_format: 'mv',
+    name: '已关联' + n,
+    source_work: { project_id: id(1), revision_id: id(5), object: 'main' },
+  }))
+  let reads = 0
+  const ui = renderer({
+    read: async (tool, args) => {
+      if (tool === 'project.list') return { items }
+      assert.equal(tool, 'project.open')
+      assert.equal(args.revision_id, id(5))
+      reads++
+      return previous
+    },
+  })
+  const rows = assets(project, { main: { selected: selected(4, 93) } })
+  const props = {
+    reader: { project },
+    rows,
+    link: (tab) => '/' + tab,
+    focus: 'main',
+    previous: { key: rows[0].key },
+    referenceFiles: [],
+  }
+  const view = await ui.mount('components/WorkbenchAssets.vue', props)
+  t.after(() => view.unmount())
+  assert.match(view.html(), /已关联6/)
+  assert.match(view.html(), /已关联7/)
+  assert.equal(reads, 1)
+  await view.click('asset-' + rows[1].key)
+  assert.doesNotMatch(view.html(), /已关联/)
+  const denied = await renderer({
+    read: async (tool) => {
+      if (tool === 'project.list') return { items }
+      throw Error()
+    },
+  }).mount('components/WorkbenchAssets.vue', props)
+  t.after(() => denied.unmount())
+  assert.match(denied.html(), /暂时无法核对关联作品/)
+  assert.doesNotMatch(denied.html(), /已关联/)
+})

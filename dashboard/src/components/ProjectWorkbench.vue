@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, type RouteLocationRaw } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationRaw } from 'vue-router'
 import { useHost } from '../platform/host'
 import { useOriginalDownload } from '../platform/original-download'
 import { ProjectReader } from '../platform/project-reader'
@@ -28,6 +28,8 @@ import ProductionBoard from './drama/ProductionBoard.vue'
 import { projectContentView } from '../platform/project-content'
 import { singleFilm } from '../platform/work-structure'
 import ProjectCrewProgress from './ProjectCrewProgress.vue'
+import WorkbenchAssets from './WorkbenchAssets.vue'
+import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
 import ScriptWriting from './ScriptWriting.vue'
@@ -39,9 +41,11 @@ const props = defineProps<{
   link: (tab: string, position?: Record<string, string>) => RouteLocationRaw
   focus: string
   suspended?: WorkbenchDraft
+  assetView?: AssetView
 }>()
 const emit = defineEmits<{
   resumed: []
+  'update:assetView': [AssetView]
   saved: [reader: ProjectReader]
   denied: []
   'update:focus': [string]
@@ -113,7 +117,9 @@ const referenceTypes = computed(() =>
 )
 const references = computed(() =>
   shotImagesOnly.value
-    ? media.value.filter((file) => /[.](jpe?g|png|webp)$/i.test(file.path) || file.file_id === read('reference'))
+    ? media.value.filter(
+        (file) => /[.](jpe?g|png|webp)$/i.test(file.path) || file.file_id === read('reference'),
+      )
     : media.value,
 )
 const fileName = (id: string) =>
@@ -135,8 +141,11 @@ function selectText(e: Event) {
 }
 const editor = createProjectEditor(appSDK, window.localStorage, project.value.project_id)
 const recovery = ref(!!editor.pending()?.request.changes.workbench)
-const drama = computed(() => category.value === 'ai_short_drama'
-  ? projectContentView(project.value, props.reader.content)?.ai_short_drama : undefined)
+const drama = computed(() =>
+  category.value === 'ai_short_drama'
+    ? projectContentView(project.value, props.reader.content)?.ai_short_drama
+    : undefined,
+)
 function stageLink({ tab, view, episode, scene, shot }: Record<string, string | undefined>) {
   const position: Record<string, string> = {}
   if (view) position.view = view
@@ -174,7 +183,10 @@ const labels = computed<Record<string, string>>(() =>
 const proposals = computed(() =>
   Object.entries(fields.value).flatMap(([field, f]) =>
     (f.suggestions || []).map((s) => ({
-      field, s, old: s.base !== f.version ||
+      field,
+      s,
+      old:
+        s.base !== f.version ||
         (field === 'selected' && (!selectable(s.value) || fileVersion(s.value) !== s.file_version)),
     })),
   ),
@@ -197,7 +209,9 @@ watch([() => current.value.key, () => read('prompt')], () => {
 const selected = computed(() => read('selected'))
 const outputKind = computed(() => (video.value ? 'video' : category.value === 'music' ? 'audio' : 'image'))
 const selectable = (id: string) => previewSelectable(project.value, data.value, current.value.key, id)
-const previewMatchesKind = computed(() => preview.value && mediaKind(fileName(preview.value)) === outputKind.value)
+const previewMatchesKind = computed(
+  () => preview.value && mediaKind(fileName(preview.value)) === outputKind.value,
+)
 const canSelect = computed(() => previewMatchesKind.value && selectable(preview.value))
 watch(
   () => fields.value.candidate?.file_version,
@@ -229,33 +243,75 @@ const { downloading, downloadProblem, downloadOriginal, cancelDownload } = useOr
   emit('denied'),
 )
 watch([chosenFile, () => props.reader, () => current.value.key], cancelDownload)
-const mediaFilter = ref(''),
-  fileQuery = ref('')
 const assetRows = computed(() =>
-  media.value
-    .map((file) => {
-      const uses = objects.value.flatMap((o) => {
-        const row = data.value[o.key] || {}
-        const roles = ['reference', 'candidate', 'selected']
-          .filter((k) => row[k]?.file_version === file.content_ref.version_id)
-          .map((k) => labels.value[k])
-        return roles.length || o.files.includes(file.file_id)
-          ? [{ object: o.key, label: [o.name, ...roles].join(' · ') }]
-          : []
-      })
-      if (localTrack.value?.file_id === file.file_id)
-        uses.unshift({ object: current.value.key, label: 'MV 本片音源' })
-      return { file, uses }
-    })
-    .filter(
-      ({ file, uses }) =>
-        (!mediaFilter.value || mediaKind(file.path) === mediaFilter.value) &&
-        [file.path, ...uses.map((u) => u.label)]
-          .join(' ')
-          .toLowerCase()
-          .includes(fileQuery.value.trim().toLowerCase()),
-    ),
+  projectAssets(project.value, props.reader.content, data.value, objects.value),
 )
+const router = useRouter()
+const referenceTarget = computed(() =>
+  writer.value &&
+  !script.value &&
+  !formal.value &&
+  !busy.value &&
+  !generating.value &&
+  !dirty.value &&
+  !conflict.value &&
+  !recovery.value
+    ? current.value.name
+    : undefined,
+)
+const pendingReference = ref<{ file: string; previous: string }>()
+watch(
+  () => changes.value.reference,
+  (id) => {
+    if (pendingReference.value?.file !== id) pendingReference.value = undefined
+  },
+)
+function cancelReference() {
+  const before = pendingReference.value
+  if (!before || busy.value || recovery.value || conflict.value) return
+  delete changes.value.reference
+  delete bases.value.reference
+  delete fileVersions.value.reference
+  if (preview.value === before.file) preview.value = before.previous
+  pendingReference.value = undefined
+  note.value = ''
+}
+async function reuseImage(row: AssetEntry) {
+  const file = row.file
+  if (
+    !referenceTarget.value ||
+    !file ||
+    mediaKind(file.path) !== 'image' ||
+    !references.value.some((f) => f.file_id === file.file_id) ||
+    row.version !== fileVersion(file.file_id) ||
+    file.file_id === read('reference')
+  )
+    return
+  const revision = project.value.revision_id,
+    key = current.value.key
+  if (await router.push(props.link('desk'))) return
+  await nextTick()
+  if (
+    !alive ||
+    props.page !== 'desk' ||
+    !referenceTarget.value ||
+    current.value.key !== key ||
+    revision !== project.value.revision_id ||
+    row.version !== fileVersion(file.file_id)
+  )
+    return
+  skill.value = ''
+  pendingReference.value = { file: file.file_id, previous: preview.value }
+  preview.value = file.file_id
+  edit('reference', file.file_id)
+  note.value = '仅修改「' + current.value.name + '」的参考。保存后生效。'
+}
+async function openAssetUse(key: string, fileId?: string) {
+  choose(key)
+  await nextTick()
+  if (!alive || current.value.key !== key) return
+  if (fileId && available.value.includes(fileId)) preview.value = fileId
+}
 const basis = computed(() => generationPrompt(category.value, read))
 const second = computed(() => objects.value.find((o) => o.key === compare.value))
 const generationMedium = computed(() => (video.value ? 'video' : category.value))
@@ -735,41 +791,20 @@ function exportText() {
         />
       </label>
     </div>
-    <template v-if="page === 'assets'">
-      <div class="row">
-        <h2>归档与引用</h2>
-        <RouterLink class="btn" :to="link('references')"
-          >查看引用来源 · {{ project.manifest.asset_refs?.length || 0 }}</RouterLink
-        ><RouterLink class="btn" :to="link('files')">工程与文件</RouterLink>
-      </div>
-      <div v-if="media.length" class="row">
-        <input v-model="fileQuery" type="search" aria-label="查找资产" placeholder="按名称或使用位置查找" />
-        <select v-model="mediaFilter" aria-label="资产类型">
-          <option value="">全部资产</option>
-          <option value="image">图片</option>
-          <option value="audio">音频</option>
-          <option value="video">视频</option>
-        </select>
-      </div>
-      <p v-if="media.length && !assetRows.length">没有匹配的资产。</p>
-      <div class="tiles">
-        <article v-for="{ file: f, uses } in assetRows" :key="f.file_id" class="box">
-          <ProjectMedia
-            :reader="reader"
-            :file-id="f.file_id"
-            :label="f.path"
-            :kind="mediaKind(f.path)"
-            @denied="emit('denied')"
-          />
-          <p>{{ f.path }}</p>
-          <small v-if="!uses.length">尚未关联制作对象</small>
-          <RouterLink v-for="use in uses" :key="use.object" :to="link('desk')" @click="choose(use.object)"
-            >{{ use.label }} ›</RouterLink
-          >
-        </article>
-      </div>
-      <p v-if="!media.length">当前修订没有已归档媒体。过程文档保留在工程与文件中。</p>
-    </template>
+    <WorkbenchAssets
+      v-if="page === 'assets'"
+      :reader="reader"
+      :rows="assetRows"
+      :link="link"
+      :focus="current.key"
+      :previous="assetView"
+      :reference-target="referenceTarget"
+      :reference-files="references.filter((f) => f.file_id !== read('reference')).map((f) => f.file_id)"
+      @remember="emit('update:assetView', $event)"
+      @denied="emit('denied')"
+      @open="openAssetUse"
+      @reuse="reuseImage"
+    />
     <template v-else-if="page === 'panorama'">
       <div class="row">
         <h2>制作过程</h2>
@@ -781,7 +816,7 @@ function exportText() {
         <div class="tiles story-links">
           <RouterLink class="box stage" :to="link('script')">剧本正文 <span>›</span></RouterLink>
           <RouterLink class="box stage" :to="link('character')">
-            人物 · {{ drama.globals.filter(g => g.kind === 'character').length }} <span>›</span>
+            人物 · {{ drama.globals.filter((g) => g.kind === 'character').length }} <span>›</span>
           </RouterLink>
           <RouterLink class="box stage" :to="link('production', { view: 'boards' })">
             整场分镜 · {{ drama.episodes.reduce((n, e) => n + e.scenes.length, 0) }} 场 <span>›</span>
@@ -789,7 +824,10 @@ function exportText() {
         </div>
         <nav class="row" aria-label="拍摄资料">
           <RouterLink v-for="m in menu" :key="m.key" :to="link(m.key)">
-            {{ m.label }}<template v-if="m.key === 'location'"> · {{ drama.globals.filter(g => g.kind === 'location').length }}</template>
+            {{ m.label
+            }}<template v-if="m.key === 'location'">
+              · {{ drama.globals.filter((g) => g.kind === 'location').length }}</template
+            >
           </RouterLink>
         </nav>
         <ProductionBoard
@@ -1074,6 +1112,15 @@ function exportText() {
               @click="save()"
             >
               保存修改
+            </button>
+            <button
+              v-if="pendingReference && !conflict && !recovery"
+              class="btn"
+              data-testid="cancel-reuse"
+              :disabled="busy || generating"
+              @click="cancelReference"
+            >
+              取消换用
             </button>
             <small v-if="project.production_phase">本片正在正式制作，修改请沿原拍摄单继续。</small>
             <small v-else>{{ writer ? note : '只读' }}</small>
