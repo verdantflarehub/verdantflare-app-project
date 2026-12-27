@@ -194,7 +194,7 @@ func (s *Service) currentFilm(ctx context.Context, p Principal, id string) (film
 	return s.loadProduction(ctx, p, id, false)
 }
 
-func (s *Service) loadProduction(ctx context.Context, p Principal, id string, includeDrama bool) (filmResult, error) {
+func (s *Service) loadProduction(ctx context.Context, p Principal, id string, readOnly bool) (filmResult, error) {
 	if !ValidID(id) {
 		return filmResult{}, ErrInvalid
 	}
@@ -202,7 +202,12 @@ func (s *Service) loadProduction(ctx context.Context, p Principal, id string, in
 	if e != nil {
 		return filmResult{}, e
 	}
-	drama := includeDrama && o.Manifest.Category == "ai_short_drama"
+	// Open rechecks the head after loading the manifest. Never use the
+	// previous revision's files to decide whether the new head is empty.
+	if o.RevisionID != o.HeadRevisionID {
+		return filmResult{}, ErrConflict
+	}
+	drama := readOnly && o.Manifest.Category == "ai_short_drama"
 	if !drama && o.Manifest.Category != "creative_video" {
 		return filmResult{}, ErrUnsupported
 	}
@@ -210,15 +215,7 @@ func (s *Service) loadProduction(ctx context.Context, p Principal, id string, in
 	var data []byte
 	e = s.db.QueryRow(ctx, `SELECT plan->'film' FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2 AND revision_id=$3 AND state='committed' AND plan ? 'film'`, p.OrganizationID, id, o.HeadRevisionID).Scan(&data)
 	if errors.Is(e, pgx.ErrNoRows) {
-		if drama {
-			return result, nil
-		}
-		for _, f := range o.Manifest.Files {
-			if strings.HasPrefix(f.Path, "Production/") {
-				return filmResult{}, ErrConflict
-			}
-		}
-		if len(o.Manifest.DomainDocuments) > 0 {
+		if !drama && !allowsEmptyProduction(o.Manifest, readOnly) {
 			return filmResult{}, ErrConflict
 		}
 		return result, nil
@@ -230,6 +227,18 @@ func (s *Service) loadProduction(ctx context.Context, p Principal, id string, in
 		return filmResult{}, ErrDependency
 	}
 	return result, nil
+}
+
+// A project brief or edit is not a server-issued shooting record. It can
+// coexist with a null progress read, but a new shoot must not replace it.
+// Orphaned shooting files always need reconciliation, even on reads.
+func allowsEmptyProduction(m Manifest, readOnly bool) bool {
+	for _, f := range m.Files {
+		if strings.HasPrefix(f.Path, "Production/") {
+			return false
+		}
+	}
+	return readOnly || len(m.DomainDocuments) == 0
 }
 
 // A paper rehearsal never has a bound image, approval, digest or a submission path.

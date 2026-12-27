@@ -3,6 +3,7 @@
 package project
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -340,5 +341,82 @@ func TestFirstShotSuggestionCommitAndReplay(t *testing.T) {
 	w, err := readWorkbench(replay.Manifest)
 	if err != nil || w[a]["first"].Value != "1" || w[b]["first"].Value != "" || w[other]["first"].Value != "1" || w[other]["first"].Version != initial.CommitID || len(w[a]["first"].Suggestions) != 0 {
 		t.Fatal("wrong first after reload", err)
+	}
+}
+
+// Simulate another editor saving between the manifest read and Open's
+// final membership/head check without relying on goroutine timing.
+type changeDuringManifestRead struct {
+	*integrationArtifact
+	target ContentRef
+	change func()
+}
+
+func (a *changeDuringManifestRead) Read(ctx context.Context, p Principal, ref ContentRef, access Access, max int64) ([]byte, error) {
+	data, err := a.integrationArtifact.Read(ctx, p, ref, access, max)
+	if err == nil && ref == a.target && a.change != nil {
+		change := a.change
+		a.change = nil
+		change()
+	}
+	return data, err
+}
+
+func TestWorkbenchProductionReadWithSavedDocument(t *testing.T) {
+	f, content, _, restart := setupPublicationIntegration(t)
+	s := restart()
+	wire := newEntryWire(t, s)
+	owner := f.principal
+	call := func(actor Principal, tool string, args any, status int, out any) {
+		t.Helper()
+		actor.RequestID = newID()
+		got, err := wire.call(actor, "project."+tool, args, true, out)
+		if err != nil || got != status {
+			t.Fatalf("%s: HTTP %d, want %d: %v", tool, got, status, err)
+		}
+	}
+	var project Result
+	call(owner, "create", CreateRequest{CommitID: newID(), Name: "开场", Category: "creative_video", ProductionFormat: "ad", EntryPath: "brief.md", EntryText: "试排"}, 200, &project)
+	read := filmRead{project.ProjectID}
+	check := func(revision string) {
+		t.Helper()
+		var result map[string]json.RawMessage
+		call(owner, "production_read", read, 200, &result)
+		if string(result["production"]) != "null" || string(result["project_id"]) != `"`+project.ProjectID+`"` || string(result["revision"]) != `"`+revision+`"` {
+			t.Fatal("expected an explicit empty production at the requested project's current revision")
+		}
+	}
+	check(project.RevisionID)
+	root, _ := creativeFixture(t)
+	objectOf(root["creative_video"])["direction"] = "advertisement"
+	text := string(dramaBytes(t, root))
+	file := FileUpdate{ID: newID(), Path: "project-content.json", Role: "domain", Text: &text, MIME: "application/json"}
+	edit := CommitRequest{ProjectID: project.ProjectID, ExpectedRevisionID: project.RevisionID, CommitID: newID(), Changes: &Changes{
+		UpsertFiles: &[]FileUpdate{file}, DomainDocuments: &[]DomainDocument{{Type: "project-content", FileID: file.ID}},
+	}}
+	var saved Result
+	t.Setenv("PROJECT_CONTENT_CACHE_DIR", t.TempDir())
+	reader := restart()
+	reader.content = &changeDuringManifestRead{integrationArtifact: content, target: project.ManifestRef, change: func() {
+		var err error
+		saved, err = s.DashboardEdit(t.Context(), owner, edit)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if _, err := reader.loadProduction(t.Context(), owner, project.ProjectID, true); !errors.Is(err, ErrConflict) || saved.RevisionID == "" {
+		t.Fatal("mixed two project revisions during progress read", err)
+	}
+	check(saved.RevisionID)
+	other := owner
+	other.SubjectID = newID()
+	call(other, "production_read", read, 403, nil)
+	op := filmApply{Project: project.ProjectID, Expected: saved.RevisionID, Operation: newID(), Action: "sequence", Reason: "检查原稿保护",
+		Sequence: &filmSequence{Script: "海面", Preparation: "岸边", Shots: []filmBoard{{"A", "潮起", 120}, {"B", "潮落", 120}}}}
+	call(owner, "production_apply", op, 409, nil)
+	check(saved.RevisionID)
+	latest, err := restart().Open(t.Context(), owner, project.ProjectID, "")
+	if err != nil || latest.RevisionID != saved.RevisionID || latest.ManifestRef != saved.ManifestRef || latest.ProductionPhase != "" {
+		t.Fatal("query or rejected shoot changed the saved project", err)
 	}
 }

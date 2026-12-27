@@ -57,7 +57,7 @@
   },
   {
     "name": "project.production_read",
-    "description": "读取创意视频逐镜进度或短剧剪辑进度。多镜以 production.sequence、takes 和 cut 核对计划、选段和候审成片。只读。",
+    "description": "读取创意视频逐镜进度或短剧剪辑进度。production 为 null 仅表示当前修订暂无正式制作记录。已有分镜和试剪请按该修订用 project.open 回读，勿覆盖。多镜以 production.sequence、takes 和 cut 核对计划、选段和候审成片。只读。",
     "inputSchema": {
       "type": "object",
       "properties": {

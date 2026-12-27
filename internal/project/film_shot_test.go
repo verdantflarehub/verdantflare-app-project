@@ -114,3 +114,22 @@ func TestFilmArchiveRevision(t *testing.T) {
 		t.Fatal("changed first frame")
 	}
 }
+
+func TestEmptyProductionReadAndWrite(t *testing.T) {
+	_, _, m := filmExample(t)
+	if !allowsEmptyProduction(m, true) || !allowsEmptyProduction(m, false) {
+		t.Fatal("new project must be readable and able to start a shoot")
+	}
+	m.DomainDocuments = []DomainDocument{{Type: "project-content", FileID: id(11)}}
+	m.Files = append(m.Files, File{ID: id(11), Path: "project-content.json", Role: "domain"})
+	if !allowsEmptyProduction(m, true) || allowsEmptyProduction(m, false) {
+		t.Fatal("a saved project must be readable without admitting a new shoot")
+	}
+	m.Files = append(m.Files, File{ID: id(12), Path: "Production/S1/Shot.yaml"})
+	for _, docs := range [][]DomainDocument{m.DomainDocuments, nil} {
+		m.DomainDocuments = docs
+		if allowsEmptyProduction(m, true) || allowsEmptyProduction(m, false) {
+			t.Fatal("missing official record for existing shooting files")
+		}
+	}
+}
