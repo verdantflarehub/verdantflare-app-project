@@ -55,11 +55,58 @@ func (s *Service) dashboardScoreSource(ctx context.Context, p Principal, r score
 	if err != nil {
 		return Result{}, err
 	}
-	if uniqueDramaObject(music["songs"], src.SongKey) == nil {
+	// Existing catalogue links always keep their original meaning, including
+	// before the workbench existed. Never fall through a duplicate catalogue key.
+	registered := 0
+	for _, item := range listOf(music["songs"]) {
+		if objectOf(item)["key"] == src.SongKey {
+			registered++
+		}
+	}
+	if registered > 1 {
 		return Result{}, ErrInvalid
+	}
+	if registered == 0 {
+		selected, err := src.workbenchAudio(origin)
+		if err != nil {
+			return Result{}, err
+		}
+		if err = s.checkCreativeMusicSource(ctx, p, doc.Opened.Manifest, selected, true); err != nil {
+			return Result{}, err
+		}
 	}
 	cue["music_source"] = contentObject{"project_id": src.ProjectID, "revision_id": src.RevisionID, "song_key": src.SongKey}
 	return s.commitDramaEdit(ctx, p, doc, r.CommitID, r)
+}
+
+// A new song has no project-content catalogue. Match the stable object
+// at the pinned revision; never infer a song from the current project head.
+func (src scoreSource) workbenchAudio(origin Manifest) (contentObject, error) {
+	board, err := readWorkbench(origin)
+	if err != nil {
+		return nil, err
+	}
+	objects := []string{"song/" + src.SongKey}
+	if src.SongKey == "main" {
+		objects = append(objects, "main")
+	}
+	if ValidID(src.SongKey) {
+		objects = append(objects, "draft/"+src.SongKey)
+	}
+	var match string
+	for _, key := range objects {
+		if _, exists := board[key]; !exists {
+			continue
+		}
+		if match != "" {
+			return nil, ErrInvalid
+		}
+		match = key
+	}
+	if match == "" {
+		return nil, ErrInvalid
+	}
+	return selectedSongAudio(origin, src.RevisionID, match)
 }
 
 // A cue is a music requirement belonging to this drama, not an approved

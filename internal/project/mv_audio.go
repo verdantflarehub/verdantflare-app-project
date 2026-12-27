@@ -53,20 +53,27 @@ func (a mvAudioChange) matches(m Manifest) bool {
 // Resolve both sides from immutable selections, never from caller-supplied
 // media or the current head of another song.
 func (a mvAudioChange) selected(m Manifest, rev string) (contentObject, error) {
-	if m.ProjectID != a.ProjectID || m.Category != "music" {
+	if m.ProjectID != a.ProjectID {
+		return nil, ErrInvalid
+	}
+	return selectedSongAudio(m, rev, a.Object)
+}
+
+func selectedSongAudio(m Manifest, rev, object string) (contentObject, error) {
+	if m.Category != "music" {
 		return nil, ErrInvalid
 	}
 	board, err := readWorkbench(m)
 	if err != nil {
 		return nil, err
 	}
-	field := board[a.Object]["selected"]
+	field := board[object]["selected"]
 	if !field.Human || !ValidID(field.Value) || !ValidID(field.FileVersion) {
 		return nil, ErrInvalid
 	}
 	for _, f := range m.Files {
 		if f.ID == field.Value && f.Content.Valid() && f.Content.VersionID == field.FileVersion {
-			return contentObject{"kind": "project_file", "project_id": a.ProjectID, "revision_id": rev, "file_id": f.ID, "content_ref": contentObject{"store_id": f.Content.StoreID, "artifact_id": f.Content.ArtifactID, "version_id": f.Content.VersionID}}, nil
+			return contentObject{"kind": "project_file", "project_id": m.ProjectID, "revision_id": rev, "file_id": f.ID, "content_ref": contentObject{"store_id": f.Content.StoreID, "artifact_id": f.Content.ArtifactID, "version_id": f.Content.VersionID}}, nil
 		}
 	}
 	return nil, ErrInvalid

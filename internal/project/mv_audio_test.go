@@ -97,3 +97,26 @@ func TestMVAudioLegacyCandidatePinnedOnFirstSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestScoreSongRejectsAmbiguousAndStaleWorkbenchAudio(t *testing.T) {
+	file := File{ID: newID(), Content: ContentRef{newID(), newID(), newID()}}
+	m := Manifest{ProjectID: newID(), Category: "music", Files: []File{file}, Extensions: map[string]json.RawMessage{}}
+	src := scoreSource{ProjectID: m.ProjectID, RevisionID: newID(), SongKey: "main"}
+	pick := workField{Human: true, Version: newID(), workValue: workValue{Value: file.ID, FileVersion: file.Content.VersionID}}
+	check := func(w workbench, valid bool) {
+		t.Helper()
+		m.Extensions[workbenchKey], _ = json.Marshal(w)
+		got, err := src.workbenchAudio(m)
+		if (err == nil) != valid || valid && got["file_id"] != file.ID {
+			t.Fatal("score selection mismatch", err)
+		}
+	}
+	check(workbench{"main": {"selected": pick}}, true)
+	check(workbench{"main": {"selected": pick}, "song/main": {"selected": pick}}, false)
+	check(workbench{"main": {"candidate": pick}}, false)
+	pick.Human = false
+	check(workbench{"main": {"selected": pick}}, false)
+	pick.Human = true
+	pick.FileVersion = newID()
+	check(workbench{"main": {"selected": pick}}, false)
+}

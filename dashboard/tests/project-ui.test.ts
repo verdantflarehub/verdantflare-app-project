@@ -1064,3 +1064,12 @@ test('workbench shot returns from a fixed version, scopes choices and preserves 
   assert.ok(page.html().includes(detail+'?version=v1'))
   assert.equal(JSON.stringify([project,reader.content]),before)
 })
+
+test('drama score detail opens the exact fixed source, not the full reference list', async () => {
+  const reader = dramaReader()
+  const cue = reader.content.ai_short_drama!.globals.find(item => item.kind === 'music' && item.key === 'theme')!
+  cue.music_source = { project_id: id(90), revision_id: id(91), song_key: 'main' }
+  const base = '/ai_short_drama/' + reader.projectID
+  const html = await renderer().render('pages/ProjectBrowser.vue', { testReader: reader }, base + '/materials/music/theme')
+  assert.ok(decodeURIComponent(html).includes(base + '/references?reference=project:music:theme'))
+})

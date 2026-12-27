@@ -14,6 +14,20 @@ import (
 // Real Project HTTP, MCP, revision storage and restart recovery. The media
 // metadata and external transports come from setupPublicationIntegration.
 func TestMVAudioSwitchSingleFilm(t *testing.T) {
+	draft := newID()
+	for _, tc := range []struct {
+		name, object, key string
+		registered        bool
+	}{
+		{"catalog", "song/one", "one", true},
+		{"first", "main", "main", false},
+		{"album", "draft/" + draft, draft, false},
+		{"named", "song/outro", "outro", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkMVAudioSwitch(t, tc.object, tc.key, tc.registered) })
+	}
+}
+func checkMVAudioSwitch(t *testing.T, object, songKey string, registered bool) {
 	fixture := newPublicationFixture(t)
 	drama := objectOf(fixture.root["ai_short_drama"])
 	drama["episodes"] = []any{contentObject{"key": "ep01", "title": "第一集", "scenes": []any{}}}
@@ -36,10 +50,11 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 	}
 	var song Result
 	call("create", CreateRequest{CommitID: newID(), Name: "同曲", Category: "music", ProductionFormat: "song", EntryPath: "song.md", EntryText: "旋律"}, &song)
-	song = commitProjectContent(t, s, p, song.ProjectID, song.RevisionID, song.Manifest, contentObject{
-		"schema_version": 1, "kind": "project-content", "category": "music", "music": contentObject{"songs": []any{contentObject{"key": "one", "title": "片尾"}}},
-	})
-	const object = "song/one"
+	if registered {
+		song = commitProjectContent(t, s, p, song.ProjectID, song.RevisionID, song.Manifest, contentObject{
+			"schema_version": 1, "kind": "project-content", "category": "music", "music": contentObject{"songs": []any{contentObject{"key": "one", "title": "片尾"}}},
+		})
+	}
 	edit := func(op WorkbenchChange) {
 		t.Helper()
 		board, _ := readWorkbench(song.Manifest)
@@ -73,7 +88,7 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 	choose()
 	// The drama deliberately links A after the music project has advanced to B.
 	score := scoreSourceRequest{ProjectID: f.source.ProjectID, ExpectedRevisionID: f.source.RevisionID, CommitID: newID()}
-	score.Changes.Source = &scoreSource{Key: cue.Key, ProjectID: first.ProjectID, RevisionID: first.RevisionID, SongKey: "one"}
+	score.Changes.Source = &scoreSource{Key: cue.Key, ProjectID: first.ProjectID, RevisionID: first.RevisionID, SongKey: songKey}
 	linked := verifyScoreLink(t, wire, p, score, restart)
 	a := mvAudioChange{song.ProjectID, object, first.RevisionID, song.RevisionID}
 	original, err := a.selected(first.Manifest, first.RevisionID)
@@ -159,7 +174,7 @@ func TestMVAudioSwitchSingleFilm(t *testing.T) {
 	if !bytes.Equal(content.bytes[f.source.Manifest.Files[0].Content], publicationJSON(t, f.root)) {
 		t.Fatal("original drama changed")
 	}
-	uniqueDramaObject(drama["globals"], cue.Key)["music_source"] = contentObject{"project_id": first.ProjectID, "revision_id": first.RevisionID, "song_key": "one"}
+	uniqueDramaObject(drama["globals"], cue.Key)["music_source"] = contentObject{"project_id": first.ProjectID, "revision_id": first.RevisionID, "song_key": songKey}
 	if !bytes.Equal(content.bytes[episode.Manifest.Files[0].Content], publicationJSON(t, f.root)) {
 		t.Fatal("wrong cue, episode or source")
 	}

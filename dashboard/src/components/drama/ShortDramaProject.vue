@@ -284,7 +284,7 @@ function link(change: Record<string, string | undefined>) {
   if ('state' in change && !('setup' in change)) view.setup = undefined
   for (const [key, value] of Object.entries(change)) {
     if (key === 'find') view.query.q = value
-    else if (key === 'revision' || key === 'version' || key === 'status' || key === 'q') view.query[key] = value
+    else if (key === 'reference' || key === 'revision' || key === 'version' || key === 'status' || key === 'q') view.query[key] = value
     else if (key === 'tab') view.tab = value || view.tab
     else (view as unknown as Record<string, string | undefined>)[key] = value
   }

@@ -1,3 +1,4 @@
+import { selectedAudio, workbench } from './workbench.ts'
 import type { DramaCharacterSource, ProjectContent, ProjectOpen } from './project-content.ts'
 import { musicVersionRoute, type MusicSource, type MusicGroup } from './music-production.ts'
 
@@ -116,8 +117,41 @@ export function sourceReturnCategory(value: string): 'video' | 'ai_short_drama' 
   return value === 'ai_short_drama' || value === 'music' ? value : 'video'
 }
 
+export type ScoreSong = { key: string; title: string; object?: string; file?: string }
+
+// The key belongs to one immutable revision. Keep an existing catalogue
+// entry authoritative; an unrelated workbench row must never shadow it.
+export function scoreSongs(project: ProjectOpen, content: ProjectContent | null): ScoreSong[] {
+  if (project.manifest.category !== 'music') return []
+  const board = workbench(project)
+  const songs: ScoreSong[] = []
+  const registered = new Set<string>()
+  for (const entry of content?.music?.songs || []) {
+    if (registered.has(entry.key)) throw Error('固定修订中的曲目编号重复。')
+    registered.add(entry.key)
+    const file = selectedAudio(project, board['song/' + entry.key])
+    songs.push({ key: entry.key, title: entry.title, file: file?.file_id })
+  }
+  const objects = new Map<string, string | null>()
+  for (const object of Object.keys(board)) {
+    const key = object === 'main' ? object
+      : object.startsWith('draft/') && uuidPattern.test(object.slice(6)) ? object.slice(6)
+      : /^song\/[a-zA-Z0-9_-]+$/.test(object) ? object.slice(5) : ''
+    if (key && !registered.has(key)) objects.set(key, objects.has(key) ? null : object)
+  }
+  for (const [key, object] of objects) {
+    if (!object) continue
+    const row = board[object]
+    const file = selectedAudio(project, row)
+    if (!file) continue
+    const title = row.title?.value.trim() || (object === 'main' ? project.manifest.name : file.path.split('/').pop()!)
+    songs.push({ key, title, object, file: file.file_id })
+  }
+  return songs
+}
+
 export function fixedMusicSource(project: ProjectOpen, content: ProjectContent | null, songKey: string) {
-  if (project.manifest.category !== 'music' || !content?.music?.songs.some(s => s.key === songKey)) throw Error('来源固定修订没有这首歌曲。')
+  if (!scoreSongs(project, content).some(s => s.key === songKey)) throw Error('来源固定修订没有这首歌曲。')
   return { project_id: project.project_id, revision_id: project.revision_id, song_key: songKey }
 }
 

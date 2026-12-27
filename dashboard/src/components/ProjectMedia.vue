@@ -269,7 +269,7 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
         <span v-if="label && !['原文件', '下载原文件', '原件'].includes(label)" :title="label">{{ label.split('/').pop() }}</span>
         <button type="button" data-testid="download-file" class="btn" :disabled="downloading" @click="downloadOriginal(reader, fileId)">{{ downloading ? '正在取回…' : '下载原件' }}</button>
       </template>
-      <button v-else class="btn" @click="load()">{{ kind === 'image' ? '加载预览' : kind === 'audio' ? '播放音频' : '播放视频' }}</button>
+      <button v-else type="button" class="btn" @click="load()">{{ kind === 'image' ? '加载预览' : kind === 'audio' ? '播放音频' : '播放视频' }}</button>
       <span v-if="downloadProblem" role="alert">{{ downloadProblem }}</span>
     </div>
     <dialog v-if="kind === 'video' && thumbnail" ref="videoViewer" class="lightbox-dialog video-dialog" :aria-label="label" @click="($event.target === videoViewer) && closeVideo()" @cancel.prevent="closeVideo()" @close="videoOpen = false">

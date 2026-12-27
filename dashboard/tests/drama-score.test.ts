@@ -196,3 +196,72 @@ for(const reason of ['stale','revoked','unknown'] as const){
   }finally{ui.unmount()}
  })
 }
+
+test('a song selected in a new music workbench can score a drama without a second catalogue', () => {
+  const { fixedMusicSource } = renderer().module('platform/project-source.ts')
+  const file = { ...project.manifest.files[0], path: 'mix.wav' }
+  const selected = { human: true, version: id(72), value: file.file_id, file_version: file.content_ref.version_id }
+  const board = {main:{selected}, ['draft/'+id(73)]:{selected}, 'song/end':{selected}}
+  const music = { project_id:id(70), revision_id:id(71), head_revision_id:id(80), manifest:{
+    name:'潮汐', category:'music', files:[file], domain_documents:[], extensions:{'studio.workbench': board},
+  }}
+  for (const song_key of ['main', id(73), 'end']) {
+    assert.deepEqual(fixedMusicSource(music, null, song_key), {project_id:id(70), revision_id:id(71), song_key})
+  }
+  for (const bad of [{human:false}, {file_version:id(55)}, {value:id(88)}]) {
+    board.main.selected = {...selected,...bad}
+    assert.throws(()=>fixedMusicSource(music,null,'main'))
+  }
+})
+
+test('a colliding workbench key never substitutes another song for a registered reference', () => {
+  const { scoreSongs } = renderer().module('platform/project-source.ts')
+  const file = { ...project.manifest.files[0], path: 'mix.wav' }
+  const selected = { human: true, version: id(72), value: file.file_id, file_version: file.content_ref.version_id }
+  const board = { main: { selected }, 'song/main': { title: { human:true, version:id(80), value:'另一首' } } }
+  const music = { project_id:id(70), revision_id:id(71), manifest:{
+    name:'潮汐', category:'music', files:[file], extensions:{'studio.workbench':board},
+  }}
+  assert.deepEqual(scoreSongs(music,null),[])
+  const content = { music: { songs: [{key:'main', title:'原曲'}] } }
+  const entries = scoreSongs(music,content)
+  assert.equal(entries.length,1)
+  assert.equal(entries[0].title,'原曲')
+  assert.equal(entries[0].file,undefined)
+  content.music.songs.push({key:'main',title:'同编号'})
+  assert.throws(()=>scoreSongs(music,content))
+})
+
+test('fixed score returns to the drama cue and hides the old song after access is revoked', async t => {
+  const file = { ...project.manifest.files[0], path: 'original.wav' }
+  const selected = { human: true, version: id(72), value: file.file_id, file_version: file.content_ref.version_id }
+  const source = { key:'project:music:end', name:'片尾', item:'end', purpose:'短剧配乐', category:'music', project_id:id(70), revision_id:id(71), sourceItem:id(73) }
+  let revoked = false
+  const calls:unknown[]=[]
+  const view = renderer({read: async (name,args) => {
+    calls.push([name,args])
+    if (revoked) throw {status:403}
+    return { project_id:id(70), revision_id:id(71), head_revision_id:id(81), manifest:{
+      name:'潮汐', category:'music', files:[file], domain_documents:[], extensions:{'studio.workbench':{
+        ['draft/'+id(73)]:{selected, title:{human:true,version:id(74),value:'归来'}},
+      }},
+    }}
+  }})
+  const path='/ai_short_drama/'+project_id
+  const panel=await view.mount('components/ProjectSourceDetail.vue',{source,reader},path+'/references?reference=project:music:end')
+  t.after(panel.unmount)
+  assert.deepEqual(calls,[['project.open',{project_id:id(70),revision_id:id(71)}]])
+  const html=decodeURIComponent(panel.html())
+  assert.ok(html.includes(path+'/materials/music/end'))
+  assert.ok(html.includes('target=draft/'+id(73)))
+  assert.match(html,/打开歌曲最新版/)
+  assert.match(html,/归来/)
+  view.lifecycle('hidden')
+  await panel.settle()
+  assert.doesNotMatch(panel.html(),/归来|打开歌曲最新版/)
+  revoked=true
+  view.lifecycle('active')
+  await panel.settle()
+  assert.match(panel.html(),/来源不可访问/)
+  assert.doesNotMatch(panel.html(),/归来|打开歌曲最新版/)
+})

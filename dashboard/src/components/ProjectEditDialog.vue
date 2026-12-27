@@ -3,7 +3,7 @@ import { updateObjectText, type ObjectText } from '../platform/object-text'
 import { literalProposal } from '../platform/drama-rewrite'
 import { textComparison } from '../platform/drama-edit'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ProjectReader, type ProjectItem, type Detail } from '../platform/project-reader'
+import { ProjectReader, type ProjectItem } from '../platform/project-reader'
 import { collectProjects, isCategory } from '../platform/project-management'
 import { callTool } from '../platform/mcp'
 import { accessStatus } from '../platform/client'
@@ -14,7 +14,7 @@ import ProjectCoverCrop from './ProjectCoverCrop.vue'
 import { coverFile, coverMetadata, defaultCoverPosition } from '../platform/cover-position'
 import CreateProjectPage from '../pages/CreateProjectPage.vue'
 import { createProjectCreator, type CreateResult } from '../platform/project-create'
-import { fixedMusicSource } from '../platform/project-source'
+import { fixedMusicSource, scoreSongs, type ScoreSong } from '../platform/project-source'
 import { ALBUM_ITEM_LIMIT } from '../platform/character-cards'
 
 const props = defineProps<{ reader: ProjectReader; mode: 'rename' | 'cover' | 'extension' | 'cast' | 'remove-cast' | 'music-source' | 'object-text'; textTarget?:ObjectText; itemKey?: string }>()
@@ -28,26 +28,49 @@ const position = ref(props.reader.content?.cover_position || defaultCoverPositio
 watch(image, () => { position.value = defaultCoverPosition() })
 const description = ref(''), prompt = ref(''), role = ref<'lead' | 'support'>('lead'), source = ref('')
 const sources = ref<ProjectItem[]>([]), error = ref(''), busy = ref(false), hidden = ref(false), state = ref<EditState>('unknown'), pending = ref(false)
-const songs = ref<Detail[]>([]), song = ref(''), sourceRevision = ref('')
+const songs = ref<ScoreSong[]>([]), song = ref(''), sourceRevision = ref('')
+const selectedSong = computed(() => songs.value.find(row => row.key === song.value))
+const songLabels = computed(() => {
+  const counts = new Map<string, number>()
+  for (const item of songs.value) counts.set(item.title, (counts.get(item.title) || 0) + 1)
+  return songs.value.map((item, i) => counts.get(item.title) === 1 ? item.title
+    : item.title + ' · ' + (item.object === 'main' ? '主曲' : '曲目 ' + (i + 1)))
+})
 const denied = ref(false)
-let musicGeneration = 0, musicReader: ProjectReader | undefined
+let musicGeneration = 0
+const musicReader = shallowRef<ProjectReader>()
+function clearMusic() {
+  musicGeneration++
+  musicReader.value?.dispose()
+  musicReader.value = undefined
+  songs.value = []
+}
+function denyMusic() {
+  clearMusic()
+  song.value = ''; sourceRevision.value = ''
+  error.value = '当前账号无法读取这版音频，请重新选择来源。'
+}
 async function loadMusicSongs() {
-  const token = ++musicGeneration
+  clearMusic()
+  const token = musicGeneration
   const previousSong = song.value, previousRevision = sourceRevision.value
-  musicReader?.dispose(); songs.value = []; song.value = ''; sourceRevision.value = ''
+  song.value = ''; sourceRevision.value = ''
   if (props.mode !== 'music-source' || !source.value || hidden.value || !alive || denied.value || pending.value) return
   const chosen = sources.value.find(p => p.project_id === source.value)
   if (!chosen) return
   const next = new ProjectReader(chosen.project_id, chosen.head_revision_id)
-  musicReader = next; busy.value = true; error.value = ''
+  musicReader.value = next; busy.value = true; error.value = ''
   try {
     await next.load()
     if (!alive || hidden.value || token !== musicGeneration) return
     if (next.project?.manifest.category !== 'music') throw Error('来源不是音乐项目。')
-    songs.value = next.content?.music?.songs || []; sourceRevision.value = next.project.revision_id
+    songs.value = scoreSongs(next.project, next.content); sourceRevision.value = next.project.revision_id
     if (previousRevision === sourceRevision.value && songs.value.some(s => s.key === previousSong)) song.value = previousSong
   } catch (cause) { if (alive && token === musicGeneration) error.value = cause instanceof Error ? cause.message : '无法读取来源歌曲。' }
-  finally { next.dispose(); if (alive && token === musicGeneration) busy.value = false }
+  finally {
+    if (!alive || token !== musicGeneration || !sourceRevision.value) next.dispose()
+    if (alive && token === musicGeneration) busy.value = false
+  }
 }
 watch(source, () => { void loadMusicSongs() })
 const sourceCreating = ref(false), childBusy = ref(false)
@@ -191,12 +214,17 @@ onMounted(async () => {
   if ((props.mode === 'cast' || props.mode === 'music-source') && !pendingElsewhere.value) {
     busy.value = true
     try { const list = await collectProjects(props.mode === 'music-source' ? 'music' : 'character', args => callTool('project.list', args), () => alive && !hidden.value); if (alive) sources.value = list }
-    catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : '无法读取角色项目。' }
+    catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : '无法读取来源项目。' }
     finally { if (alive) busy.value = false }
   }
 })
-const stop = appSDK.lifecycle.subscribe(event => { hidden.value = event === 'hidden'; if (event === 'hidden' || event === 'dispose') { musicGeneration++; musicReader?.dispose() }; if (event === 'active' && props.mode === 'music-source') void loadMusicSongs(); if (event === 'dispose') { alive = false; editor?.dispose() } })
-onBeforeUnmount(() => { alive = false; musicGeneration++; musicReader?.dispose(); editor?.dispose(); if (baseReader.value !== props.reader) baseReader.value.dispose(); stop(); dialog.value?.close(); dashboardHost.setDirty(false); previousFocus?.focus() })
+const stop = appSDK.lifecycle.subscribe(event => {
+  hidden.value = event === 'hidden'
+  if (event === 'hidden' || event === 'dispose') clearMusic()
+  if (event === 'active' && props.mode === 'music-source') void loadMusicSongs()
+  if (event === 'dispose') { alive = false; editor?.dispose() }
+})
+onBeforeUnmount(() => { alive = false; clearMusic(); editor?.dispose(); if (baseReader.value !== props.reader) baseReader.value.dispose(); stop(); dialog.value?.close(); dashboardHost.setDirty(false); previousFocus?.focus() })
 </script>
 
 <template>
@@ -221,18 +249,37 @@ onBeforeUnmount(() => { alive = false; musicGeneration++; musicReader?.dispose()
       </div>
     </form>
     <form v-else @submit.prevent="save()">
-      <template v-if="mode === 'music-source'"><label>来源音乐项目<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择音乐项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>固定修订中的歌曲<select v-model="song" required :disabled="busy || hidden || !sourceRevision"><option value="" disabled>选择歌曲</option><option v-for="s in songs" :key="s.key" :value="s.key">{{ s.title }}</option></select></label><p v-if="sourceRevision" class="muted">已固定所选音乐项目的版本</p><p v-if="sourceRevision && !songs.length" class="muted">此修订尚未登记歌曲。</p><p class="muted">关联来源保留固定版本；使用许可、审核和选用沿原记录核对。</p></template>
+      <template v-if="mode === 'music-source'">
+        <label>来源音乐项目
+          <select v-model="source" required :disabled="busy || hidden">
+            <option value="" disabled>选择音乐项目</option>
+            <option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option>
+          </select>
+        </label>
+        <label>歌曲
+          <select v-model="song" required :disabled="busy || hidden || !songs.length">
+            <option value="" disabled>选择歌曲</option>
+            <option v-for="(item, i) in songs" :key="item.key" :value="item.key">{{ songLabels[i] }}</option>
+          </select>
+        </label>
+        <ProjectMedia v-if="selectedSong?.file && musicReader && !hidden" :key="song" :reader="musicReader"
+          :file-id="selectedSong.file" kind="audio" :label="selectedSong.title" @denied="denyMusic" />
+        <p v-if="sourceRevision && !songs.length" class="muted">此版本没有已登记的歌曲或已选用的音频。</p>
+        <p v-else class="muted">只关联当前版本，原曲更新后本剧仍保留这一版。使用许可需另行核对。</p>
+      </template>
       <label v-if="mode === 'rename' || mode === 'extension' || mode === 'cast'">{{ mode === 'cast' ? '本片角色名称（可选）' : '名称' }}<input v-model="name" :required="mode !== 'cast'" maxlength="256" :disabled="busy || hidden" autofocus></label>
       <p v-if="mode === 'extension'" class="muted" data-testid="album-limit-hint">单本写真集最多 {{ ALBUM_ITEM_LIMIT }} 张结果图，超过时服务端拒绝保存；通用参考图上限不变。</p>
       <template v-if="mode === 'extension'"><label>概述<textarea v-model="description" rows="3" :disabled="busy || hidden" /></label><label>提示词<textarea v-model="prompt" rows="3" :disabled="busy || hidden" /></label></template>
       <template v-if="mode === 'cast'"><label>来源角色<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择角色项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>本片身份<select v-model="role" :disabled="busy || hidden"><option value="lead">主角</option><option value="support">配角</option></select></label><button v-if="resumeSource" type="button" class="btn source-create" :disabled="busy || hidden" @click="sourceCreating = hasPendingCastSource()">恢复原角色关联</button></template>
       <template v-if="mode === 'cover' || mode === 'extension' || mode === 'cast'"><label>{{ mode === 'cover' ? '项目封面' : '使用当前项目已有图片（可选）' }}<select v-model="image" :disabled="busy || hidden"><option value="">{{ mode === 'cover' ? '不设置封面' : '暂不选择' }}</option><option v-for="f in images" :key="f.file_id" :value="f.file_id">{{ f.path }}</option></select></label><ProjectCoverCrop v-if="image && mode === 'cover'" v-model:position="position" :reader="baseReader" :file-id="image" :disabled="busy || hidden" /><ProjectMedia v-else-if="image" :reader="baseReader" :file-id="image" kind="image" label="所选图片" /><button v-if="mode === 'cover' && image" type="button" class="btn" :disabled="busy || hidden" @click="image = ''">恢复类型占位</button><p v-else-if="!images.length" class="muted">当前项目没有可选图片。</p></template>
       <p v-if="mode === 'remove-cast'">移出当前片中的角色引用，来源角色项目保留。</p>
-      <div class="actions"><button type="button" class="btn" :disabled="busy" @click="close">取消</button><button type="submit" class="btn primary" :disabled="busy || hidden || !editor">保存</button></div>
+      <div class="actions"><button type="button" class="btn" :disabled="busy" @click="close">取消</button><button type="submit" class="btn primary" :disabled="busy || hidden || !editor || (mode === 'music-source' && !selectedSong)">保存</button></div>
     </form>
   </dialog>
 </template>
 
 <style scoped>
 .edit-dialog { position:fixed; inset:5vh 0 auto; width:min(620px,calc(100vw - 32px)); max-height:90vh; margin:auto; padding:24px; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--ink); overflow:auto; }.edit-dialog::backdrop { background:var(--aside); opacity:.85; }header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }h2 { font-size:20px; }form,label { display:grid; gap:12px; }form { gap:18px; }input,select,textarea { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--subtle); color:var(--ink); width:100%; }textarea { resize:vertical; }.actions { display:flex; gap:12px; justify-content:flex-end; flex-wrap:wrap; margin-top:20px; }.error { color:var(--danger); margin-bottom:16px; }.muted { color:var(--muted); }.source-create { color:var(--accent); }.edit-dialog :deep(.image-open img) { max-height:240px; width:auto; object-fit:contain; }
+form, label, select { min-width: 0; }
+.edit-dialog :deep(.audio .media-state) { min-height: 0; padding: 0; justify-content: flex-start; }
 </style>
