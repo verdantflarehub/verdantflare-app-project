@@ -8,6 +8,7 @@ import { rememberReviewContext, reviewContextKey } from '../../platform/set-revi
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaScene, type DramaShot } from '../../platform/project-reader'
 import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
 import { workbench } from '../../platform/workbench'
+import ShotOrder from '../ShotOrder.vue'
 import ShotSheet from './ShotSheet.vue'
 import DramaProse from './DramaProse.vue'
 import ProjectMedia from '../ProjectMedia.vue'
@@ -20,6 +21,7 @@ const props = defineProps<{
   shotLink: (sceneKey: string, shotKey: string, tab?: string) => RouteLocationRaw
 }>()
 
+const emit = defineEmits<{saved:[]}>()
 const router = useRouter(), route = useRoute(), { appSDK, dashboardHost } = useHost()
 const reviewVersions = ref<Record<string, string>>({})
 const reviewTarget = (g: DramaGlobal) => spaceReviewTarget(project.value.project_id, project.value.revision_id, g, reviewVersions.value[g.key])
@@ -305,7 +307,7 @@ function onGridKeydown(e: KeyboardEvent) {
                 <span class="slate-hint">{{ previewOf(sh).tier === 'previs' ? '白模工程已登记 · 待渲染画面' : board ? '文字分镜' : '待生成镜头画面 · 点击查看依据' }}</span>
               </RouterLink>
 
-              <span class="hud-pill hud-tl tabular-nums">{{ board ? sh.key : shotNumber(s,sh) }}</span>
+              <span class="hud-pill hud-tl tabular-nums">{{ board ? sh.key : shotNumber(s,sh) }}<template v-if="notes.get(sh)?.priority?.value"> · 关键镜</template><template v-if="notes.get(sh)?.first?.value==='1'"> · 首拍</template></span>
               <span class="hud-pill hud-tr tabular-nums" :class="`tier-${previewOf(sh).tier}`">
                 <i class="hud-dot" aria-hidden="true" />{{ previewOf(sh).badge }}
               </span>
@@ -335,7 +337,11 @@ function onGridKeydown(e: KeyboardEvent) {
       <header>
         <span>{{ picked.shot.key }} · {{ picked.shot.duration_seconds == null ? '时长待定' : picked.shot.duration_seconds + ' 秒' }}</span>
         <h2>{{ picked.shot.title }}</h2>
+        <div class="board-controls">
+        <ShotOrder :key="JSON.stringify([project.revision_id,episode.key,picked.scene.key,picked.shot.key])" :reader="reader"
+          :group="{episode:episode.key,scene:picked.scene.key}" :shot="picked.shot.key" @saved="emit('saved')"/>
         <RouterLink class="btn primary" :to="link({ view: undefined, episode: episode.key, scene: picked.scene.key, shot: picked.shot.key, status: undefined, find: undefined })">进入拍摄</RouterLink>
+        </div>
       </header>
       <div class="joins">
         <template v-for="(neighbor,i) in picked.neighbors" :key="i">
@@ -347,6 +353,7 @@ function onGridKeydown(e: KeyboardEvent) {
       <ShotSheet :project="project" :episode="episode.key" :scene="picked.scene.key" :shot="picked.shot.key"/>
       <section>
         <h3>分镜原稿</h3>
+        <p v-if="picked.shot.script_anchor">原段 · {{ picked.shot.script_anchor }}</p>
         <DramaProse :text="picked.shot.overview || '镜头说明尚未填写。'" :drama="drama"/>
         <ol v-if="picked.shot.segments.length">
           <li v-for="seg in [...picked.shot.segments].sort((a,b)=>a.order-b.order)" :key="seg.key">{{ seg.label }}</li>
@@ -450,6 +457,7 @@ function onGridKeydown(e: KeyboardEvent) {
 .shot-card.picked {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .board-notes {position:sticky;top:12px;max-height:calc(100vh - 36px);overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;
   background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:16px;font-size:13px}
+.board-controls {display:flex;gap:8px;flex-wrap:wrap}
 .board-notes header {display:grid;gap:8px}
 .board-notes h2,.board-notes h3 {margin:0;font-size:16px}
 .board-notes h3 {font-size:14px}

@@ -198,7 +198,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
         if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' &&
-            (record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
+            (record?.request.changes.upsert_files || record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
           const error = new Error('未查到原提交，可使用相同的提交编号重试。')
           error.name = 'EditNotReceived'
           throw error

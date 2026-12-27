@@ -1,3 +1,4 @@
+import { shootingList } from './shot-order.ts'
 import type { ProjectContent, ProjectOpen } from './project-content.ts'
 
 // Lives only in the project page while its child views are suspended.
@@ -330,7 +331,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
       ),
     ),
   )
-  c?.creative_video?.shots.forEach((t) => {
+  if (c?.creative_video) shootingList(c.creative_video).forEach((t) => {
     const key = 'shot/' + t.key
     const original = /^source-([1-9][0-9]*)$/.exec(t.key)
     add(

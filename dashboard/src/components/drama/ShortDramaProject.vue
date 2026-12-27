@@ -531,6 +531,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 
       <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'" :reader="reader" :body="drama" :link="link"/>
       <DramaProductionView
+        @saved="emit('saved')"
         v-else-if="tab === 'production'"
         :reader="reader"
         :q="q"

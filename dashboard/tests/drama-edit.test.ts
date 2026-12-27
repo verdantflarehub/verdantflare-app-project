@@ -97,3 +97,17 @@ test('look edits recover the original server receipt without a second write',asy
   assert.deepEqual(resumed.pending()?.request.changes,change)
   await resumed.clearTerminal()
 })
+
+test('a missing storyboard receipt can retry only the original document and commit',async()=>{
+ const h=harness(),editor=h.open()
+ const file={file_id:rev,role:'domain',path:'project-content.json',mime:'application/json',text:'{"order":["B","A"]}'}
+ await editor.begin(rev,{upsert_files:[file]},commit)
+ await assert.rejects(editor.submit())
+ editor.dispose()
+ const resumed=h.open()
+ h.responses.push({status:404,data:{code:'NOT_FOUND'}})
+ await assert.rejects(resumed.status(),{name:'EditNotReceived'})
+ h.responses.push({status:200,data:{project_id:projectID,revision_id:commit,manifest:{project_id:projectID}}})
+ await resumed.submit()
+ assert.deepEqual(h.requests[0],h.requests[2])
+})

@@ -4,20 +4,21 @@ import { types, workbench } from '../../platform/workbench'
 import type { ProjectOpen } from '../../platform/project-content'
 
 const props = defineProps<{project: ProjectOpen; episode: string; scene: string; shot: string}>()
+const first = computed(() => workbench(props.project)[['shot',props.episode,props.scene,props.shot].join('/')]?.first?.value==='1')
 const fields = computed(() => {
   const key = ['shot', props.episode, props.scene, props.shot].join('/')
   const saved = workbench(props.project)[key]
   if (!saved) return []
   const {prompt, sections} = types.ai_short_drama
-  return [['requirement','本次要求'], ...sections, ['prompt',prompt], ['plan','导演安排']]
+  return [['priority','关键镜 · 优先理由'], ['requirement','本次要求'], ...sections, ['prompt',prompt], ['plan','导演安排']]
     .filter(([name]) => saved[name]?.value.trim())
     .map(([name,label]) => ({ name, label, text:saved[name].value, human:saved[name].human }))
 })
 </script>
 
 <template>
-  <section v-if="fields.length" class="shot-sheet" aria-label="已保存的拍摄单">
-    <h3>拍摄单</h3>
+  <section v-if="fields.length || first" class="shot-sheet" aria-label="已保存的拍摄单">
+    <h3>拍摄单{{ first ? ' · 本场首拍' : '' }}</h3>
     <dl>
       <template v-for="field in fields" :key="field.name">
         <dt>{{ field.label }} <small v-if="field.human">手改</small></dt>
