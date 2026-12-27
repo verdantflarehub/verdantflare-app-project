@@ -311,3 +311,32 @@ func TestCreativeDirections(t *testing.T) {
 		})
 	}
 }
+
+func TestCreativeDeliveryRequiresItsOwnLockedCut(t *testing.T) {
+	doc := func(stage, state string) contentObject {
+		return contentObject{
+			"edits":    []any{contentObject{"key": "other", "state": "picture_locked"}, contentObject{"key": "cut", "state": stage}},
+			"packages": []any{contentObject{"key": "pack", "edit_key": "cut", "state": state}},
+		}
+	}
+	for _, state := range []string{"ready", "delivered"} {
+		for _, stage := range []string{"rough", "review"} {
+			target := doc(stage, state)
+			if creativeDeliveryLock(nil, target) == nil || creativeDeliveryLock(doc(stage, "candidate"), target) == nil {
+				t.Fatalf("allowed %s on %s", state, stage)
+			}
+			if err := creativeDeliveryLock(target, target); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := creativeDeliveryLock(doc("picture_locked", "candidate"), doc("picture_locked", state)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := creativeDeliveryLock(nil, doc("rough", "candidate")); err != nil {
+		t.Fatal(err)
+	}
+	if creativeDeliveryLock(doc("review", "ready"), doc("review", "delivered")) == nil {
+		t.Fatal("unlocked historical record advanced")
+	}
+}

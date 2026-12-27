@@ -235,3 +235,28 @@ test('saved export versions remain downloadable from a read-only edit and follow
     view.unmount()
   }
 })
+
+test('managed delivery offers only locked cuts and their variants', async () => {
+  const project = fixture()
+  const creative_video = {
+    edits: [{ key: 'first', state: 'rough' }, { key: 'second', state: 'picture_locked' }],
+    delivery_variants: [{ key: 'rough-format', edit_key: 'first' }, { key: 'fixed-format', edit_key: 'second' }],
+    packages: [{ key: 'preview', edit_key: 'first', state: 'candidate' },
+               { key: 'final', edit_key: 'second', state: 'candidate' }],
+    reviews: [],
+  }
+  const reader = {
+    project: { ...project, manifest: { ...project.manifest, domain_documents: [{ document_type: 'project-content', file_id: id(1) }] } },
+    document: async () => ({ text: JSON.stringify({ category: 'creative_video', creative_video }) }),
+  }
+  const view = await renderer().mount('components/creative/CreativeDeliveryEditor.vue', { reader })
+  try {
+    const html = view.html()
+    assert.doesNotMatch(html, /rough-format/)
+    assert.match(html, /fixed-format/)
+    assert.match(html, /preview · candidate<\/span><span[^>]*>可下载，交付前请先在剪辑页锁片/)
+    assert.equal(html.match(/标记待交付/g)?.length, 1)
+  } finally {
+    view.unmount()
+  }
+})

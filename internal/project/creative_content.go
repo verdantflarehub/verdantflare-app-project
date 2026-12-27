@@ -232,6 +232,30 @@ func creativeShape(data []byte, m Manifest) (contentObject, error) {
 	return creative, nil
 }
 
+// Exports can be downloaded at any cut stage. Only a transition into managed
+// delivery requires picture lock. Keep historical records readable and intact.
+func creativeDeliveryLock(prior, current contentObject) error {
+	old, err := indexObjects(prior["packages"], "packages")
+	if err != nil {
+		return err
+	}
+	edits, err := indexObjects(current["edits"], "edits")
+	if err != nil {
+		return err
+	}
+	for _, raw := range listOf(current["packages"]) {
+		pack := objectOf(raw)
+		key, state := str(pack["key"]), str(pack["state"])
+		if (state != "ready" && state != "delivered") || old[key]["state"] == state {
+			continue
+		}
+		if edits[str(pack["edit_key"])]["state"] != "picture_locked" {
+			return contentError("packages/"+key, "delivery requires a picture-locked edit")
+		}
+	}
+	return nil
+}
+
 func creativeLatestApprovals(key string, pack contentObject, reviews map[string]contentObject) (map[string]bool, error) {
 	approved := map[string]bool{}
 	for _, review := range listOf(pack["review_keys"]) {
@@ -533,6 +557,9 @@ func (s *Service) checkCreativeRevision(ctx context.Context, p Principal, m Mani
 			return err
 		}
 	} else if err := creativeDecisionActor(nil, creative, p.SubjectID); err != nil {
+		return err
+	}
+	if err := creativeDeliveryLock(prior, creative); err != nil {
 		return err
 	}
 	if err := s.checkCreativeReviewBases(ctx, p, m, creative); err != nil {
