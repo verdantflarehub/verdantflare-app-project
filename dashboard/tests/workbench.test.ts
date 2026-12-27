@@ -528,13 +528,16 @@ test('drama panorama offers the actual storyboard, character and stage progress 
   assert.doesNotMatch(html, /分集进度/)
 })
 
-test('switching between storyboards, shooting and quality preserves episode, scene and shot', async () => {
-  const html = await renderer().render('components/drama/DramaStageNav.vue', {
-    location: { projectId: id(1), tab: 'production', view: 'boards', episode: 'e2', scene: 's3', shot: 'SH003', query: {} },
-  })
-  for (const stage of ['boards','shots','quality'])
-    assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'),stage)
-  assert.doesNotMatch(html, /editing\/e2/)
+test('switching from boards to editing and back keeps the same episode, scene and shot', async () => {
+  const ui = renderer()
+  for (const view of ['boards', 'quality', 'editing']) {
+    const html = await ui.render('components/drama/DramaStageNav.vue', {
+      location: { projectId: id(1), tab: 'production', view, episode: 'e2', scene: 's3', shot: 'SH003', query: {} },
+    })
+    for (const stage of ['boards', 'shots', 'quality', 'editing'])
+      assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'), stage)
+    assert.doesNotMatch(html, /delivery\/e2|music\/e2/)
+  }
 })
 
 test('VF skill mode retains the model and settings and cannot send a direct generation', async (t) => {

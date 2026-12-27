@@ -121,7 +121,7 @@ function canEditFile(id:string|null|undefined){return !!id&&!dialogPanel.value?.
 function openDocument(id:string){dialogPanel.value?.openDocument(id)}
 const board = computed(() => tab.value === 'production' && q('view') === 'boards' && !q('version'))
 const editChoices = computed<DramaChoice[]>(() => {
-  if (board.value) return []
+  if (board.value || q('view') === 'editing') return []
   const current = project.value
   if (!current.can_write || current.revision_id !== current.head_revision_id || !props.reader.content ||
       q('version') || q('setup') || q('lighting') || q('package') || q('continuity')) return []
@@ -353,7 +353,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaShotDetail
-        v-else-if="q('shot') && !board"
+        v-else-if="q('shot') && !board && q('view') !== 'editing'"
         :reader="reader"
         :q="q"
         :link="link"
@@ -545,7 +545,8 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         </template>
       </template>
 
-      <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'" :reader="reader" :body="drama" :link="link"/>
+      <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'"
+        :key="project.project_id+project.revision_id" :reader="reader" :body="drama" :link="link" :q="q" @saved="emit('saved')"/>
       <DramaProductionView
         @saved="emit('saved')"
         v-else-if="tab === 'production'"

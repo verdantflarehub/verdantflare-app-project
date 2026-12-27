@@ -463,6 +463,8 @@ watch([projectID, filter, deletedFilter], ([id], [previous]) => {
 watch(() => route.fullPath, (next, previous) => {
   catalogMessage.value=''
   const from = parseDramaPath(previous), to = parseDramaPath(next)
+  if (to?.view === 'editing' && from?.view === 'editing' && to.projectId === from.projectId &&
+      to.query.revision === from.query.revision && to.episode === from.episode) return
   // Selecting a storyboard card changes its notes in place, not the page position.
   if (to?.view === 'boards' && from?.view === 'boards' && to.shot && !to.query.version && !from.query.version &&
       to.projectId === from.projectId && to.episode === from.episode && to.scene === from.scene) return

@@ -433,7 +433,8 @@ export function reviewShots(content: ProjectContent | null, current: Pick<WorkOb
     return { current: clip('', chosen(current.key)) }
   return { previous: shots[index - 1], current: shots[index], next: shots[index + 1] }
 }
-export type ReviewShots = ReturnType<typeof reviewShots>
+type ReviewClip = ReturnType<typeof reviewShots>['current']
+export type ReviewShots = { current: ReviewClip; previous?: ReviewClip; next?: ReviewClip }
 
 export function shotContext(content: ProjectContent | null, current: WorkObject, project: ProjectOpen, rows: Workbench) {
   const { previous, current: shot, next } = reviewShots(content, current, project, rows)

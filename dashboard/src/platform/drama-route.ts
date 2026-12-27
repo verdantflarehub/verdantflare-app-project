@@ -116,8 +116,7 @@ function parseMaterial(projectId: string, parts: string[], query: DramaQuery): D
 
 function parseProduction(projectId: string, parts: string[], query: DramaQuery): DramaView {
   if (parts[0] === 'spaces' && parts.length === 1) return { projectId, tab: 'production', view: 'spaces', query }
-  if (parts[0]==='editing' && parts.length===1) return {projectId,tab:'production',view:'editing',query}
-  if (!['shots','boards','quality'].includes(parts[0]) || parts.length>4 || parts.slice(1).some(part => !isDramaKey(part))) return { projectId, tab: 'production', query }
+  if (!['shots','boards','quality','editing'].includes(parts[0]) || parts.length>4 || parts.slice(1).some(part => !isDramaKey(part))) return { projectId, tab: 'production', query }
   if (parts[0]!=='shots') return {projectId,tab:'production',view:parts[0],episode:parts[1],scene:parts[2],shot:parts[3],query}
   return { projectId, tab: 'production', episode: parts[1], scene: parts[2], shot: parts[3], query }
 }
@@ -208,8 +207,7 @@ export function dramaPath(view: DramaView): string {
   if (view.tab === 'production' && view.view === 'spaces') return `${base}/production/spaces`
   if (view.tab === 'production') {
     const parts = [view.episode, view.scene, view.shot].filter(Boolean)
-    if (view.view==='editing') return base+'/production/editing'
-    const mode=view.view==='boards'||view.view==='quality'?view.view:'shots'
+    const mode=view.view==='boards'||view.view==='quality'||view.view==='editing'?view.view:'shots'
     return `${base}/production/${mode}${parts.length ? '/' + parts.join('/') : ''}`
   }
   if (view.kind === 'continuity' || view.tab === 'continuity') {
