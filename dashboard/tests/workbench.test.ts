@@ -1163,3 +1163,16 @@ test('direct generation waits for the saved draft, cancels without writing and i
   assert.equal(sent[0].revisionId, id(5))
   assert.equal(sent[0].prompt, '保留手部位置')
 })
+
+test('fixed score sources stay under editing and link back to their cue only', async () => {
+  const ui = renderer()
+  const show = (reference: string) => ui.render('components/drama/DramaStageNav.vue', {
+    location: { projectId: id(1), tab: 'references', query: { reference } },
+  })
+  const score = await show('project:music:outro')
+  assert.match(score, /<a (?=[^>]*production\/editing")[^>]*aria-current="step"/)
+  assert.match(score, /<a (?=[^>]*materials\/music\/outro")[^>]*aria-current="page"/)
+  for (const other of ['project:music:bad/key', 'project:character:outro']) {
+    assert.doesNotMatch(await show(other), /materials\/music/)
+  }
+})

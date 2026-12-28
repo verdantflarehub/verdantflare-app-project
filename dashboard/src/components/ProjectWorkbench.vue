@@ -47,6 +47,7 @@ import { imageReview } from '../platform/image-review'
 import VisibleThumbnail from './VisibleThumbnail.vue'
 import { rangeLabel, rangeProblem, rangeText, rangeValue, savedRange } from '../platform/music-range'
 import TrackAudition from './TrackAudition.vue'
+import MusicUsage from './MusicUsage.vue'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectHandoff from './ProjectHandoff.vue'
 import ScriptWriting from './ScriptWriting.vue'
@@ -426,7 +427,6 @@ const fileLabels = computed(
       ),
     ),
 )
-const fileLabel = (id: string) => fileLabels.value.get(id) || fileName(id)
 const audioLabel = computed(() => {
   const file = chosenFile.value
   if (category.value !== 'music' || !file) return
@@ -437,6 +437,10 @@ const audioLabel = computed(() => {
     : fileName(file.file_id)
   return [name, label].join(' · ')
 })
+const fileLabel = (id: string) =>
+  id === chosenFile.value?.file_id && audioLabel.value && fileLabels.value.has(id)
+    ? audioLabel.value
+    : fileLabels.value.get(id) || fileName(id)
 const router = useRouter()
 const referenceTarget = computed(() =>
   writer.value &&
@@ -1417,6 +1421,7 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
+              <MusicUsage v-if="listeningFile" :reader="reader" :file-id="listeningFile" />
               <p v-if="pictures && pictures.items.size && !visibleMedia">尚未指定展示版，请选择图片预览。</p>
               <div v-if="batch && slot(current.key)?.story && read('scenes') && !read('prompt')" class="copy">
                 {{ read('scenes') }}

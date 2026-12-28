@@ -87,7 +87,11 @@ export async function musicDestinations(reader: ProjectReader, active: () => boo
             continue
           }
         }
-        if (!file || !files.has(identity(file))) continue
+        if (!file) {
+          incomplete = true
+          continue
+        }
+        if (!files.has(identity(file))) continue
         const list = links.get(file.file_id) || []
         list.push(destination(row))
         links.set(file.file_id, list)

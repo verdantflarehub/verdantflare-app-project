@@ -8,6 +8,7 @@ import { collectProjects } from '../platform/project-management'
 import { callTool } from '../platform/mcp'
 import { useHost } from '../platform/host'
 import ProjectMedia from './ProjectMedia.vue'
+import MusicUsage from './MusicUsage.vue'
 import MusicFixedSource from './MusicFixedSource.vue'
 const props = defineProps<{ reader: ProjectReader; detail: Detail; group: MusicGroup }>()
 const emit = defineEmits<{ saved: [revision: string] }>()
@@ -147,7 +148,12 @@ onBeforeUnmount(() => { alive = false; generation++; editor?.dispose(); sourceRe
     <p v-else-if="missing" role="status">当前固定修订没有此制作版本，不以其他版本替代。</p>
     <template v-else-if="version">
       <p>{{ musicVersionKinds[version.kind] }} · {{ musicReview(version.review) }}</p>
-      <div class="outputs"><ProjectMedia v-for="f in version.file_refs.filter(f => f.purpose === (group === 'voice' ? 'sample' : 'output'))" :key="f.file_id" :reader="reader" :file-id="f.file_id" :kind="group === 'mvs' ? 'video' : 'audio'" :label="version.label" /></div>
+      <div class="outputs">
+        <template v-for="f in version.file_refs.filter(f => f.purpose === (group === 'voice' ? 'sample' : 'output'))" :key="f.file_id">
+          <ProjectMedia :reader="reader" :file-id="f.file_id" :kind="group === 'mvs' ? 'video' : 'audio'" :label="version.label" />
+          <MusicUsage v-if="group === 'songs'" :reader="reader" :file-id="f.file_id" />
+        </template>
+      </div>
       <p v-if="group === 'voice' && !version.file_refs.some(f => f.purpose === 'sample')" class="muted">此模型未登记试听；干声录音不代替模型效果。</p>
       <button v-if="canWrite && version.key !== selected?.key" class="btn" @click="open('select')">选用当前版本</button>
       <h3>本轮修改</h3><dl><dt>父版本</dt><dd>{{ versions.find(v => v.key === version?.parent_version_key)?.label || '未登记' }}</dd><dt>修改内容</dt><dd class="prose">{{ version.change_note }}</dd></dl>
@@ -158,7 +164,10 @@ onBeforeUnmount(() => { alive = false; generation++; editor?.dispose(); sourceRe
     </template>
     <template v-else-if="legacy">
       <p class="muted">尚未登记制作版本、选用及审核记录。{{ group === 'songs' ? '未添加母带。' : group === 'mvs' ? '尚未登记固定音乐来源。' : '尚未登记固定干声来源。' }}</p>
-      <ProjectMedia v-for="id in detail.result_file_ids" :key="id" :reader="reader" :file-id="id" :kind="group === 'mvs' ? 'video' : 'audio'" :label="detail.title + (group === 'voice' ? '试听' : '历史成果')" />
+      <template v-for="id in detail.result_file_ids" :key="id">
+        <ProjectMedia :reader="reader" :file-id="id" :kind="group === 'mvs' ? 'video' : 'audio'" :label="detail.title + (group === 'voice' ? '试听' : '历史成果')" />
+        <MusicUsage v-if="group === 'songs'" :reader="reader" :file-id="id" />
+      </template>
       <p v-if="!detail.result_file_ids.length" class="muted">{{ group === 'voice' ? '此模型未登记试听；干声录音不代替模型效果。' : '未添加成果。' }}</p>
     </template>
     <p v-if="!requested && allVersions.length && !versions.length" role="status">暂无可试听版本。</p>

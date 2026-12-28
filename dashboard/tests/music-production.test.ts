@@ -155,3 +155,33 @@ test('fixed music sources never use model output as a sample or substitute for a
   assert.match(view.html(), /此版本已归档/)
   assert.doesNotMatch(view.html(), /播放音频|下载原件|sample.wav/)
 })
+
+test('song version usage retries failed reads, and legacy audio keeps its own lookup', async t => {
+  const f = fixture()
+  const content = f.parse()
+  const detail = content.music!.songs[0]
+  const reader = { project: f.project, content, file: () => f.project.manifest.files[0] }
+  let offline = true
+  const ui = renderer({ read: async (tool, args) => {
+    assert.equal(tool, 'project.list')
+    if (offline) throw Error('offline')
+    return { items: args.category === 'creative_video' ? [{
+      project_id: id(6), head_revision_id: id(7), category: 'creative_video', name: '夜航',
+      music_uses: [{ kind: 'edit', key: 'cut', number: 1, revision_id: id(2),
+        file_id: id(10), content_ref: f.project.manifest.files[0].content_ref }],
+    }] : [] }
+  } })
+  const view = await ui.mount('components/MusicProduction.vue', { reader, detail, group: 'songs' })
+  t.after(() => view.unmount())
+  await view.toggle('music-usage', true)
+  assert.match(view.html(), /暂时无法核对关联作品/)
+  assert.doesNotMatch(view.html(), /未找到这版音频/)
+  offline = false
+  await view.click('retry-usage')
+  assert.match(view.html(), /夜航 · 剪辑方案 1/)
+  assert.match(view.html(), /tab=edit.*edit=cut/)
+  const legacy = { ...detail, production: undefined, result_file_ids: [id(10)] }
+  const render = (group: string) => ui.render('components/MusicProduction.vue', { reader, detail: legacy, group })
+  assert.match(await render('songs'), /这版音频的使用位置/)
+  assert.doesNotMatch(await render('voice'), /这版音频的使用位置/)
+})

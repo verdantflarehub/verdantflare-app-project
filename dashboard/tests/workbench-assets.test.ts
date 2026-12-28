@@ -463,3 +463,68 @@ test('asset search binds the character name to a single version state even when 
   assert.deepEqual(search('船工 晚年'),[id(6)])
   assert.deepEqual(search('晚年 青年船工'),[])
 })
+
+test('the song desk resolves only the audible version on demand and ignores a delayed previous lookup', async t => {
+  const windowBefore = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = windowBefore })
+  const old = file(3, 'mix.wav')
+  const fresh = { ...file(4, 'mix.wav'), content_ref: { ...old.content_ref, version_id: id(93) } }
+  const project = manifest('music', [old, fresh])
+  project.manifest.extensions = {
+    'studio.production_format': 'song',
+    'studio.workbench': { main: { title: field('归航'), selected: selected(4, 93) } },
+  }
+  const previous = manifest('music', [old])
+  previous.revision_id = id(5)
+  previous.manifest.extensions = { 'studio.workbench': { main: { selected: selected(3) } } }
+  const mv = {
+    project_id: id(7), category: 'creative_video', name: '舞台版', head_revision_id: id(8),
+    production_format: 'mv', source_work: { project_id: id(1), revision_id: id(5), object: 'main' },
+    music_uses: [],
+  }
+  const drama = {
+    project_id: id(9), category: 'ai_short_drama', name: '晨光', head_revision_id: id(10),
+    music_uses: [{ kind: 'score', revision_id: id(2), key: 'outro', song_key: 'main', name: '片尾', episodes: ['第三集'] }],
+  }
+  const pending = Promise.withResolvers()
+  let scoped = 0, delay = false
+  const ui = renderer({ capability: async () => [], read: async (tool, args) => {
+    if (tool === 'project.open') {
+      assert.equal(args.revision_id, id(5))
+      return delay ? pending.promise : previous
+    }
+    assert.equal(tool, 'project.list')
+    if (!args.include_music_uses_of) return { items: [mv] }
+    assert.equal(args.include_music_uses_of, id(1))
+    scoped++
+    return { items: args.category === 'creative_video' ? [mv] : [drama] }
+  } })
+  const reader = { project, content: null, media: async () => 'blob:audio' }
+  const view = await ui.mount('components/ProjectWorkbench.vue',
+    { reader, page: 'desk', focus: 'main', link: () => '/projects' }, '/projects', { routerView: true })
+  t.after(() => view.unmount())
+  const usage = () => view.html().split('data-testid="music-usage"')[1].split('</details>')[0]
+  assert.equal(scoped, 0)
+  await view.toggle('music-usage', true)
+  assert.equal(scoped, 2)
+  assert.match(usage(), /归航 · 当前选用/)
+  assert.match(usage(), /晨光 · 第三集 · 片尾/)
+  assert.doesNotMatch(usage(), /舞台版/)
+  delay = true
+  await view.fill('preview-version', old.file_id)
+  assert.doesNotMatch(usage(), /第三集/)
+  delay = false
+  await view.fill('preview-version', '')
+  pending.resolve(previous)
+  await view.settle()
+  assert.doesNotMatch(usage(), /舞台版/)
+  await view.fill('preview-version', old.file_id)
+  assert.match(usage(), /MV · 舞台版/)
+  assert.doesNotMatch(usage(), /第三集/)
+  await view.toggle('music-usage', false)
+  assert.doesNotMatch(usage(), /舞台版/)
+  const count = scoped
+  await view.fill('preview-version', '')
+  assert.equal(scoped, count)
+})

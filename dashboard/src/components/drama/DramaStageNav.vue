@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, type ComputedRef } from 'vue'
-import { dramaHref,type DramaView } from '../../platform/drama-route'
+import { dramaHref,scoreReferenceKey,type DramaView } from '../../platform/drama-route'
 import DramaIcon from './DramaIcon.vue'
 const props=defineProps<{location:DramaView;focus?:string}>()
 const stages=[
@@ -13,6 +13,7 @@ const stages=[
   ['editing','剪辑','editing','production'],
   ['delivery','成片交付','delivery','delivery']
 ]
+const cue=computed(()=>scoreReferenceKey(props.location))
 const takeTask=computed(()=>props.location.tab==='runs' && props.location.query.run && props.location.query.version?.startsWith('take-'))
 const stage=computed(()=>{
   const {tab,view}=props.location
@@ -20,7 +21,7 @@ const stage=computed(()=>{
   if(tab==='panorama'||tab==='assets')return 'overview'
   if(tab==='production')return view && ['quality','boards','editing'].includes(view)?view:'shoot'
   if(tab==='overview'||tab==='script')return tab
-  if(tab==='music')return 'editing'
+  if(tab==='music'||cue.value)return 'editing'
   if(tab==='continuity'||takeTask.value)return 'quality'
   if(tab==='runs')return 'overview'
   if(['files','references','delivery'].includes(tab))return 'delivery'
@@ -33,7 +34,7 @@ const groups:Record<string,string[][]>={
   quality:[['quality','镜头选用'],['continuity','镜头衔接']],
   delivery:[['delivery','成果与交付'],['files','文件'],]
 }
-const current=computed(()=>props.location.tab==='script'&&props.location.kind==='character'?'bio':
+const current=computed(()=>cue.value?'music':props.location.tab==='script'&&props.location.kind==='character'?'bio':
   props.location.tab==='production'||takeTask.value?stage.value:props.location.tab)
 
 // Scroll only the menu, never the document or the shot player.
@@ -63,6 +64,7 @@ const sectionMenu = followCurrent(current)
 
 function path(key:string,tab=key) {
   const view:DramaView={projectId:props.location.projectId,tab,query:{}}
+  if (tab==='music' && cue.value) view.material=cue.value
   if (key==='bio') { view.tab='script';view.kind='character' }
   if (['boards','quality','editing'].includes(key)) { view.tab='production';view.view=key }
   if (tab==='music' || groups.materials.some(([id])=>id===tab)) view.kind=tab

@@ -16,6 +16,9 @@ test('short-drama music source selection survives legacy links and host route ca
   const legacy = `/projects?category=ai_short_drama&project=${a}&tab=references&revision=${b}&reference=${reference}`
   assert.equal(canonicalRoute('project', legacy), fixed)
   assert.equal(canonicalRoute('project', fixed), fixed)
+  const crumbs = dramaBreadcrumb(parseDramaPath(fixed)!, {})
+  assert.deepEqual(crumbs.slice(-3).map(row => row.label), ['剪辑', '项目配乐', '本剧使用的版本'])
+  assert.equal(crumbs.at(-2)?.to.material, 'music_control')
   assert.equal(canonicalRoute('project', fixed.replace('/references?', '/materials/music?')), `/ai_short_drama/${a}/materials/music`)
 })
 test('legacy bookmarks preserve filters and app route while stripping drama revision', () => {

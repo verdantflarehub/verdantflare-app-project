@@ -303,6 +303,13 @@ function legacyTab(tab: string, kind: string) {
   return 'overview'
 }
 
+export function scoreReferenceKey(view: DramaView) {
+  const reference = view.query.reference
+  if (view.tab !== 'references' || !reference?.startsWith('project:music:')) return
+  const key = reference.slice('project:music:'.length)
+  return isDramaKey(key) ? key : undefined
+}
+
 export function dramaBreadcrumb(view: DramaView, names: { work?: string; material?: string; episode?: string; scene?: string; shot?: string; deliverable?: string; state?: string; setup?: string; version?: string; detail?: string }) {
   const listRecall = recalledDramaListContext({ tab: 'list', query: { revision: view.query.revision } })
   const items: { label: string; to: DramaView }[] = [
@@ -314,6 +321,13 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   items.push(work)
   const tabLabel: Record<string, string> = { desk:'拍摄', panorama:'全景', assets:'全景', overview: '概览', script: '剧本正文', continuity: '连续性', production: '镜头制作', delivery: '成果与交付', files: '文件', runs: '制作进度', references: '资产引用', character: '人物', wardrobe: '服装造型', prop: '道具', location: '场景', sound: '声音', music: '项目配乐' }
   if (view.tab === 'overview') return items
+  const cue = scoreReferenceKey(view)
+  if (cue) {
+    items.push({ label: '剪辑', to: { projectId: view.projectId, tab: 'production', view: 'editing', query: {} } })
+    items.push({ label: '项目配乐', to: { projectId: view.projectId, tab: 'music', kind: 'music', material: cue, query: {} } })
+    items.push({ label: '本剧使用的版本', to: view })
+    return items
+  }
   if (shared.has(view.tab)) {
     const filters = view.tab === 'files' ? { q: view.query.q, fileType: view.query.fileType, shown: view.query.shown } : {}
     items.push({ label: tabLabel[view.tab], to: { projectId: view.projectId, tab: view.tab, query: { revision: view.query.revision, ...filters } } })
