@@ -46,35 +46,8 @@ func (s *Service) checkProjectAccess(ctx context.Context, p Principal, req OpenR
 	if !ValidID(id) {
 		return ErrInvalid
 	}
-	if s.db == nil {
-		return ErrDependency
-	}
-	// Check membership and the selected revision in one snapshot, without
-	// loading a manifest or populating the Artifact cache.
-	revision, write := req.RevisionID, req.RequireWrite
-	var member string
-	var ready, exists bool
-	err := s.db.QueryRow(ctx, `SELECT m.role,p.head_revision_id IS NOT NULL,r.revision_id IS NOT NULL
- FROM studio.projects p JOIN studio.project_members m USING(organization_id,project_id)
- LEFT JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id
- AND r.revision_id=COALESCE(NULLIF($4::text,'')::uuid,p.head_revision_id)
- WHERE p.organization_id=$1 AND p.project_id=$2 AND m.subject_id=$3 AND NOT p.deleted`, p.OrganizationID, id, p.SubjectID, revision).Scan(&member, &ready, &exists)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrForbidden
-	}
-	if err != nil {
-		return err
-	}
-	if write && member != "owner" && member != "editor" {
-		return ErrForbidden
-	}
-	if !ready {
-		return ErrNotReady
-	}
-	if !exists {
-		return ErrNotFound
-	}
-	return nil
+	_, err := s.readRevision(ctx, p, req)
+	return err
 }
 
 // budgetSource reads only the saved revision projection. Opening the manifest

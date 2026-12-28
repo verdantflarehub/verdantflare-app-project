@@ -840,43 +840,59 @@ func (s *Service) Status(ctx context.Context, p Principal, id, commit string) (C
 	return status, nil
 }
 
-// Creation projects partition the stored work, not its audience. Grant read
-// access only; membership, write, delete and collaboration checks still use role.
-func (s *Service) readable(ctx context.Context, p Principal, id string) error {
-	if !p.Valid() || !ValidID(id) {
-		return ErrForbidden
+// Resolve preflight, open and pinned content reads against the same revision.
+// The system creates creation.md before any user input. Only that immutable
+// revision is a project read receipt for a non-member in the organization.
+// Later revisions may contain voice profiles and private reference audio.
+func (s *Service) readRevision(ctx context.Context, p Principal, req OpenRequest) (string, error) {
+	if !p.Valid() || !ValidID(req.ProjectID) {
+		return "", ErrForbidden
 	}
-	var allowed bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM studio.projects p
-		WHERE p.organization_id=$1 AND p.project_id=$2 AND NOT p.deleted
-		AND (p.creation_space OR EXISTS (
-			SELECT 1 FROM studio.project_members m WHERE m.organization_id=p.organization_id
-			AND m.project_id=p.project_id AND m.subject_id=$3)))`, p.OrganizationID, id, p.SubjectID).Scan(&allowed)
-	if err == nil && !allowed {
-		return ErrForbidden
+	if req.RevisionID != "" && !ValidID(req.RevisionID) {
+		return "", ErrInvalid
 	}
-	return err
+	if s.db == nil {
+		return "", ErrDependency
+	}
+	var member, selected string
+	var ready bool
+	err := s.db.QueryRow(ctx, `SELECT COALESCE(m.role,''), p.head_revision_id IS NOT NULL, COALESCE(r.revision_id::text,'')
+ FROM studio.projects p
+ LEFT JOIN studio.project_members m ON m.organization_id=p.organization_id AND m.project_id=p.project_id AND m.subject_id=$3
+ LEFT JOIN studio.project_revisions r ON r.organization_id=p.organization_id AND r.project_id=p.project_id
+ AND r.revision_id=CASE WHEN m.subject_id IS NULL THEN (
+   SELECT first_rev.revision_id FROM studio.project_create_requests c
+   JOIN studio.project_revisions first_rev USING (organization_id,project_id,commit_id)
+   WHERE c.organization_id=p.organization_id AND c.project_id=p.project_id AND c.subject_id=p.owner_id
+   AND first_rev.parent_revision_id IS NULL
+ ) ELSE COALESCE(NULLIF($4::text,'')::uuid,p.head_revision_id) END
+ WHERE p.organization_id=$1 AND p.project_id=$2 AND NOT p.deleted AND (m.subject_id IS NOT NULL OR p.creation_space)`,
+		p.OrganizationID, req.ProjectID, p.SubjectID, req.RevisionID).Scan(&member, &ready, &selected)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrForbidden
+	}
+	if err != nil {
+		return "", err
+	}
+	if req.RequireWrite && member != "owner" && member != "editor" {
+		return "", ErrForbidden
+	}
+	if !ready {
+		return "", ErrNotReady
+	}
+	if member == "" && req.RevisionID != "" && selected != req.RevisionID {
+		return "", ErrForbidden
+	}
+	if selected == "" {
+		return "", ErrNotFound
+	}
+	return selected, nil
 }
 
 func (s *Service) Open(ctx context.Context, p Principal, id, selected string) (OpenResult, error) {
-	e := s.readable(ctx, p, id)
+	selected, e := s.readRevision(ctx, p, OpenRequest{ProjectID: id, RevisionID: selected})
 	if e != nil {
 		return OpenResult{}, e
-	}
-	if selected != "" && !ValidID(selected) {
-		return OpenResult{}, ErrInvalid
-	}
-	var head string
-	e = s.db.QueryRow(ctx, "SELECT COALESCE(head_revision_id::text,'') FROM studio.projects WHERE organization_id=$1 AND project_id=$2 AND NOT deleted", p.OrganizationID, id).Scan(&head)
-	if e != nil {
-		return OpenResult{}, e
-	}
-	if head == "" {
-		return OpenResult{}, ErrNotReady
-	}
-	if selected == "" {
-		selected = head
 	}
 	projection, ref, e := revision(ctx, s.db, p.OrganizationID, id, selected)
 	if e != nil {

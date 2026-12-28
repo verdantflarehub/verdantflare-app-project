@@ -15,6 +15,25 @@ type Permission struct {
 	Access  *Access         `json:"access,omitempty"`
 }
 
+// A task may also emit metadata or reports. Only finished media from the
+// four creation services can use organization visibility without membership.
+func creationMedia(v *ContentVersion) bool {
+	if v.Source.Kind != "task_output" || v.Source.RunID == "" {
+		return false
+	}
+	switch v.Source.ServiceID {
+	case "image":
+		return v.MIME == "image/png" || v.MIME == "image/jpeg" || v.MIME == "image/webp"
+	case "video":
+		return v.MIME == "video/mp4"
+	case "music":
+		return v.MIME == "audio/wav" || v.MIME == "audio/mpeg"
+	case "speech":
+		return v.MIME == "audio/wav" || v.MIME == "audio/x-wav"
+	}
+	return false
+}
+
 func (s *Service) AuthorizeArtifact(ctx context.Context, p Principal, permission Permission) error {
 	if !p.Valid() {
 		return ErrForbidden
@@ -61,12 +80,17 @@ func (s *Service) AuthorizeArtifact(ctx context.Context, p Principal, permission
 			return ErrForbidden
 		}
 		if *a == (Access{}) {
-			return s.readable(ctx, p, v.Source.ProjectID)
+			if !creationMedia(v) {
+				_, err := role(ctx, s.db, p, v.Source.ProjectID)
+				return err
+			}
+			_, err := s.readRevision(ctx, p, OpenRequest{ProjectID: v.Source.ProjectID})
+			return err
 		}
 		if !ValidID(a.ProjectID) || !ValidID(a.RevisionID) {
 			return ErrForbidden
 		}
-		if e := s.readable(ctx, p, a.ProjectID); e != nil {
+		if _, e := s.readRevision(ctx, p, OpenRequest{ProjectID: a.ProjectID, RevisionID: a.RevisionID}); e != nil {
 			return e
 		}
 		m, ref, e := revision(ctx, s.db, p.OrganizationID, a.ProjectID, a.RevisionID)
