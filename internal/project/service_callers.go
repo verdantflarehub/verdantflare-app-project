@@ -52,6 +52,15 @@ func ParseWorldMCPCallerFromEnv(getenv func(string) string, primaryServiceToken 
 	return parseScopedCaller(getenv, primaryServiceToken, now, "world-mcp", "PROJECT_WORLD_MCP_", WorldMCPAllowedProjectRoutes)
 }
 
+// ParsePhotoCraftSpecCallerFromEnv limits the control plane to project
+// authorization and fixed references. No manifest open or commit.
+func ParsePhotoCraftSpecCallerFromEnv(getenv func(string) string, primary string, now time.Time) (*ScopedCaller, error) {
+	return parseScopedCaller(getenv, primary, now, "photocraft-spec", "PROJECT_PHOTOCRAFT_SPEC_", []string{
+		"POST /internal/v1/project/budget_access",
+		"POST /internal/v1/project/budget_source",
+	})
+}
+
 func ParseTryOnCallerFromEnv(getenv func(string) string, primary string, now time.Time) (*ScopedCaller, error) {
 	return parseScopedCaller(getenv, primary, now, "tryon", "PROJECT_TRYON_", []string{"POST " + tryonPhotoPath})
 }

@@ -137,6 +137,11 @@ func run() error {
 	} else if caller != nil {
 		scopedCallers = append(scopedCallers, *caller)
 	}
+	if caller, e := project.ParsePhotoCraftSpecCallerFromEnv(os.Getenv, serviceToken, time.Now().UTC()); e != nil {
+		return e
+	} else if caller != nil {
+		scopedCallers = append(scopedCallers, *caller)
+	}
 	internal, err := svc.HTTPHandlerWithCallers(serviceToken, scopedCallers)
 	if err != nil {
 		return err
