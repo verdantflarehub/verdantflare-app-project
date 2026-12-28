@@ -110,7 +110,7 @@ export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
   const keys = new Set<string>()
   return changes.map((c) => {
     const { object, field, action, base, value, suggestion, sha256, task_id } = c
-    const frameUpload = field === 'upload' && (/^look(\/[a-zA-Z0-9_-]{1,128}){4}$/.test(object) || /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object))
+    const frameUpload = field === 'upload' && (/^look((\/[a-zA-Z0-9_-]{1,128}){2}){1,2}$/.test(object) || /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object))
     const key = object + ':' + field
     if (
       keys.has(key) ||
@@ -384,7 +384,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     ),
   )
   for (const [key, fields] of Object.entries(w)) {
-    if (c?.ai_short_drama && (/^look(\/[a-zA-Z0-9_-]+){4}$/.test(key) || /^frame(\/[a-zA-Z0-9_-]+){3}$/.test(key))) continue
+    if (c?.ai_short_drama && (/^look((\/[a-zA-Z0-9_-]+){2}){1,2}$/.test(key) || /^frame(\/[a-zA-Z0-9_-]+){3}$/.test(key))) continue
     if (key.startsWith('range/') && fields.order?.human) continue
     if (key === mvAudioObject || (originalKey(key) && Object.keys(fields).every(field => field === 'reference'))) continue
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))

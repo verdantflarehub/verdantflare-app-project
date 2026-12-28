@@ -184,7 +184,17 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
       if (line.edit_id !== request.commit_id || line.basis_revision_id !== request.expected_revision_id ||
           JSON.stringify(orderedSplice(line.replace_shot)) !== JSON.stringify(orderedSplice(splice))) fail('回读的替换区间与补拍原片不一致。')
     }
-    else if(look)verifyLook(body!,look,request.commit_id)
+    else if(look){
+      verifyLook(body!,look,request.commit_id)
+      if(look.default && look.image){
+        const pin=workbench(project)[look.image.object]?.adopted
+        const purpose='drama/globals/'+look.material+'/'+look.state+'/image'
+        const files=project.manifest.selections?.find(s=>s.purpose===purpose)?.file_ids
+        if(!pin?.human || pin.version!==request.commit_id || pin.value!==look.image.file_id ||
+           pin.file_version!==look.image.version_id || files?.length!==1 || files[0]!==pin.value)
+          fail('默认图和项目清单不一致。')
+      }
+    }
     else if(source){
       const cues = body!.globals.filter(g => g.kind==='music' && g.key===source.key)
       const pinned = cues[0]?.music_source

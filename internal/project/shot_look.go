@@ -86,6 +86,8 @@ type lookShot struct {
 }
 type shotLook struct {
 	Image    *frameChoice `json:"image,omitempty"`
+	Default  bool         `json:"default,omitempty"`
+	Reuse    string       `json:"reuse,omitempty"`
 	Material string       `json:"material"`
 	Replaces string       `json:"replaces,omitempty"`
 	Origin   *lookShot    `json:"origin,omitempty"`
@@ -118,6 +120,12 @@ func (s *Service) dashboardShotLook(ctx context.Context, p Principal, r shotLook
 	}
 	edit := *r.Changes.Look
 	drama := objectOf(doc.Root["ai_short_drama"])
+	if edit.Default {
+		return s.adoptDefaultLook(ctx, p, r, doc, edit)
+	}
+	if edit.Reuse != "" || edit.Image != nil && defaultLookObject(edit.Image.Object) {
+		return Result{}, ErrInvalid
+	}
 	if edit.Image != nil {
 		if err := edit.addImage(drama, doc, r.CommitID); err != nil {
 			return Result{}, err
@@ -187,7 +195,7 @@ func (edit shotLook) apply(d contentObject, commit string) error {
 	origin := edit.Origin
 	var baseline [2]string
 	if edit.Image != nil {
-		if !lookObject(edit.Image.Object) || origin != nil {
+		if !lookObject(edit.Image.Object) || defaultLookObject(edit.Image.Object) || origin != nil {
 			return ErrInvalid
 		}
 		k := strings.Split(edit.Image.Object, "/")

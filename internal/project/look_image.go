@@ -10,7 +10,7 @@ import (
 // One image draft per appearance. State and parent version are saved with
 // the instruction, never inferred from the newest unselected result.
 func lookObject(key string) bool {
-	return strings.HasPrefix(key, "look/") && strings.Count(key, "/") == 4 && workObject.MatchString(key)
+	return strings.HasPrefix(key, "look/") && (strings.Count(key, "/") == 4 || strings.Count(key, "/") == 2) && workObject.MatchString(key)
 }
 func dramaImage(key string) bool { return frameObject(key) || lookObject(key) }
 func lookOwner(d contentObject, key string) contentObject {
@@ -18,6 +18,13 @@ func lookOwner(d contentObject, key string) contentObject {
 		return nil
 	}
 	k := strings.Split(key, "/")
+	if defaultLookObject(key) {
+		g := uniqueDramaObject(d["globals"], k[1])
+		if (g["kind"] != "character" && g["kind"] != "wardrobe") || uniqueDramaObject(g["states"], k[2]) == nil {
+			return nil
+		}
+		return g
+	}
 	if frameShot(d, strings.Join([]string{"frame", k[1], k[2], k[3]}, "/")) == nil {
 		return nil
 	}
@@ -40,6 +47,9 @@ func lookOriginal(g contentObject, m Manifest, state, version string) (string, e
 			images[file.ID] = true
 		}
 	}
+	if version == "" {
+		version = defaultLookVersion(g, state)
+	}
 	selected := map[string]bool{}
 	for _, item := range listOf(g["selected_versions"]) {
 		sel := objectOf(item)
@@ -55,9 +65,13 @@ func lookOriginal(g contentObject, m Manifest, state, version string) (string, e
 		if v["state_key"] != state || objectOf(v["review"])["state"] == "rejected" || (version != "" && k != version) || (version == "" && !selected[k]) {
 			continue
 		}
-		for _, ref := range listOf(v["file_refs"]) {
-			if id := str(objectOf(ref)["file_id"]); images[id] {
-				return id, nil
+		// A version can also include thumbnails and reference sheets.
+		for _, purpose := range []string{"image", "portrait", "preview", ""} {
+			for _, ref := range listOf(v["file_refs"]) {
+				f := objectOf(ref)
+				if id := str(f["file_id"]); str(f["purpose"]) == purpose && images[id] {
+					return id, nil
+				}
 			}
 		}
 		if version != "" {
@@ -80,15 +94,18 @@ func lookOriginal(g contentObject, m Manifest, state, version string) (string, e
 	return "", nil
 }
 
-// Register a new production version and pin only the requested appearances
-// in the same commit. This never sets a review decision or global selection.
+// Validate an image before the caller pins appearances or explicitly selects a default.
 func (edit *shotLook) addImage(d contentObject, doc publicationDocument, commit string) error {
 	op := edit.Image
-	if !lookObject(op.Object) || !ValidID(op.File) || !ValidID(op.Version) || len(edit.Shots) == 0 {
+	if !lookObject(op.Object) || !ValidID(op.File) || !ValidID(op.Version) {
 		return ErrInvalid
 	}
 	k := strings.Split(op.Object, "/")
-	if k[4] != edit.Material {
+	if edit.Default {
+		if op.Object != "look/"+edit.Material+"/"+edit.State || len(k) != 3 {
+			return ErrInvalid
+		}
+	} else if len(k) != 5 || k[4] != edit.Material || len(edit.Shots) == 0 {
 		return ErrInvalid
 	}
 
@@ -109,7 +126,19 @@ func (edit *shotLook) addImage(d contentObject, doc publicationDocument, commit 
 			file = f
 		}
 	}
-	if file.ID == "" || !previewSelectable(m, w, op.Object, workField{workValue: workValue{Value: op.File, FileVersion: op.Version}}) {
+	if file.ID == "" {
+		return ErrConflict
+	}
+	if edit.Default && edit.Reuse != "" {
+		v := uniqueDramaObject(g["versions"], edit.Reuse)
+		ids := outputIDs(v, "image")
+		if v["state_key"] != edit.State || objectOf(v["review"])["state"] == "rejected" || len(ids) != 1 || ids[0] != op.File {
+			return ErrConflict
+		}
+		edit.Version = edit.Reuse
+		return nil
+	}
+	if !previewSelectable(m, w, op.Object, workField{workValue: workValue{Value: op.File, FileVersion: op.Version}}) {
 		return ErrConflict
 	}
 	basis, note := doc.Opened.RevisionID, "采用项目图片"

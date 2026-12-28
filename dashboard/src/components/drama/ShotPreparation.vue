@@ -13,7 +13,7 @@ import ProjectMedia from '../ProjectMedia.vue'
 
 // Keyed by revision and shot coordinates. A pending write is always checked by
 // its original commit id, even after the page has been reopened.
-const props=defineProps<{reader:ProjectReader; draft?:string; look?:LookEdit & {label:string;description:string}; range?:ReturnType<typeof shotRange>; frame?:LookTarget & {original:string|null}}>()
+const props=defineProps<{reader:ProjectReader; draft?:string; look?:LookEdit & {label:string;description:string;portrait?:boolean}; range?:ReturnType<typeof shotRange>; frame?:Partial<LookTarget> & {original:string|null}}>()
 const emit=defineEmits<{saved:[];locked:[value:boolean];updated:[reader:ProjectReader];draft:[key:string,value:string]}>()
 const {appSDK,dashboardHost}=useHost()
 const project=computed(()=>props.reader.project!)
@@ -22,7 +22,7 @@ const range=props.range, frame=props.frame
 const requirement=ref(props.draft ?? range?.requirement ?? ''), file=ref('')
 watch(requirement,value=>{if(range?.object)emit('draft',range.object,value)})
 const look=props.look
-const key=frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') : frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
+const key=look?.default ? ['look',look.material,look.state].join('/') : frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') : frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
 const row=computed(()=>board.value[key] || {})
 const files=computed(()=>project.value.manifest.files)
 const original=computed(()=>files.value.find(f=>f.file_id===frame?.original))
@@ -54,8 +54,19 @@ const preview=computed(()=>({
 const changed=computed(()=>!sameLook.value || (selecting.value && !region.value) || (row.value.region?.value||'')!==region.value ||
   (row.value.guide?.value||'')!==guide.value || row.value.prompt?.value!==prompt.value || row.value.source?.value!==docVersion.value ||
   row.value.reference?.value!==(frame?.original||'') || row.value.reference?.file_version!==original.value?.content_ref.version_id)
+const priorImages=computed(()=>{
+  const options=new Map<string,{key:string;label:string}>()
+  if(!look?.default)return options
+  const g=props.reader.content?.ai_short_drama?.globals.find(g=>g.key===look.material)
+  for(const v of g?.versions || []){
+    if(v.state_key!==look.state || v.review.state==='rejected' || v.key===look.version)continue
+    const pictures=v.file_refs.filter(f=>f.purpose==='image')
+    if(pictures.length===1 && pictures[0].file_id!==frame?.original)options.set(pictures[0].file_id,v)
+  }
+  return options
+})
 const images=computed(()=>files.value.filter(f=>(!look || /[.](png|jpe?g|webp)$/i.test(f.path)) && mediaKind(f.path)==='image' && f.file_id!==frame?.original &&
-  !f.path.startsWith('workbench/candidate/')))
+  (!f.path.startsWith('workbench/candidate/') || priorImages.value.has(f.file_id))))
 const selected=computed(()=>files.value.find(f=>f.file_id===file.value))
 const canGuide=computed(()=>canGenerate.value && !!original.value && selected.value && selected.value.file_id!==guide.value &&
   selected.value.content_ref.version_id!==original.value?.content_ref.version_id &&
@@ -90,11 +101,12 @@ const edits=computed(()=>range && requirement.value.trim() ? rangeChanges(board.
 const actionLabel=computed(()=>{
   if(range)return '保存合拍要求'
   if(!props.look)return '用这张分镜图'
+  if(props.look.default)return props.look.portrait?'采用新定妆':'采用新造型'
   const [first]=props.look.shots
   return props.look.shots.length===1 && first.shot===frame?.shot && first.scene===frame.scene && first.episode===frame.episode
     ?'应用到本镜':'应用到 '+props.look.shots.length+' 镜'
 })
-const ready=computed(()=>range ? edits.value.length>0 : (!props.look || !!props.look.shots.length) && !!selected.value && !stale.value && selected.value.file_id!==frame?.original)
+const ready=computed(()=>range ? edits.value.length>0 : (!props.look || props.look.default || !!props.look.shots.length) && !!selected.value && !stale.value && selected.value.file_id!==frame?.original)
 const busy=ref(false), pending=ref(false), retry=ref(false), failed=ref(false), message=ref(''), blocked=ref(false)
 watch(()=>busy.value || uploading.value || pending.value || generating.value,v=>emit('locked',v))
 let editor:ReturnType<typeof createProjectEditor>|undefined, alive=true
@@ -198,7 +210,8 @@ function save(){
   const image=selected.value
   if(props.look && image){
     const {material,state,version,shots}=props.look
-    return persist({set_shot_look:{material,state,...(version?{version}:{}),shots,
+    const reuse=priorImages.value.get(image.file_id)?.key
+    return persist({set_shot_look:{...(props.look.default?{default:true as const}:{}),...(reuse?{reuse}:{}),material,state,...(version?{version}:{}),shots,
       image:{object:key,file_id:image.file_id,version_id:image.content_ref.version_id}}})
   }
   if(frame && image)return persist({set_shot_frame:{object:key,file_id:image.file_id,version_id:image.content_ref.version_id}})
@@ -296,7 +309,7 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
       </div>
       <WorkbenchGeneration :project="project" :object="key" medium="image" :fields="preview"
         :selecting="selecting" :selection-valid="validRegion && !!canSelect" @inpaint="inpaint=$event"
-        :disabled="busy || uploading || pending || (!!props.look && !props.look.shots.length)" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
+        :disabled="busy || uploading || pending || (!!props.look && !props.look.default && !props.look.shots.length)" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
     </div>
     <template v-if="!pending">
       <template v-if="range">
@@ -310,8 +323,8 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
             @click="transfer?.artifact_id ? upload() : picker?.click()">{{uploading?'正在上传…':transfer?.artifact_id?'继续加入对照':transfer?'重选原件':'上传替代图'}}</button>
           <select v-if="images.length" v-model="file" aria-label="选择项目图片" data-testid="frame-file" :disabled="busy || uploading || generating">
             <option value="">从项目选图</option>
-            <option v-if="candidate && candidate!==frame.original" :value="candidate">本镜生成的候选</option>
-            <option v-for="(image,index) in images" :key="image.file_id" :value="image.file_id">{{row.upload?.value===image.file_id?'本镜上传的图片':imageLabel(image.path,index)}}</option>
+            <option v-if="candidate && candidate!==frame.original" :value="candidate">{{look?.default?'本次生成的候选':'本镜生成的候选'}}</option>
+            <option v-for="(image,index) in images" :key="image.file_id" :value="image.file_id">{{priorImages.get(image.file_id)?.label || (row.upload?.value===image.file_id?'本次上传的图片':imageLabel(image.path,index))}}</option>
           </select>
         </div>
         <div v-if="transfer && !uploading" class="sources">
@@ -320,16 +333,20 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
         </div>
         <small v-if="stale">要求或原图已变化，此候选只供对照。</small>
         <small v-if="look && !frame.original && !file">当前状态没有固定原图，可按文字生成或上传。</small>
-        <div v-if="file" class="comparison" :class="{single:look && !frame.original}">
+        <div v-if="look?.default && frame.original && !file" class="current-default">
+          <ProjectMedia :reader="reader" :file-id="frame.original" kind="image" label="当前使用" thumbnail contain/>
+          <small>当前使用</small>
+        </div>
+        <div v-if="file" class="comparison" :class="{single:look && !frame.original,shared:look?.default}">
           <figure v-for="(id,i) in [frame.original,file]" v-show="!look || id" :key="i">
-            <figcaption>{{i?candidateCaption:look?'原造型':'原图'}}</figcaption>
+            <figcaption>{{i?candidateCaption:look?.default?'当前使用':look?'原造型':'原图'}}</figcaption>
             <ProjectMedia v-if="id" :key="id" :reader="reader" :file-id="id" kind="image" :label="i?'替代图':'原图'" thumbnail contain/>
             <small v-else>暂无原图</small>
           </figure>
         </div>
       </template>
     </template>
-    <div v-if="!blocked && (pending||ready)" class="actions">
+    <div v-if="!blocked && (pending||ready)" class="actions" :class="{shared:look?.default}">
       <button v-if="canGuide && !pending" class="btn" data-testid="use-guide" :disabled="busy || uploading || generating" @click="setGuide(file)">{{guide?'更换参考图':'用作参考图'}}</button>
       <button class="btn primary" :disabled="busy || uploading || generating" data-testid="save-preparation" @click="save">
         {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':actionLabel}}
@@ -352,8 +369,12 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
 .guide small {flex:1}
 textarea {margin-bottom:12px}
 textarea,select {display:block;box-sizing:border-box;width:100%;padding:9px;margin-top:6px;border-radius:8px;border:1px solid var(--line);background:var(--shell-panel);color:inherit;font:inherit}
+.actions.shared {width:min(100%,960px);justify-self:center}
+.current-default {display:grid;gap:4px;width:min(160px,100%)}
 .comparison {display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .comparison.single {grid-template-columns:1fr}
+.comparison.shared {width:min(100%,960px);justify-self:center}
+.comparison.shared.single {width:min(100%,476px)}
 figure {margin:0;min-width:0}
 small,figcaption {color:var(--muted);line-height:1.6}
 </style>

@@ -7,6 +7,7 @@ const kind = ref<'image' | 'audio' | 'video' | 'file' | null>(null), error = ref
 const caption = computed(() => {
   try {
     const path = props.reader.file(props.fileId).path
+    if (props.hideLabel && path.startsWith('workbench/')) return props.label
     return path.split('/').pop() || props.label
   } catch { return props.label }
 })

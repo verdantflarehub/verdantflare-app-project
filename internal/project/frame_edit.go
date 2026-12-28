@@ -95,7 +95,12 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 	}
 	shot := frameShot(d, object)
 	if lookObject(object) {
-		original, e := lookOriginal(lookOwner(d, object), m, row["look_state"].Value, row["look_version"].Value)
+		owner := lookOwner(d, object)
+		state, version := row["look_state"].Value, row["look_version"].Value
+		if defaultLookObject(object) && (state != strings.Split(object, "/")[2] || version != defaultLookVersion(owner, state)) {
+			return preparePlan{}, ErrConflict
+		}
+		original, e := lookOriginal(owner, m, state, version)
 		if e != nil || !fields["look_state"] || !fields["look_version"] || original != row["reference"].Value || original == "" && (row["guide"].Value != "" || row["region"].Value != "") {
 			return preparePlan{}, ErrConflict
 		}
@@ -256,6 +261,12 @@ func protectFrameEdits(before, after contentObject, old Manifest) error {
 		}
 	}
 	for key, row := range w {
+		if defaultLookObject(key) {
+			if err := protectDefaultLook(before, after, key, row); err != nil {
+				return err
+			}
+			continue
+		}
 		if !frameObject(key) {
 			continue
 		}

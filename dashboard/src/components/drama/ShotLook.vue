@@ -121,6 +121,11 @@ function start(){
       message.value='请先在原页面核对上一次保存。'
       return
     }
+    if(saved.changes.set_shot_look.default){
+      blocked.value=true
+      message.value='请先到拍摄备料中的人物或服装造型核对上一次保存。'
+      return
+    }
     pending.value=saved.changes.set_shot_look
   }catch{blocked.value=true;message.value='无法读取原保存记录，请检查浏览器存储。'}
 }

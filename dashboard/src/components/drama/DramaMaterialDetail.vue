@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { appearanceUses } from '../../platform/shot-looks'
+import DefaultLook from './DefaultLook.vue'
+import { dramaDocumentVersion } from '../../platform/workbench'
+import { appearance, defaultLookVersion, followsDefault, appearanceUses } from '../../platform/shot-looks'
 import MaterialSource from "../MaterialSource.vue"
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
@@ -32,6 +34,7 @@ import DramaCharacterPickerDialog from './DramaCharacterPickerDialog.vue'
 import { createBootstrapTracker } from '../../platform/character-bridge'
 import DramaCharacterBootstrapDialog from './DramaCharacterBootstrapDialog.vue'
 
+const emit=defineEmits<{updated:[reader:ProjectReader]}>()
 const props = defineProps<{
   reader: ProjectReader
   tab: string
@@ -165,7 +168,7 @@ async function openPerson() {
   } catch { if (current === material.value) personError.value = true }
 }
 const musicSource = computed(() => projectSources(props.reader.content).find(s => s.category === 'music' && s.item === material.value?.key))
-const canEditMusic = computed(() => project.value.can_write === true && project.value.revision_id === project.value.head_revision_id)
+const canEditProject = computed(() => project.value.can_write === true && project.value.revision_id === project.value.head_revision_id)
 watch(() => [props.reader, material.value?.key], () => { personError.value = false; editingMusicSource.value = false; pickingCharacterSource.value = false; bootstrappingCharacter.value = false })
 const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
 function musicSaved() { editingMusicSource.value = false; reloadProject?.() }
@@ -356,7 +359,8 @@ function usageLabel(u: DramaUsage) {
 
 function usageMaterial(u: DramaUsage) {
   const g = drama.value.globals.find(gl => gl.key === u.global_key)!
-  return [u.human ? '本镜人工指定' : '',g.name, g.states.find(s => s.key === u.state_key)?.name || '状态未整理', g.versions.find(v => v.key === u.version_key)?.label || '制作版本未选定'].filter(Boolean).join(' · ')
+  const shared=appearance(g) && followsDefault(u) ? defaultLookVersion(g,u.state_key!) : ''
+  return [u.human ? '本镜人工指定' : shared ? '跟随默认造型' : '',g.name, g.states.find(s => s.key === u.state_key)?.name || '状态未整理', g.versions.find(v => v.key === (u.version_key || shared))?.label || (u.human?'仅使用文字设定':'制作版本未选定')].filter(Boolean).join(' · ')
 }
 
 function fileGallery(groupId: string, fileIds: string[], index: number, prefix: string): MediaGallery {
@@ -909,24 +913,23 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
           </template>
 
           <template v-else-if="tab === 'materials'">
+            <nav v-if="material.states.length > 1" class="state-links" aria-label="查看状态">
+              <RouterLink v-for="s in material.states" :key="s.key" :class="{ active: state?.key === s.key }" :to="link({ state: s.key, version: undefined, compare: undefined })">{{ s.name }}</RouterLink>
+            </nav>
+            <DefaultLook v-if="state && appearance(material) && !q('version') && !q('compare') && canEditProject && !project.production_phase && reader.content?.ai_short_drama"
+              :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),material.key,state.key])"
+              :reader="reader" :material="material" :state="state" @updated="emit('updated',$event)" @saved="reloadProject?.()" />
             <DramaVersions
               v-if="material.versions.length || !material.file_ids.length"
+              :preview-key="state && appearance(material) ? defaultLookVersion(material,state.key) : undefined"
               material-mode
               :reader="reader"
               :versions="stateVersions"
               :selections="material.selected_versions"
             >
               <p v-if="!material.states.length" class="muted">状态尚未整理，不默认视为干净、完好或日景。</p>
-              <nav v-else-if="material.states.length > 1" class="state-links" aria-label="查看状态">
-                <RouterLink v-for="s in material.states" :key="s.key" :class="{ active: state?.key === s.key }" :to="link({ state: s.key, version: undefined, compare: undefined })">{{ s.name }}</RouterLink>
-              </nav>
             </DramaVersions>
-            <template v-else>
-              <nav v-if="material.states.length > 1" class="state-links" aria-label="查看状态">
-                <RouterLink v-for="s in material.states" :key="s.key" :class="{ active: state?.key === s.key }" :to="link({ state: s.key, version: undefined, compare: undefined })">{{ s.name }}</RouterLink>
-              </nav>
-              <p v-else-if="!material.states.length" class="line-note muted">状态尚未整理，不默认视为干净、完好或日景 · 尚未登记制作版本，已有文件保留原记录。</p>
-            </template>
+            <p v-else-if="!material.states.length" class="line-note muted">状态尚未整理，不默认视为干净、完好或日景 · 尚未登记制作版本，已有文件保留原记录。</p>
 
             <section v-if="state" class="panel">
               <h2>{{material.kind==='character' ? state.name+' · 造型细节' : '连续性细节'}}</h2>
@@ -1016,7 +1019,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             <h2>音乐来源</h2>
             <RouterLink v-if="musicSource" class="btn" :to="link({ tab: 'references', material: undefined, state: undefined, version: undefined, compare: undefined, reference: musicSource.key })">查看来源固定版本</RouterLink>
             <p v-else class="muted">此配乐未登记直接音乐项目来源；其他资料沿现有记录查看。</p>
-            <button v-if="canEditMusic" type="button" class="btn" @click="editingMusicSource = true">关联配乐来源</button>
+            <button v-if="canEditProject" type="button" class="btn" @click="editingMusicSource = true">关联配乐来源</button>
             <ProjectEditDialog v-if="editingMusicSource" :reader="reader" mode="music-source" :item-key="material.key" @close="editingMusicSource = false" @saved="musicSaved" />
           </section>
 
@@ -1031,7 +1034,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
               :can-resume="canResumeCharacter"
               :source="material.character_source"
               :drama-revision="project.revision_id"
-              :can-edit="canEditMusic"
+              :can-edit="canEditProject"
               @pick="pickingCharacterSource = true"
               @bootstrap="bootstrappingCharacter = true"
             />
@@ -1053,7 +1056,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             />
           </template>
 
-          <DramaPublication v-if="tab === 'materials'" :reader="reader" :candidates="candidates" />
+          <DramaPublication v-if="tab === 'materials' && (!appearance(material) || candidates.length)" :reader="reader" :candidates="candidates" />
 
           <section class="panel usage-panel">
             <details>
@@ -1131,7 +1134,7 @@ summary { font-size: 12.5px; color: var(--muted); cursor: pointer; margin-top: 4
 .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
 .location-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
 .location-head-actions .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600; box-shadow: none; }
-:global(body[data-theme="dark"]) .location-head-actions .btn.primary { color: #0d1914; }
+body[data-theme="dark"] .location-head-actions .btn.primary { color: #0d1914; }
 .location-state-bar { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--panel); box-shadow: var(--vf-shadow-card); margin-bottom: 18px; }
 .location-state-bar a { border: 0; padding: 6px 14px; border-radius: 7px; background: transparent; }
 .location-state-bar a.active { background: var(--subtle); box-shadow: 0 0 0 0.5px var(--vf-hairline-outer, var(--line)); }

@@ -13,7 +13,7 @@ import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, ty
 import { dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotOrder from '../ShotOrder.vue'
 import ShotLook from './ShotLook.vue'
-import { duplicateNames } from '../../platform/shot-looks'
+import { duplicateNames, defaultLookImpact, defaultLookVersion } from '../../platform/shot-looks'
 import DramaProse from './DramaProse.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 
@@ -87,6 +87,20 @@ const recasts = computed(()=>{
     const name=duplicates.has(g.name)?g.name+'（'+g.key+'）':g.name
     const state=g.states.find(s=>s.key===u.state_key)?.name
     labels.set(shot,[labels.get(shot),[name,state].filter(Boolean).join(' · ')].filter(Boolean).join('、'))
+  }
+  for(const [object,row] of Object.entries(work.value)){
+    if(!row.adopted?.human || !/^look\/[^/]+\/[^/]+$/.test(object))continue
+    const [,material,state]=object.split('/')
+    const g=drama.value.globals.find(g=>g.key===material)
+    if(!g)continue
+    const version=defaultLookVersion(g,state)
+    const v=g.versions.find(v=>v.key===version)
+    if(!v)continue
+    for(const {target} of defaultLookImpact(drama.value,material,state).update){
+      if(target.episode!==episode.value.key)continue
+      const shot=byKey.get(target.scene+'/'+target.shot)
+      if(shot)labels.set(shot,[labels.get(shot),g.name+' · '+v.label].filter(Boolean).join('、'))
+    }
   }
   return labels
 })

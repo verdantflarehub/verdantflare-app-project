@@ -342,7 +342,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         :reader="reader" :choices="editChoices" @saved="emit('saved')" />
       <ScoreStart v-if="!q('version') && !material && tab === 'materials' && activeKind === 'music'"
         :key="JSON.stringify([project.project_id,project.revision_id,route.fullPath])" :reader="reader" @saved="emit('saved')"/>
-      <DramaMaterialDetail
+      <DramaMaterialDetail @updated="emit('updated',$event)"
         v-if="q('lighting') || (q('material') && !biography)"
         :reader="reader"
         :tab="tab"

@@ -82,6 +82,10 @@ func crewMaterial(g, u contentObject) contentObject {
 	} else {
 		for _, raw := range listOf(g["selected_versions"]) {
 			v := objectOf(raw)
+			// A manual text-only choice and an unspecified age do not inherit a new default.
+			if (g["kind"] == "character" || g["kind"] == "wardrobe") && v["purpose"] == "image" && (u["human"] == true || state == "") {
+				continue
+			}
 			if k := str(v["state_key"]); state != "" && k != "" && k != state {
 				continue
 			}

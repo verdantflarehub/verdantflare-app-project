@@ -129,8 +129,10 @@ export function shotSummary(overview: string | null | undefined, drama?: Project
  * otherwise use the latest registered visual candidate in the supplied order. */
 export function materialPreview(material: DramaGlobal, path?: (id: string) => string | undefined) {
   const picture = (id: string) => !path || resolveVisualKind(id, null, path) === 'image'
-  const image = (v: DramaVersion) => v.file_refs.find(f => ['image', 'preview', 'portrait'].includes(f.purpose) && picture(f.file_id))
-  const selected = material.versions.find(v => material.selected_versions.some(s => s.version_key === v.key) && image(v))
+  const image = (v: DramaVersion) => (appearance(material) && v.file_refs.find(f => f.purpose==='image' && picture(f.file_id))) ||
+    v.file_refs.find(f => ['image', 'preview', 'portrait'].includes(f.purpose) && picture(f.file_id))
+  const selected = (appearance(material) && material.versions.find(v => material.selected_versions.some(s => s.purpose==='image' && s.version_key === v.key) && image(v))) ||
+    material.versions.find(v => material.selected_versions.some(s => s.version_key === v.key) && image(v))
   // Shot-specific choices are available in the version list, not a new shared cover.
   const shared = appearance(material) ? material.versions.filter(v=>!isShotLook(v.key)) : material.versions
   const version = selected || [...shared].reverse().find(v => image(v))

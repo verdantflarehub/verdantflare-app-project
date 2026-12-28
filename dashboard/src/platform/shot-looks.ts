@@ -3,7 +3,7 @@ import type { DramaBody } from './drama-edit.ts'
 
 export type LookTarget = { episode:string; scene:string; shot:string }
 export type LookImage = {object:string;file_id:string;version_id:string}
-export type LookEdit = { image?:LookImage; material:string; replaces?:string; origin?:LookTarget; state:string; version?:string; shots:LookTarget[] }
+export type LookEdit = { image?:LookImage; default?:true; reuse?:string; material:string; replaces?:string; origin?:LookTarget; state:string; version?:string; shots:LookTarget[] }
 export const appearance = (g: DramaGlobal) => g.kind === 'character' || g.kind === 'wardrobe'
 export const sceneId = (t:LookTarget) => t.episode+'/'+t.scene
 export const shotId = (t:LookTarget) => sceneId(t)+'/'+t.shot
@@ -11,8 +11,10 @@ export const shotId = (t:LookTarget) => sceneId(t)+'/'+t.shot
 export function orderedLook(op: LookEdit): LookEdit {
   const key = (s:unknown) => typeof s === 'string' && /^[a-zA-Z0-9_-]+$/.test(s)
   if (!op || !key(op.material) || !key(op.state) || ('version' in op && !key(op.version)) ||
-      Object.keys(op).some(k=>!['image','material','replaces','origin','state','version','shots'].includes(k)) ||
-      !Array.isArray(op.shots) || !op.shots.length || op.shots.length > 10000) throw Error('请核对造型与使用范围。')
+      Object.keys(op).some(k=>!['image','default','reuse','material','replaces','origin','state','version','shots'].includes(k)) ||
+      !Array.isArray(op.shots) || (!op.default && !op.shots.length) || op.shots.length > 10000) throw Error('请核对造型与使用范围。')
+  if (('default' in op && (op.default!==true || !op.image || op.shots.length)) ||
+      ('reuse' in op && (!op.default || !key(op.reuse)))) throw Error('请核对默认图和使用范围。')
   if (('replaces' in op && (!key(op.replaces) || op.material===op.replaces || op.image)) ||
       ('origin' in op && (!op.origin || op.image))) throw Error('请核对出场人物和发起镜头。')
   const seen = new Set<string>()
@@ -31,10 +33,12 @@ export function orderedLook(op: LookEdit): LookEdit {
   if('image' in op){
     const id=/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
     if(!image || Object.keys(image).sort().join()!=='file_id,object,version_id' ||
-      !/^look(\/[a-zA-Z0-9_-]{1,128}){4}$/.test(image.object) || image.object.split('/')[4]!==op.material ||
+      (op.default ? image.object!=='look/'+op.material+'/'+op.state :
+        !/^look(\/[a-zA-Z0-9_-]{1,128}){4}$/.test(image.object) || image.object.split('/')[4]!==op.material) ||
       !id.test(image.file_id) || !id.test(image.version_id))throw Error('请核对造型图片和版本。')
   }
-  return { ...(image?{image:{object:image.object,file_id:image.file_id,version_id:image.version_id}}:{}), material:op.material,
+  return { ...(image?{image:{object:image.object,file_id:image.file_id,version_id:image.version_id}}:{}),
+    ...(op.default?{default:true as const}:{}), ...(op.reuse?{reuse:op.reuse}:{}), material:op.material,
     ...(op.replaces ? {replaces:op.replaces}:{}), ...(op.origin ? {origin:target(op.origin)}:{}),
     state:op.state, ...(op.version ? {version:op.version}:{}), shots }
 }
@@ -126,13 +130,35 @@ export function replacementConflicts(entries: Entry[], destination: Entry[], sou
 // In particular, never substitute an unselected candidate or another age.
 export const isShotLook=(key:string)=>/^look_[a-f0-9]{32}$/.test(key)
 
+export function defaultLookVersion(g:DramaGlobal,state:string) {
+  return g.selected_versions?.find(s=>s.state_key===state && s.purpose==='image')?.version_key || ''
+}
+
+export function followsDefault(u: DramaUsage) {
+  return !!u.state_key && !u.human && !u.version_key
+}
+
+export function defaultLookImpact(d:DramaBody,material:string,state:string) {
+  const update:Entry[]=[],kept:Entry[]=[]
+  for (const e of appearances(d,material)) {
+    const rows=e.rows.filter(u=>u.state_key===state)
+    if (!rows.length) continue
+    if (rows.some(followsDefault)) update.push(e)
+    if (rows.some(u=>!followsDefault(u))) kept.push(e)
+  }
+  return {update,kept}
+}
+
 export function lookOriginal(g:DramaGlobal,state:string,version:string,path:(id:string)=>string|undefined) {
   const picture=(id:string)=>{const p=path(id);return p && !p.startsWith('workbench/mask/') && /[.](png|jpe?g|webp)$/i.test(p)}
+  version ||= defaultLookVersion(g,state)
   const selected=new Set(g.selected_versions.filter(s=>s.state_key===state).map(s=>s.version_key))
   for(const v of g.versions){
     if(v.state_key!==state||v.review.state==='rejected'||(version?v.key!==version:!selected.has(v.key)))continue
-    const match=v.file_refs.find(f=>picture(f.file_id))
-    if(match)return match.file_id
+    for(const purpose of ['image','portrait','preview','']){
+      const match=v.file_refs.find(f=>(f.purpose||'')===purpose && picture(f.file_id))
+      if(match)return match.file_id
+    }
   }
   if(!version && g.versions.every(v=>isShotLook(v.key)) && g.states.length===1)return [...g.file_ids,...g.reference_file_ids].find(picture)
 }
@@ -141,11 +167,18 @@ export function verifyLook(body:DramaBody,op:LookEdit,commit?:string) {
   let version=op.version
   if(op.image){
     const image=op.image
-    version='look_'+commit?.replaceAll('-','')
+    version=op.reuse || 'look_'+commit?.replaceAll('-','')
     const v=body.globals.find(g=>g.key===op.material)?.versions.find(v=>v.key===version)
-    if(!commit||!v||v.state_key!==op.state||v.review.state!=='unreviewed'||(v.parent_version_key||'')!==(op.version||'')||
-       v.file_refs.length!==1 || v.file_refs[0].file_id!==image.file_id || v.file_refs[0].content_ref.version_id!==image.version_id)
+    const refs=v?.file_refs.filter(f=>!op.reuse || f.purpose==='image')
+    if(!commit||!v||v.state_key!==op.state||v.review.state==='rejected'||
+       (!op.reuse && (v.review.state!=='unreviewed'||(v.parent_version_key||'')!==(op.version||'')))||
+       refs?.length!==1 || refs[0].file_id!==image.file_id || refs[0].content_ref.version_id!==image.version_id)
       throw Error('新造型图片回读不一致。')
+    if(op.default){
+      const g=body.globals.find(g=>g.key===op.material)
+      if(!g || defaultLookVersion(g,op.state)!==version)throw Error('默认图回读不一致。')
+      return
+    }
   }
   const previous=op.replaces ? new Map(appearances(body,op.replaces).map(e=>[shotId(e.target),e.rows])) : undefined
   const matched=new Map(body.usages.filter(u=>u.global_key===op.material && u.human).map(u=>
@@ -184,10 +217,11 @@ export function shotLookSummary(body?: DramaBody, position?: Record<string, stri
     const g = cast.get(u.global_key)
     if (!g) return []
     const state = g.states.find(s => s.key === u.state_key)
-    const version = g.versions.find(v => v.key === u.version_key && v.state_key === state?.key)
+    const shared = followsDefault(u) ? defaultLookVersion(g,u.state_key!) : ''
+    const version = g.versions.find(v => v.key === (u.version_key || shared) && v.state_key === state?.key)
     const name = duplicates.has(g.name) ? g.name + '（' + g.key + '）' : g.name
     return [[g.kind === 'character' ? '人物' : '服装', name, state?.name || '状态未指定',
-      u.segment?.label, u.human && '本镜人工指定', version?.label,
+      u.segment?.label, u.human && '本镜人工指定', shared && '默认造型', version?.label,
       version ? lookReviewLabel[version.review.state] : u.version_key ? '原版本待核对' : '无固定版本',
     ].filter(Boolean).join(' · ')]
   }).join('\n')

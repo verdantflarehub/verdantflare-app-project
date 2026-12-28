@@ -1,7 +1,7 @@
 import {materialPreview} from '../src/platform/drama-presentation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { replacementConflicts, lookOriginal, appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
+import { defaultLookImpact, replacementConflicts, lookOriginal, appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
 import { orderedEdit } from '../src/platform/project-edit.ts'
 import type { DramaBody } from '../src/platform/drama-edit.ts'
 
@@ -150,4 +150,32 @@ test('switching people checks the new cast on selected shots even when both use 
   assert.equal(JSON.stringify(orderedLook(choice)),JSON.stringify(choice))
   assert.throws(()=>orderedLook({...choice,replaces:'guest'}))
   assert.throws(()=>orderedLook({...choice,origin:{...pos,scene:''}}))
+})
+
+test('default look follows the same state only and leaves manual, fixed and unspecified appearances alone',()=>{
+  const d=drama(),g=d.globals[0]
+  const id='01900000-0000-7000-8000-000000000001',key='look_'+id.replaceAll('-','')
+  const image={object:'look/hero/day',file_id:id,version_id:id}
+  const photo={purpose:'image',file_id:id,content_ref:{version_id:id}}
+  Object.assign(g,{name:'船工',states:[{key:'day',name:'常服'},{key:'child',name:'童年'}],
+    versions:[{key,state_key:'day',label:'深蓝',review:{state:'unreviewed'},file_refs:[photo]}],
+    selected_versions:[{purpose:'image',state_key:'day',version_key:key}]})
+  d.usages.find(u=>u.key==='later')!.state_key=null
+  const scope=defaultLookImpact(d,'hero','day')
+  assert.deepEqual(scope.update.map(e=>shotId(e.target)),['E2/S1/SH003','E2/S1/SH006'])
+  assert.deepEqual(scope.kept.map(e=>shotId(e.target)),['E2/S1/SH004','E2/S1/SH005'])
+  assert.match(shotLookSummary(d,pos),/默认造型 · 深蓝 · 未审核/)
+  for(const t of [{...pos,shot:'SH004'},{...pos,shot:'SH005'},{...pos,episode:'E1'},{...pos,scene:'S2'}])
+    assert.doesNotMatch(shotLookSummary(d,t),/深蓝/)
+  const edit=orderedLook({default:true,material:'hero',state:'day',shots:[],image})
+  verifyLook(d,edit,id)
+  for(const change of [{shots:[pos]},{state:'child'},{image:undefined},{default:undefined},{origin:pos},{replaces:'guest'}])
+    assert.throws(()=>orderedLook({...edit,...change}))
+  g.versions[0].file_refs.unshift({...g.versions[0].file_refs[0],file_id:'thumb',purpose:'preview'})
+  assert.equal(lookOriginal(g,'day','',()=> 'test.png'),id)
+  assert.equal(materialPreview(g).fileId,id)
+  const reuse=orderedLook({...edit,reuse:key})
+  verifyLook(d,reuse,id)
+  g.selected_versions=[]
+  assert.throws(()=>verifyLook(d,reuse,id))
 })
