@@ -74,6 +74,16 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	if writes := content.writeCount(); writes != 2 {
 		t.Fatalf("expected only one initial document + manifest, got %d writes", writes)
 	}
+	other := Principal{OrganizationID: p.OrganizationID, SubjectID: newID(), RequestID: newID()}
+	otherOrg := Principal{OrganizationID: newID(), SubjectID: p.SubjectID, RequestID: newID()}
+	check := func(who Principal, tool string, input any, status int, out any) {
+		t.Helper()
+		who.RequestID = newID()
+		got, err := wire.call(who, tool, input, false, out)
+		if err != nil || got != status {
+			t.Errorf("%s: got %d (%v), want %d", tool, got, err, status)
+		}
+	}
 	t.Run("fixed audio registration", func(t *testing.T) {
 		before, err := svc.Open(ctx, p, id, "")
 		if err != nil {
@@ -125,6 +135,35 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 		if err != nil || after.RevisionID == before.RevisionID || after.ParentRevisionID != before.RevisionID {
 			t.Fatal("unexpected revision after retry", err)
 		}
+		// A full owner read already populated the cache. A peer must still see
+		// only the bootstrap revision, even when given the owner's exact IDs.
+		var peer OpenResult
+		check(other, "project.open", OpenRequest{ProjectID: id}, 200, &peer)
+		if peer.CanWrite || peer.CanDelete || peer.ProjectID != id || peer.RevisionID != before.RevisionID ||
+			peer.ManifestRef != before.ManifestRef || !contentEqual(peer.Manifest, before.Manifest) {
+			t.Error("peer received more than the initial creation document")
+		}
+		for _, tool := range []string{"project.open", "project.budget_access"} {
+			check(other, tool, OpenRequest{ProjectID: id}, 200, nil)
+			check(other, tool, OpenRequest{ProjectID: id, RevisionID: before.RevisionID}, 200, nil)
+			check(other, tool, OpenRequest{ProjectID: id, RevisionID: after.RevisionID}, 403, nil)
+			check(other, tool, OpenRequest{ProjectID: id, RequireWrite: true}, 403, nil)
+			check(otherOrg, tool, OpenRequest{ProjectID: id}, 403, nil)
+			check(p, tool, OpenRequest{ProjectID: id, RevisionID: after.RevisionID, RequireWrite: true}, 200, nil)
+		}
+		permission := Permission{Action: "read", Version: &v, Access: &Access{}}
+		if err := svc.AuthorizeArtifact(ctx, other, permission); !errors.Is(err, ErrForbidden) {
+			t.Error("peer read an imported reference", err)
+		}
+		permission.Access = &Access{ProjectID: id, RevisionID: after.RevisionID}
+		check(p, "project.authorize_content", permission, 200, nil)
+		check(other, "project.authorize_content", permission, 403, nil)
+		permission.Version = &ContentVersion{OrganizationID: p.OrganizationID, ContentRef: after.ManifestRef}
+		check(other, "project.authorize_content", permission, 403, nil)
+		permission.Access.RevisionID = before.RevisionID
+		check(other, "project.authorize_content", permission, 403, nil)
+		permission.Version.ContentRef = before.ManifestRef
+		check(other, "project.authorize_content", permission, 200, nil)
 	})
 	if got, err := svc.creationSpace(ctx, p, lookup); err != nil || got != results[0] {
 		t.Fatal(got, err)
@@ -132,8 +171,6 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	if list, err := svc.List(ctx, p, ListRequest{}); err != nil || len(list.Items) != 0 {
 		t.Fatal("space appeared in list", err)
 	}
-	other := Principal{OrganizationID: p.OrganizationID, SubjectID: newID(), RequestID: newID()}
-	otherOrg := Principal{OrganizationID: newID(), SubjectID: p.SubjectID, RequestID: newID()}
 	for _, who := range []Principal{other, otherOrg} {
 		if got, err := svc.creationSpace(ctx, who, lookup); err != nil || got.State != "absent" {
 			t.Fatal("foreign lookup", got, err)
@@ -189,6 +226,39 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	if list, err := svc.List(ctx, p, ListRequest{}); err != nil || len(list.Items) != 1 || list.Items[0].ProjectID != ordinary.ProjectID {
 		t.Fatal("ordinary visibility", err)
 	}
+	for _, tool := range []string{"project.open", "project.budget_access"} {
+		check(other, tool, OpenRequest{ProjectID: ordinary.ProjectID}, 403, nil)
+	}
+	t.Run("organization media only", func(t *testing.T) {
+		for _, tc := range []struct {
+			service, mime string
+			allowed       bool
+		}{
+			{"image", "image/png", true}, {"video", "video/mp4", true},
+			{"music", "audio/mpeg", true}, {"speech", "audio/wav", true},
+			{"speech", "application/json", false}, {"unknown", "audio/wav", false},
+			{"image", "audio/wav", false},
+		} {
+			v := ContentVersion{ContentRef: ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()},
+				OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, MIME: tc.mime,
+				Source: Source{Kind: "task_output", ProjectID: id, ServiceID: tc.service, RunID: newID()}}
+			req := Permission{Action: "read", Access: &Access{}, Version: &v}
+			if err := svc.AuthorizeArtifact(ctx, other, req); tc.allowed && err != nil || !tc.allowed && !errors.Is(err, ErrForbidden) {
+				t.Errorf("peer read %s %s: %v", tc.service, tc.mime, err)
+			}
+			if err := svc.AuthorizeArtifact(ctx, otherOrg, req); !errors.Is(err, ErrForbidden) {
+				t.Error("cross-organization read", err)
+			}
+			req.Action = "delete"
+			if err := svc.AuthorizeArtifact(ctx, other, req); !errors.Is(err, ErrForbidden) {
+				t.Error("peer delete", err)
+			}
+			req.Action, v.Source.ProjectID = "read", ordinary.ProjectID
+			if err := svc.AuthorizeArtifact(ctx, other, req); !errors.Is(err, ErrForbidden) {
+				t.Error("peer read a private ordinary project", err)
+			}
+		}
+	})
 	// Interrupted initialization resumes its first commit even after the rollout switch is disabled.
 	content.fail = true
 	if _, err := svc.creationSpace(ctx, other, ensure); !errors.Is(err, ErrDependency) {
@@ -206,5 +276,10 @@ func TestCreationSpaceIsolationAndRecovery(t *testing.T) {
 	got, err := svc.creationSpace(ctx, other, ensure)
 	if err != nil || got.ProjectID != partial.project || got.ProjectID == id {
 		t.Fatal("resume", got, err)
+	}
+	check(other, "project.open", OpenRequest{ProjectID: got.ProjectID, RequireWrite: true}, 200, nil)
+	check(other, "project.open", OpenRequest{ProjectID: id, RequireWrite: true}, 403, nil)
+	if current, err := svc.Open(ctx, p, id, ""); err != nil || current.RevisionID != opened.RevisionID || current.ManifestRef != opened.ManifestRef {
+		t.Fatal("a second writer changed the original project", err)
 	}
 }
