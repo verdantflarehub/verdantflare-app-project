@@ -22,6 +22,7 @@ const props = defineProps<{
   fields: Record<string, WorkField>
   disabled: boolean
   previewFile?: string
+  comparingTrack?: boolean
   audioLabel?: string
   shots?: string[]
   editCount?: number
@@ -46,7 +47,7 @@ onBeforeUnmount(off)
 const audio = computed(() => selectedAudio(props.project, props.fields))
 const previewingOther = computed(() => !!audio.value && !!props.previewFile && props.previewFile !== audio.value.file_id)
 const ready = computed(() =>
-  script.value ? finalized(props.fields) : !!audio.value && !previewingOther.value,
+  script.value ? finalized(props.fields) : !!audio.value && !props.comparingTrack && !previewingOther.value,
 )
 const dialog = ref<HTMLDialogElement>(),
   creating = ref(false),
@@ -344,7 +345,7 @@ function close() {
         :to="{ path: '/projects', query: { category: target, project: item.project_id, tab: 'desk' } }"
         >打开{{ script ? '影视剧' : ' MV' }} · {{ item.name }}</RouterLink
       >
-      <span v-if="previewingOther" role="status">正在预览其他版本。制作 MV 前请回到已选版，或先选用当前版本。</span>
+      <span v-if="previewingOther && !comparingTrack" role="status">正在预览其他版本。制作 MV 前请回到已选版，或先选用当前版本。</span>
       <span v-if="versionUnknown && !alreadyProduced"
         >关联定稿暂时无法核对。<button class="btn" @click="retry++">重试</button></span
       >

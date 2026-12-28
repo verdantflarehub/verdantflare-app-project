@@ -6,7 +6,7 @@ import { rangeValue } from '../src/platform/music-range.ts'
 const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0')
 const head = { project_id:id(1), revision_id:id(2), head_revision_id:id(2), can_write:true }
 
-async function openWork(t, category: 'image' | 'music', latest: () => Promise<unknown>) {
+async function openWork(t, category: 'image' | 'music', latest: () => Promise<unknown>, album = false) {
   const oldWindow = globalThis.window
   const prior = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   const copies: string[] = []
@@ -26,8 +26,12 @@ async function openWork(t, category: 'image' | 'music', latest: () => Promise<un
   }
   if (song) row.redraw_range = {human:true,version:id(8),
     value:rangeValue(file,{file:file.file_id,start:18.75,end:35,duration:90}, row, false)}
+  const tracks = album ? {
+    'draft/2':{title:{value:'窗外',human:true,version:id(10)},selected:row.selected},
+    'draft/3':{title:{value:'未录制',human:true,version:id(10)},lyrics:{value:'这里只核对文字',human:true,version:id(10)}},
+  } : {}
   const project = {...head,manifest:{category,domain_documents:[],files:[file],extensions:{
-    'studio.production_format': song?'song':'single','studio.workbench':{main:row},
+    'studio.production_format': album?'album':song?'song':'single','studio.workbench':{main:row,...tracks},
   }}}
   const reads = []
   const ui = renderer({ capability:async()=>[],read:async(name,args,scope)=>{
@@ -113,4 +117,40 @@ test('read-only project state cannot supply a fresh handoff even with an unchang
   await view.click('copy-handoff')
   assert.equal(copies.length,0)
   assert.match(view.html(),/读取当前稿/)
+})
+
+test('album comparison interrupts pending copy even for a shared master and leaves the saved range intact', async t => {
+  const pending = Promise.withResolvers()
+  const { view, copies } = await openWork(t, 'music', () => pending.promise, true)
+  await view.click('copy-handoff')
+  await view.fill('compare-object', 'draft/2')
+  await view.mediaMetadata('track-audio', 12)
+  pending.resolve(head)
+  await view.settle()
+  await view.click('copy-handoff')
+  assert.equal(copies.length, 0)
+  assert.match(view.html(), /返回本曲核对选段/)
+  assert.doesNotMatch(view.html(), /track-start|保存本段|循环试听/)
+  await view.fill('compare-object', 'draft/3')
+  await view.mediaMetadata('track-audio', 90)
+  assert.equal(view.html().match(/<audio /g)?.length, 1)
+  assert.match(view.html(), /这里只核对文字/)
+  assert.match(view.html(), /已保存 · 18.75 – 35 秒/)
+  await view.fill('compare-object', '')
+  await view.click('copy-handoff')
+  assert.equal(copies.length, 1)
+  assert.match(copies[0], /18.75 – 35 秒/)
+})
+
+test('a quick return from another song never revives an old clipboard request', async t => {
+  const pending = Promise.withResolvers()
+  const { view, copies } = await openWork(t, 'music', () => pending.promise, true)
+  await view.click('copy-handoff')
+  await view.fill('compare-object', 'draft/2')
+  await view.fill('compare-object', '')
+  await view.mediaMetadata('track-audio', 90)
+  pending.resolve(head)
+  await view.settle()
+  assert.match(view.html(), /已保存 · 18.75 – 35 秒/)
+  assert.equal(copies.length, 0)
 })

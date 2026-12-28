@@ -10,6 +10,7 @@ const props = defineProps<{
   file: string
   chosen?: string
   track?: string
+  otherTrack?: { key: string; name: string }
   initial?: MusicRange
   label: (id: string) => string
 }>()
@@ -32,7 +33,7 @@ const start = ref(props.initial?.start ?? 0),
 const range = computed(() => auditionRange(duration.value, comparison.value, start.value, end.value))
 const decoded = ref('')
 const selection = computed<PlayingRange | undefined>(() =>
-  decoded.value === props.file && source.value && !problem.value && duration.value > 0
+  !props.otherTrack && decoded.value === props.file && source.value && !problem.value && duration.value > 0
     ? { start: start.value, end: end.value, file: props.file, duration: duration.value }
     : undefined,
 )
@@ -41,7 +42,7 @@ defineExpose({ selection })
 const positions = inject<Map<string, number> | undefined>('auditionPositions', undefined)
 const bookmark = computed(() => {
   const project = props.reader.project
-  if (!project || !props.track || !props.chosen || props.file !== props.chosen) return
+  if (props.otherTrack || !project || !props.track || !props.chosen || props.file !== props.chosen) return
   const file = project.manifest.files.find(item => item.file_id === props.chosen)
   if (!file) return
   const ref = file.content_ref
@@ -57,19 +58,22 @@ function remember(el: HTMLAudioElement) {
 let position = (bookmark.value && positions?.get(bookmark.value)) || 0,
   playing = false
 watch(
-  () => [props.reader, props.file] as const,
-  async ([reader, id], _, cleanup) => {
+  [() => props.reader, () => props.file, () => props.otherTrack?.key],
+  async ([reader, id, other], previous, cleanup) => {
     let active = true
     cleanup(() => {
       active = false
     })
     const el = audio.value
-    if (el && el.readyState) {
+    // Only A/B takes of the same song share time and playback state.
+    if (el && el.readyState && !previous?.[2]) {
       position = el.currentTime
       playing = !el.paused && !el.ended
     }
     el?.pause()
-    if (id !== props.chosen) alternate.value = id
+    if (other) {
+      playing = looping.value = false
+    } else if (id !== props.chosen) alternate.value = id
     decoded.value = hint.value = problem.value = source.value = ''
     try {
       const url = await reader.media(id, 'audio')
@@ -86,6 +90,7 @@ watch(
 function loaded(event: Event) {
   const el = event.currentTarget as HTMLAudioElement
   if (el !== audio.value || !Number.isFinite(el.duration) || el.duration <= 0) return
+  if (props.otherTrack) return
   decoded.value = props.file
   lengths.value.set(props.file, el.duration)
   if (!end.value) end.value = el.duration
@@ -109,7 +114,7 @@ function play(el: HTMLAudioElement) {
 onBeforeUnmount(() => audio.value?.pause())
 function repeat(event: Event) {
   const el = event.currentTarget as HTMLAudioElement
-  if (el !== audio.value || el.seeking) return
+  if (props.otherTrack || el !== audio.value || el.seeking) return
   remember(el)
   if (!looping.value || !range.value.valid) return
   const ended = el.ended
@@ -128,8 +133,9 @@ function toggleLoop() {
 </script>
 <template>
   <section class="listen" aria-label="段落试听" data-testid="track-audition">
-    <strong>{{ file === chosen ? '正在试听已选版' : '正在试听' }} · {{ label(file) }}</strong>
-    <div v-if="chosen && alternate && alternate !== chosen" class="switch">
+    <strong v-if="otherTrack">对比试听 · {{ otherTrack.name }}</strong>
+    <strong v-else>{{ file === chosen ? '正在试听已选版' : '正在试听' }} · {{ label(file) }}</strong>
+    <div v-if="!otherTrack && chosen && alternate && alternate !== chosen" class="switch">
       <button class="btn" type="button" :aria-pressed="file === chosen" @click="emit('preview', chosen)">
         A · 已选版
       </button>
@@ -146,20 +152,20 @@ function toggleLoop() {
     <span v-else-if="!source">正在读取音频…</span>
     <template v-else>
       <audio
-        :key="file"
+        :key="JSON.stringify([otherTrack?.key, file])"
         ref="audio"
         data-testid="track-audio"
         :src="source"
         controls
         preload="metadata"
-        :aria-label="label(file)"
+        :aria-label="otherTrack?.name || label(file)"
         @loadedmetadata="loaded"
         @seeked="repeat"
         @timeupdate="repeat"
         @ended="repeat"
         @error="problem = '无法播放此版本，请检查原件。'"
       ></audio>
-      <div v-if="duration" class="switch">
+      <div v-if="!otherTrack && duration" class="switch">
         <label
           >从
           <input
@@ -197,11 +203,11 @@ function toggleLoop() {
           {{ looping ? '结束循环' : '循环试听' }}
         </button>
       </div>
-      <small v-if="comparison && comparison !== duration"
+      <small v-if="!otherTrack && comparison && comparison !== duration"
         >共同试听范围 0 – {{ +range.limit.toFixed(3) }} 秒，按原速播放。</small
       >
-      <small v-if="duration && !range.valid">请在可听范围内设置起点，终点须晚于起点。</small>
-      <small v-else-if="duration && end > range.stop"
+      <small v-if="!otherTrack && duration && !range.valid">请在可听范围内设置起点，终点须晚于起点。</small>
+      <small v-else-if="!otherTrack && duration && end > range.stop"
         >本次循环至 {{ +range.stop.toFixed(3) }} 秒，保留原选段。</small
       >
       <small v-if="hint" role="status">{{ hint }}</small>

@@ -427,6 +427,16 @@ const fileLabels = computed(
     ),
 )
 const fileLabel = (id: string) => fileLabels.value.get(id) || fileName(id)
+const audioLabel = computed(() => {
+  const file = chosenFile.value
+  if (category.value !== 'music' || !file) return
+  const name = current.value.name
+  // A generated title may describe another song that shares the same file.
+  const label = fileLabels.value.has(file.file_id)
+    ? [file.path.split('.').pop()?.toUpperCase(), file.content_ref.version_id.slice(-6)].join(' · ')
+    : fileName(file.file_id)
+  return [name, label].join(' · ')
+})
 const router = useRouter()
 const referenceTarget = computed(() =>
   writer.value &&
@@ -508,11 +518,24 @@ const audition = computed(
   () =>
     category.value === 'music' && visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'audio',
 )
+const otherTrack = computed(() =>
+  category.value === 'music' && secondFile.value && mediaKind(fileName(secondFile.value)) === 'audio'
+    ? second.value : undefined,
+)
+const listeningFile = computed(() => otherTrack.value ? secondFile.value : audition.value ? visibleMedia.value : undefined)
+const secondText = computed(() => {
+  const item = second.value
+  if (!item) return ''
+  const lyrics = category.value === 'music' && data.value[item.key]?.lyrics?.value
+  return lyrics || candidateText(data.value, item.key) || item.description
+})
+const showSecond = computed(() => !!second.value && (!otherTrack.value || !!secondText.value))
 const trackPlayer = ref<InstanceType<typeof TrackAudition>>()
 const redraw = computed(() => category.value === 'music' && skill.value === '重做副歌')
 const storedRange = computed(() => category.value === 'music' ? savedRange(fields.value, chosenFile.value) : undefined)
 const rangeState = computed(() => {
   if (!redraw.value) return
+  if (otherTrack.value) return { message: '请先返回本曲核对选段。' }
   const source = chosenFile.value, playing = trackPlayer.value?.selection, old = storedRange.value
   const problem = rangeProblem(source, playing)
   if (problem || !source || !playing) return { message: problem }
@@ -627,6 +650,7 @@ onBeforeUnmount(() => {
   dashboardHost.setDirty(false)
 })
 function choose(key: string) {
+  if (category.value === 'music' && key === current.value.key) compare.value = ''
   if (key !== current.value.key && canLeave()) emit('update:focus', key)
 }
 function reset() {
@@ -996,14 +1020,18 @@ const handoff = computed(() =>
   ].join('\n'),
 )
 async function copyHandoff() {
+  if (otherTrack.value) return
   if (redraw.value && (!rangeState.value?.ready || conflict.value || !storedRange.value)) return
   if (extractLook.value && !lookSource.value) return
   if (!writer.value || dirty.value || busy.value || generating.value || recovery.value || !read(requestField.value).trim()) return
   if (conflict.value || unresolved.value || reviewConflict.value) return
   const { project_id:id, revision_id:revision } = project.value
   const key = current.value.key, mode = skill.value, seen = handoff.value
+  // Returning to the original song must not revive an earlier clipboard request.
+  let switchedTrack = false
+  const stop = watch(otherTrack, () => { switchedTrack = true }, { once: true })
   const stillHere = () => alive && project.value.project_id === id && project.value.revision_id === revision &&
-    current.value.key === key && skill.value === mode && !dirty.value && writer.value && !conflict.value && !recovery.value
+    !switchedTrack && !otherTrack.value && current.value.key === key && skill.value === mode && !dirty.value && writer.value && !conflict.value && !recovery.value
   busy.value = true
   try {
     const head = await callTool<{ project_id:string; revision_id:string; head_revision_id:string; can_write:boolean; production_phase?:string }>(
@@ -1033,6 +1061,7 @@ async function copyHandoff() {
     if (stillHere()) note.value = '暂时无法核对当前稿，未复制委托。'
     return
   } finally {
+    stop()
     busy.value = false
   }
   try {
@@ -1151,7 +1180,8 @@ function exportText() {
       :project="project"
       :object="current.key"
       :preview-file="visibleMedia"
-      :audio-label="category === 'music' && chosenFile ? [current.name, fileLabel(chosenFile.file_id)].join(' · ') : undefined"
+      :comparing-track="!!otherTrack"
+      :audio-label="audioLabel"
       :fields="fields"
       :disabled="!writer || busy || dirty || conflict || generating || recovery"
       :shots="form === 'mv' ? objects.filter(item => item.position?.shot || data[item.key]).map(item => item.name) : undefined"
@@ -1333,15 +1363,21 @@ function exportText() {
             >
               {{ read('shortlist') === '入围' ? '取消入围' : '入围' }}
             </button>
-            <select v-if="objects.length > 1" v-model="compare" aria-label="对比对象">
-              <option value="">对比{{ config.noun }}</option>
+            <select
+              v-if="objects.length > 1"
+              v-model="compare"
+              data-testid="compare-object"
+              :aria-label="category === 'music' ? '对比曲目' : '对比对象'"
+            >
+              <option value="">{{ second && category === 'music' ? '返回本曲' : '对比' + config.noun }}</option>
               <option v-for="o in objects.filter((x) => x.key !== current.key)" :key="o.key" :value="o.key">
                 {{ draftName(o) }}
               </option>
             </select>
           </div>
           <p v-if="current.description">{{ current.description }}</p>
-          <div class="preview" :class="{ pair: second || compareSelected, pictures: !!pictures }">
+          <p v-if="otherTrack">点上方「{{ current.name }}」返回本曲，继续编辑选段或制作 MV。</p>
+          <div class="preview" :class="{ pair: showSecond || compareSelected, pictures: !!pictures }">
             <div>
               <h3 v-if="compareSelected" :title="fileLabel(visibleMedia!)">预览 · {{ fileLabel(visibleMedia!) }}</h3>
               <h3 v-else-if="pictures && second">{{ current.name }}</h3>
@@ -1349,10 +1385,11 @@ function exportText() {
                 ref="trackPlayer"
                 :track="current.key"
                 :initial="storedRange"
-                v-if="audition && visibleMedia"
+                v-if="listeningFile"
+                :other-track="otherTrack"
                 :key="[project.project_id, project.revision_id, current.key].join('/')"
                 :reader="reader"
-                :file="visibleMedia"
+                :file="listeningFile"
                 :chosen="chosenFile?.file_id"
                 :label="fileLabel"
                 @preview="preview = $event"
@@ -1384,6 +1421,7 @@ function exportText() {
               <div v-if="batch && slot(current.key)?.story && read('scenes') && !read('prompt')" class="copy">
                 {{ read('scenes') }}
               </div>
+              <strong v-if="otherTrack && (basis || song || read('lyrics'))">本曲 · {{ current.name }}</strong>
               <label v-if="script" class="manuscript"
                 >剧本正文<textarea
                   aria-label="剧本正文"
@@ -1409,13 +1447,13 @@ function exportText() {
                   @input="input('lyrics', $event)"
                 />
               </label>
-              <p v-else-if="(!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
+              <p v-else-if="(!otherTrack || basis) && (!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
               <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>出场人物与服装</strong><br />{{ appearances }}</p>
             </div>
-            <div v-if="second">
+            <div v-if="second && showSecond">
               <h3>{{ second.name }}</h3>
               <ProjectMedia
-                v-if="secondFile"
+                v-if="secondFile && !otherTrack"
                 :reader="reader"
                 :file-id="secondFile"
                 :kind="mediaKind(fileName(secondFile))"
@@ -1423,7 +1461,7 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
-              <p v-if="!pictures || !secondFile" class="copy">{{ candidateText(data, second.key) || second.description || '暂无正文' }}</p>
+              <p v-if="!pictures || !secondFile" class="copy">{{ secondText || '暂无正文' }}</p>
             </div>
             <div v-else-if="compareSelected && comparisonFile">
               <h3 :title="fileLabel(comparisonFile.file_id)">{{ comparisonTitle }} · {{ fileLabel(comparisonFile.file_id) }}</h3>
@@ -1455,7 +1493,7 @@ function exportText() {
             </button>
           </nav>
           <p v-if="missingVersion" role="alert">当前修订没有此版原件，请重新选择本镜版本。</p>
-          <div v-if="(available.length || missingVersion) && !script" class="row">
+          <div v-if="(available.length || missingVersion) && !script && !otherTrack" class="row">
             <select v-if="shotOptions" v-model="preview" data-testid="preview-version" aria-label="预览版本">
               <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
               <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : '本镜默认预览' }}</option>
@@ -1577,7 +1615,7 @@ function exportText() {
                   {{ dirty ? '请先保存本次修改。' : lookSource ? '只读取本图参考 · ' + fileLabel(lookSource.file_id) : '请返回创作，重新选择并保存本图的参考图片。' }}
                 </p>
                 <p v-if="(!extractLook || lookSource) && (!redraw || rangeState?.ready)">尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
-                <button class="btn" data-testid="copy-handoff" :disabled="busy || conflict || reviewConflict || dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
+                <button class="btn" data-testid="copy-handoff" :disabled="!!otherTrack || busy || conflict || reviewConflict || dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
                   复制委托
                 </button>
                 <WorkbenchContinuity
