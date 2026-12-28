@@ -6,12 +6,13 @@ import { ProjectReader, type DramaVersion, type DramaSelection } from '../../pla
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
-const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; selectionUnknown?: boolean; previewKey?: string; playingFile?: string; materialMode?: boolean; fixed?: boolean }>()
+const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; boardFile?:string|null; selectionUnknown?: boolean; previewKey?: string; playingFile?: string; materialMode?: boolean; fixed?: boolean }>()
 const route = useRoute(), router = useRouter()
 const purposeName: Record<string, string> = { whitebox: '白模工程', lighting: '环境与灯光方案', storyboard: '分镜图', keyframe: '关键帧', segment_video: '片段视频', shot_video: '整镜视频', video: '视频', image: '图像', preview: '预览', audio: '音频', project: '可编辑工程', subtitle: '字幕', text_layer: '后期字层' }
 const selectedKeys = computed(() => new Set([props.selectedKey, ...(props.selections || []).map(s => s.version_key)].filter(Boolean)))
 const version = computed(() => {
   if(route.query.version)return props.versions.find(v=>v.key===route.query.version)
+  if(props.boardFile!==undefined)return
   if(props.previewKey)return props.versions.find(v=>v.key===props.previewKey)
   if(props.materialMode)return props.versions.at(-1)
   if(props.selectedKey)return props.versions.find(v=>v.key===props.selectedKey)
@@ -61,11 +62,13 @@ function select(field: string, value: string) { void router.push({ path: route.p
 <template>
   <section class="panel" :class="{ 'material-mode': materialMode }">
     <h2>{{ materialMode ? '剧情状态' : '制作成果' }}</h2><slot />
-    <p v-if="!versions.length" class="muted">尚未登记制作版本。已有文件保留原记录，不自动视为第一版或已批准成果。</p>
+    <p v-if="boardFile===undefined && !versions.length" class="muted">尚未登记制作版本。已有文件保留原记录，不自动视为第一版或已批准成果。</p>
     <template v-else>
-      <p v-if="!version" class="muted">当前修订或状态没有指定的版本，请重新选择。</p>
-      <div v-if="!fixed && !playingFile && versions.length > 1" class="toolbar"><label>当前查看版本<select :value="version?.key" @change="select('version', ($event.target as HTMLSelectElement).value)"><option v-for="v in versions" :key="v.key" :value="v.key">{{ v.label }}{{ selectedKeys.has(v.key) ? ' · 项目选用' : '' }}{{ v.purpose ? ' · ' + (purposeName[v.purpose] || '制作成果') : '' }}</option></select></label></div>
-      <p v-if="!playingFile" class="muted">切换查看不会更改项目选用。</p>
+      <p v-if="boardFile===null" role="alert">本镜分镜图不可用，请核对版本。</p>
+      <p v-else-if="boardFile===undefined && !version" class="muted">当前修订或状态没有指定的版本，请重新选择。</p>
+      <div v-if="!fixed && !playingFile && (versions.length > 1 || (boardFile!==undefined && versions.length))" class="toolbar"><label>当前查看版本<select :value="version?.key || ''" @change="select('version', ($event.target as HTMLSelectElement).value)"><option v-if="boardFile!==undefined" disabled value="">{{boardFile?'本镜分镜图 · 已选用':'本镜分镜图 · 待核对'}}</option><option v-for="v in versions" :key="v.key" :value="v.key">{{ v.label }}{{ selectedKeys.has(v.key) ? ' · 项目选用' : '' }}{{ v.purpose ? ' · ' + (purposeName[v.purpose] || '制作成果') : '' }}</option></select></label></div>
+      <DramaFile v-if="boardFile" :reader="reader" :file-id="boardFile" label="本镜选用分镜图" :hide-label="!!versions.length" />
+      <p v-if="!playingFile && versions.length" class="muted">切换查看不会更改项目选用。</p>
       <div class="version-grid"><article v-for="v in displayed" :key="v.key"><h3 v-if="!materialMode">{{ v.label }} <span class="muted">{{ selectionName(v) }}</span></h3><figure v-if="files.length || materialMode" class="material-preview"><div class="thumb-grid"><DramaFile thumbnail :hide-label="materialMode" v-for="(f, index) in visibleFiles" :key="f.file_id" :reader="reader" :file-id="f.file_id" :label="`${v.label} · ${purposeName[f.purpose] || '成果文件'}`" :gallery="{ id: `version-${v.key}`, items: galleryItems, index }" /></div>
         <div v-if="files.length > fileBatchSize" class="file-pagination">
           <span class="muted" role="status">已显示 {{ visibleFiles.length }} / {{ files.length }} 个文件</span>

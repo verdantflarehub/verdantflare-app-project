@@ -13,6 +13,7 @@ import {
 } from '../../platform/set-viewer-entry'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
 import { stagePreview } from '../../platform/drama-presentation'
+import { framePin } from '../../platform/shot-work'
 import { readSingleChoice, type singleChoice } from '../../platform/shot-selection'
 import { shotRunLink, takeRunLink } from '../../platform/production-runs'
 import { mediaKind, reviewShots, dramaDocumentVersion, workbench } from '../../platform/workbench'
@@ -84,6 +85,12 @@ const results = computed(() => {
   const selected = files.find(f => f.id === take.value) || files.find(f => f.id === shots.current.file?.file_id) ||
     files.find(f => f.id === preview.value?.fileId) || files.find(f => f.id === latestVideo) || files[0]
   if (selected) return { files, shots, selected }
+})
+const boardFile=computed(()=>{
+  if (!shot.value || !scene.value || !episode.value || scoped.value || props.q('version') || results.value) return
+  const object=['frame',episode.value.key,scene.value.key,shot.value.key].join('/')
+  const pin=workbench(project.value)[object]?.adopted
+  if (pin?.human) return framePin(shot.value,pin,new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
 })
 const reviewHost=ref<HTMLElement>()
 const sequence=ref(false)
@@ -208,7 +215,7 @@ function usageMaterial(u: DramaUsage) {
           </ShotPlayback>
           <div ref="reviewHost"></div>
         </section>
-        <DramaVersions v-if="preview?.version || (!scoped && shot.versions.length)" :reader="reader"
+        <DramaVersions v-if="boardFile!==undefined || preview?.version || (!scoped && shot.versions.length)" :board-file="boardFile" :reader="reader"
           :versions="shot.versions" :selections="shot.selected_versions" :selected-key="choice?.key" :selection-unknown="choice?.unknown || choice?.conflict" :preview-key="viewed?.key" :playing-file="results?.selected.id" />
         <section v-else-if="preview?.fileId && !results?.files.some(f => f.id === preview?.fileId)" class="panel">
           <h2>{{ preview.badge }}</h2>

@@ -101,7 +101,9 @@ const decision=ref<Decision>()
 const target=props.choices[0]?.target
 const key=props.shotDetail && target?.kind==='shot' ? reviewScope(scope,project.project_id,project.revision_id,target) : ''
 const shot=computed(()=>key?shotAt(props.reader.content?.ai_short_drama,target):undefined)
-const frames=computed(()=>shot.value?shotFrames(shot.value,project.manifest.files):[])
+const frames=computed(()=>shot.value && target?.kind==='shot'
+  ? shotFrames(shot.value,project.manifest.files,workbench(project)[['frame',target.episode,target.scene,target.key].join('/')]?.adopted)
+  : [])
 const frameKey=key+'.frame'
 const selectedFrame=ref(key?readDraft(frameKey)||'':'')
 const frame=computed(()=>frames.value.length===1?frames.value[0]:frames.value.find(f=>f.file===selectedFrame.value))

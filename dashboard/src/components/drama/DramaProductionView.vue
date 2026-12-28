@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {framePin, shotFrames} from '../../platform/shot-work'
 import {fixedFrame, shotRange, throughShot, type ShotPick} from '../../platform/shot-range'
 import ShotPreparation from './ShotPreparation.vue'
 import ShotChanges from './ShotChanges.vue'
@@ -52,7 +53,17 @@ function filePath(fileId: string): string | undefined {
 }
 
 function previewOf(sh: DramaShot): ShotPreview {
-  return stagePreview(found.value?.get(sh) || sh,props.q('view'),filePath)
+  const match=found.value?.get(sh) || sh
+  // A version-specific search previews exactly that version, never the
+  // standalone image. Preparing a range uses the original shots below.
+  if (match===sh && (board.value || (!props.q('view') && !sh.result_file_ids?.length))) {
+    const pin=framePin(sh,adoptions.value.get(sh),files.value)
+    if (pin===null) return {tier:'missing',kind:null,selected:false,badge:'请核对版本'}
+    if (pin) return {tier:'ready',kind:'image',fileId:pin,selected:true,badge:'已选用'}
+  }
+  const preview=stagePreview(match,props.q('view'),filePath)
+  if (match!==sh && preview.version && !preview.selected) preview.badge='仅查看 · 未选用'
+  return preview
 }
 
 const searchDraft = ref(props.q('find'))
@@ -72,9 +83,13 @@ function onSearchKeydown(e: KeyboardEvent) {
 }
 
 const board = computed(() => props.q('view') === 'boards')
-const work = computed(() => board.value ? workbench(project.value) : {})
+const savedWork=computed(()=>workbench(project.value))
+const work = computed(() => board.value ? savedWork.value : {})
 const notes = computed(() => new Map(scopedScenes.value.flatMap(s => s.shots.map(sh =>
   [sh, work.value[['shot', episode.value?.key, s.key, sh.key].join('/')]] as const))))
+const files=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
+const adoptions=computed(()=>new Map(scopedScenes.value.flatMap(s=>s.shots.map(sh=>
+  [sh,savedWork.value[['frame',episode.value?.key,s.key,sh.key].join('/')]?.adopted] as const))))
 // Index once per episode. Keep the original board text separate from the live cast.
 const recasts = computed(()=>{
   const labels=new Map<DramaShot,string>()
@@ -166,6 +181,7 @@ const picked = computed(() => {
   const preview = previewOf(shot)
   // A version search may hide the standalone image. Never edit an unseen original.
   const standalone = !fixedFrame(shot) && !preview.version &&
+    (!adoptions.value.get(shot)?.human || preview.selected) &&
     (!versions.length || (!!preview.fileId && preview.fileId === shot.image_file_id))
   return {scene, shot, neighbors, versions, preview, standalone}
 })
@@ -175,6 +191,9 @@ const picks=ref<ShotPick[]>([])
 const drafts=ref<Record<string,string>>({})
 watch(()=>project.value.revision_id,()=>{drafts.value={}})
 const selection=computed(()=>shotRange(drama.value,episode.value?.key||'',picks.value,work.value))
+const rangeRows=computed(()=>selection.value.rows?.map(row=>({
+  ...row,frames:preparing.value ? shotFrames(row.shot,files.value,adoptions.value.get(row.shot)) : []
+})))
 const startScene=computed(()=>episode.value?.scenes.find(s=>s.key===picks.value[0]?.scene))
 const includesShot=(scene:string,shot:string)=>picks.value.some(p=>p.scene===scene && p.shot===shot)
 function toggleShot(scene:string,shot:string){
@@ -462,9 +481,11 @@ function onGridKeydown(e: KeyboardEvent) {
       <template v-else-if="selection.rows">
         <button v-if="!preparing" class="btn primary" data-testid="prepare-range" @click="preparing=true">合并拍摄 · {{selection.rows.length}} 镜 · 预计 {{selection.seconds}} 秒</button>
         <button v-else class="btn" data-testid="adjust-range" @click="preparing=false">调整范围</button>
-        <section v-for="{shot,action,look} in selection.rows" :key="shot.key">
+        <small v-if="preparing && terms.length">合拍使用各镜现用画面，查找旧版不会换图。</small>
+        <section v-for="{shot,action,look,frames} in rangeRows" :key="shot.key">
           <h3>{{shot.key}} · {{shot.title}} · {{shot.duration_seconds}} 秒</h3>
-          <ProjectMedia v-if="preparing && previewOf(shot).fileId" :reader="reader" :file-id="previewOf(shot).fileId!" kind="image" :label="shot.title" thumbnail contain/>
+          <ProjectMedia v-for="frame in frames" :key="frame.file" :reader="reader" :file-id="frame.file" kind="image" :label="shot.title+' · '+frame.label" thumbnail contain/>
+          <small v-if="preparing && !frames.length">暂无可核对的现用画面</small>
           <p>{{action || '动作已清空'}}</p>
           <small v-if="look">{{look}}</small>
         </section>
@@ -483,7 +504,7 @@ function onGridKeydown(e: KeyboardEvent) {
         </div>
       </header>
       <template v-if="writable">
-        <small v-if="picked.shot.image_file_id && work['frame/'+episode.key+'/'+picked.scene.key+'/'+picked.shot.key]?.adopted?.value===picked.shot.image_file_id">本镜分镜图已换，原片和剪辑保留。</small>
+        <small v-if="picked.standalone && picked.preview.selected">本镜分镜图已换，原片和剪辑保留。</small>
         <button v-if="picked.standalone" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
         <small v-else-if="!picked.preview.version">本镜分镜图不可用，请核对版本。</small>
         <ShotPreparation v-if="changingFrame && picked.standalone" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"

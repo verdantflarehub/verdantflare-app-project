@@ -312,14 +312,15 @@ const selectable = (id: string) => previewSelectable(project.value, data.value, 
 const previewMatchesKind = computed(
   () => preview.value && mediaKind(fileName(preview.value)) === outputKind.value,
 )
+const shotOptions = computed(() => shotPreviewOptions(project.value, props.reader.content, current.value, data.value))
 const canSelect = computed(() => previewMatchesKind.value && selectable(preview.value))
 watch(
   () => [current.value.key, fields.value.candidate?.file_version] as const,
   ([key, version], [before, oldVersion]) => {
-    if (version && key === before && version !== oldVersion) preview.value = fields.value.candidate.value
+    if (version && key === before && version !== oldVersion && !shotOptions.value)
+      preview.value = fields.value.candidate.value
   },
 )
-const shotOptions = computed(() => shotPreviewOptions(project.value, props.reader.content, current.value, data.value))
 if (props.shotVersion && current.value.key === props.focus && shotOptions.value) {
   preview.value = [...shotOptions.value].find(([, item]) => item.version === props.shotVersion)?.[0] || 'version:missing'
 }
@@ -352,8 +353,8 @@ const visibleMedia = computed(() =>
   missingVersion.value ? undefined :
   shownVersion.value ? shownVersion.value.file :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
-  [preview.value, shotReview.value?.current.file?.file_id || '', selected.value, read('candidate'),
-    shotOptions.value && [...shotOptions.value.values()].find(item => item.selected)?.file || '',
+  [preview.value, shotReview.value?.current.file?.file_id || '', selected.value,
+    shotOptions.value && [...shotOptions.value.values()].find(item => item.selected)?.file || '', read('candidate'),
     ...current.value.files, read('reference'), shotOptions.value ? available.value[0] : ''].find((id) =>
     available.value.includes(id),
   ),

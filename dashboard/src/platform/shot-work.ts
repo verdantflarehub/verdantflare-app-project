@@ -2,6 +2,7 @@ import type {DramaShot,ProjectFile,ProjectOpen,RunRef} from './project-content.t
 import {isLiteralEdit, type DramaBody, type DramaTarget} from './drama-edit.ts'
 import type {AppSDK} from './types.ts'
 import {accessStatus} from './client.ts'
+import { mediaKind, type WorkField } from './workbench.ts'
 import {runStates,serviceLabel} from './production-runs.ts'
 
 export function shotAt(body:DramaBody|undefined,target:DramaTarget|undefined){
@@ -13,9 +14,22 @@ export function shotAt(body:DramaBody|undefined,target:DramaTarget|undefined){
 }
 
 export type ShotFrame={file:string;label:string}
-export function shotFrames(shot:DramaShot,files:ProjectFile[]):ShotFrame[]{
-  const byID=new Map(files.map(f=>[f.file_id,f]))
-  const valid=(f?:ProjectFile)=>f&&/\.(?:png|jpe?g|webp|gif)$/i.test(f.path)
+// An explicit per-shot choice survives the arrival of other versions. A
+// broken pin must not quietly fall back to an unselected file.
+export function framePin(shot:DramaShot, field:WorkField|undefined, files:Map<string,ProjectFile>) {
+  if (!field?.human) return
+  const file=files.get(field.value)
+  if (!file || !field.file_version || field.value!==shot.image_file_id ||
+      field.file_version!==file.content_ref.version_id || mediaKind(file.path)!=='image' ||
+      shot.selected_versions?.some(s=>s.purpose==='storyboard'||s.purpose==='keyframe')) return null
+  return file.file_id
+}
+
+export function shotFrames(shot:DramaShot,files:ProjectFile[]|Map<string,ProjectFile>,adopted?:WorkField):ShotFrame[]{
+  const byID=Array.isArray(files)?new Map(files.map(f=>[f.file_id,f])):files
+  const pin=framePin(shot,adopted,byID)
+  if (pin!==undefined) return pin ? [{file:pin,label:'本镜选用'}] : []
+  const valid=(f?:ProjectFile)=>f&&mediaKind(f.path)==='image'
   for(const purpose of ['keyframe','image','storyboard']){
     if(purpose==='image'){
       if(shot.image_file_id)return valid(byID.get(shot.image_file_id))?[{file:shot.image_file_id,label:'镜头原图'}]:[]

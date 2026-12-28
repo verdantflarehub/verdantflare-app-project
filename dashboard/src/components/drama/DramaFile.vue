@@ -14,7 +14,7 @@ const caption = computed(() => {
 function inferKindFromPath(fileId: string): 'image' | 'audio' | 'video' | null {
   try {
     const ext = props.reader.file(fileId).path.split('.').pop()?.toLowerCase() || ''
-    if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return 'image'
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'].includes(ext)) return 'image'
     if (['mp4', 'webm', 'mov'].includes(ext)) return 'video'
     if (['mp3', 'wav', 'flac', 'm4a', 'aac'].includes(ext)) return 'audio'
   } catch { /* Keep an explicit file entry. */ }

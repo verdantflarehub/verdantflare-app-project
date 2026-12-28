@@ -217,3 +217,71 @@ test('board search shows only the matching draft and never edits an unrelated or
   assert.doesNotMatch(old,/修改画面/)
   assert.match(await render('接绳'),/当前选用 · 后稿/)
 })
+
+test('a user-picked board stays visible after a candidate arrives, including a range opened from a version search',async t=>{
+  const {drama,project,work,shots}=fixture()
+  const files=['chosen','draft'].map((name,i)=>({file_id:id(20+i),path:name+'.png',content_ref:{version_id:id(30+i)}}))
+  project.manifest.files=files
+  for(const shot of shots.slice(1)){
+    shot.versions=[{key:'new',purpose:'storyboard',label:'逆光版',generation_record_file_ids:[],
+      file_refs:[{purpose:'image',file_id:files[1].file_id,content_ref:files[1].content_ref}]}]
+  }
+  shots[1].image_file_id=files[0].file_id
+  work['frame/e/s/b']={adopted:{value:id(20),human:true,version:id(8),file_version:id(30)}}
+  const before=JSON.stringify({drama,project})
+  const show=async(find='')=>{
+    const page=await renderer().mount('components/drama/DramaProductionView.vue',{
+      reader:{project,content:{ai_short_drama:drama},thumbnail:async file=>'blob:'+file,media:async file=>'blob:'+file},
+      q:key=>({view:'boards',episode:'e',scene:'s',shot:'b',find})[key]||'',
+      shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects'
+    })
+    t.after(page.unmount)
+    return page
+  }
+  const normal=await show()
+  assert.match(normal.html(),/data-testid="change-frame"/)
+  assert.doesNotMatch(normal.html(),/正在查看 · 未选用/)
+  const search=await show('逆光版')
+  assert.match(search.html(),/正在查看 · 未选用/)
+  assert.doesNotMatch(search.html(),/data-testid="change-frame"|本镜分镜图已换/)
+  await search.click('range-toggle')
+  await search.click('pick-s-a')
+  await search.click('pick-s-b')
+  await search.click('prepare-range')
+  const group=search.html().split('aria-label="合并拍摄"').at(-1)
+  assert.equal(group.match(/class="project-media/g)?.length,1)
+  assert.equal(JSON.stringify({drama,project}),before)
+  work['frame/e/s/b'].adopted.file_version=id(99)
+  const stale=await show()
+  assert.doesNotMatch(stale.html(),/data-testid="change-frame"|本镜分镜图已换|正在查看 · 未选用/)
+  assert.match(stale.html(),/核对版本/)
+})
+
+test('opening shooting shows the saved board while a deep link still opens the specified production version',async t=>{
+  const {drama,project,work,shots}=fixture()
+  shots[1].continuity_keys=[]
+  const files=['original','candidate'].map((name,i)=>({file_id:id(20+i),path:name+'.png',content_ref:{version_id:id(30+i)}}))
+  project.manifest.files=files
+  shots[1].image_file_id=files[0].file_id
+  shots[1].versions=[{key:'new',purpose:'storyboard',label:'新稿',generation_record_file_ids:[],review:{state:'unreviewed'},
+    file_refs:[{purpose:'image',file_id:files[1].file_id,content_ref:files[1].content_ref}]}]
+  work['frame/e/s/b']={adopted:{value:id(20),human:true,version:id(8),file_version:id(30)}}
+  const reader={project,content:{ai_short_drama:drama},file:key=>files.find(f=>f.file_id===key),
+    thumbnail:async file=>'blob:'+file,media:async file=>'blob:'+file}
+  const show=async(version='')=>{
+    const page=await renderer().mount('components/drama/DramaShotDetail.vue',{
+      reader,q:key=>({episode:'e',scene:'s',shot:'b',version})[key]||'',target:'b',
+      link:()=>'/projects',materialLink:()=>'/projects'
+    },'/ai_short_drama/'+id(1)+'/production/shots/e/s/b'+(version?'?version='+version:''))
+    t.after(page.unmount)
+    return page.html()
+  }
+  const current=await show()
+  assert.match(current,/本镜分镜图 · 已选用/)
+  assert.doesNotMatch(current,/未选用候选/)
+  const draft=await show('new')
+  assert.match(draft,/新稿[^]*未选用候选/)
+  assert.doesNotMatch(draft,/本镜分镜图 · 已选用/)
+  work['frame/e/s/b'].adopted.file_version=id(99)
+  assert.match(await show(),/本镜分镜图不可用/)
+})

@@ -308,3 +308,26 @@ test('shot preview checks episode, scene, version and fixed original independent
   assert.equal(shotPreviewOptions(owner,content,{...current,position:{...current.position,scene:'other'}},{}).size,0)
   assert.equal(shotPreviewOptions({...owner,manifest:{...owner.manifest,category:'creative_video'}},content,current,{}),undefined)
 })
+
+test('manual frame stays separate from versions sharing the image and never follows a replaced file',()=>{
+ const owner={...project,manifest:{...project.manifest,category:'ai_short_drama'}}
+ const current={key:'shot/e1/room/door',files:[],name:'门',position:{episode:'e1',scene:'room',shot:'door'}}
+ const item={...shot,reference_file_ids:[],selected_versions:[],versions:[versions[2]]}
+ const content={ai_short_drama:{episodes:[{key:'e1',scenes:[{key:'room',shots:[item]}]}]}}
+ const choice={value:id(5),file_version:id(15),version:id(21),human:true}
+ const options=pin=>shotPreviewOptions(owner,content,current,{'frame/e1/room/door':{adopted:pin}})
+ const visible=[...options(choice)!.values()]
+ assert.equal(visible.length,2)
+ assert.equal(visible[0].selected,false)
+ assert.equal(visible[1].selected,true)
+ assert.equal(visible[1].version,undefined)
+ const alsoReference={ai_short_drama:{episodes:[{key:'e1',scenes:[{key:'room',shots:[{...item,versions:[],reference_file_ids:[id(5)]}]}]}]}}
+ const both=shotPreviewOptions(owner,alsoReference,current,{'frame/e1/room/door':{adopted:choice}})
+ assert.equal(both?.get(id(5))?.selected,true)
+ assert.equal(shotFrames(item,files,choice)[0].file,id(5))
+ for(const pin of [{...choice,value:id(3)},{...choice,file_version:id(101)}]){
+   assert.equal([...options(pin)!.values()].some(v=>v.selected),false)
+   assert.deepEqual(shotFrames(item,files,pin),[])
+ }
+ assert.equal([...options({...choice,human:false})!.values()].some(v=>v.selected),false)
+})

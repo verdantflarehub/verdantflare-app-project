@@ -1,5 +1,5 @@
 import type { ProjectContent, ProjectOpen } from './project-content.ts'
-import { shotAt } from './shot-work.ts'
+import { framePin, shotAt } from './shot-work.ts'
 import { mediaKind, type WorkObject, type Workbench } from './workbench.ts'
 
 export type ShotOption = { file: string; version?: string; label: string; selected: boolean }
@@ -40,7 +40,11 @@ export function shotPreviewOptions(
     items.set(id, { file: id, label: label + ' · ' + file.path.split('/').pop(), selected: false })
     included.add(id)
   }
-  original(shot.image_file_id, '镜头原图')
+  const pin=framePin(shot,board[['frame',pos.episode,pos.scene,pos.shot].join('/')]?.adopted,files)
+  if (pin) {
+    items.set(pin,{file:pin,label:'本镜选用 · '+files.get(pin)!.path.split('/').pop(),selected:true})
+    included.add(pin)
+  } else if (pin===undefined) original(shot.image_file_id, '镜头原图')
   for (const id of shot.result_file_ids) original(id, id === shot.selected_result_file_id ? '整镜选用' : '镜头条次')
   for (const id of shot.reference_file_ids) original(id, '本镜参考')
   const row = board[current.key]
