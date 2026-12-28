@@ -10,6 +10,7 @@ import DramaEditPanel from './DramaEditPanel.vue'
 import type { DramaChoice } from '../../platform/drama-edit'
 import { useHost } from '../../platform/host'
 import DramaProse from './DramaProse.vue'
+import { findMaterial } from '../../platform/drama-search'
 import { materialPreview, dramaText } from '../../platform/drama-presentation'
 import DramaDocument from './DramaDocument.vue'
 import DramaTips from './DramaTips.vue'
@@ -95,7 +96,18 @@ const railTitle = computed(() => tab.value === 'script' ? '剧本与设定' : '�
 const showRail = computed(() => false)
 const activeName = computed(() => rail.value.find(k => k.key === activeKind.value)?.label || '设定')
 const matches = (text: string) => !q('find') || text.toLocaleLowerCase().includes(q('find').toLocaleLowerCase())
-const filtered = computed(() => drama.value.globals.filter(g => g.kind === activeKind.value && matches(g.name + ' ' + (g.description || '')) && (q('status') !== 'ready' || g.versions.length || g.file_ids.length) && (q('status') !== 'missing' || (!g.versions.length && !g.file_ids.length))))
+const materialMatches = computed(() => new Map(drama.value.globals
+  .filter(g=>g.kind===activeKind.value).map(g=>[g, findMaterial(g,q('find'))])))
+const matchedState = (g:DramaGlobal) => materialMatches.value.get(g)?.state
+const cardPreview = (g:DramaGlobal) => materialPreview(g,filePath,matchedState(g))
+const filtered = computed(() => drama.value.globals.filter(g => {
+  const match = materialMatches.value.get(g)
+  if (!match) return false
+  const ready = match.state
+    ? g.versions.some(v=>v.state_key===match.state) || (g.states.length===1 && !!g.file_ids.length)
+    : !!(g.versions.length || g.file_ids.length)
+  return q('status')==='ready' ? ready : q('status')!=='missing' || !ready
+}))
 const continuityFiles = computed(() => new Set(drama.value.continuity.flatMap(c => [...c.reference_file_ids, ...c.definition_refs.map(r => r.file_id)])))
 // Count shots without a chapter too. A legacy link cannot disambiguate them.
 const continuityShots = computed(() => drama.value.episodes.flatMap(episode =>
@@ -204,6 +216,8 @@ function jumpScene(ep: string, sceneKey: string) {
 const human = (text?: string | null) => dramaText(text, drama.value).replace(/\*\*/g, '').replace(/^\s*\||\|\s*$/g, '').replace(/\s*\|\s*/g, ' · ').trim()
 
 function cardStatus(g: DramaGlobal) {
+  const state = g.states.find(s=>s.key===matchedState(g))
+  if (state) return state.name
   if (g.kind === 'character' && (g.versions.length || g.file_ids.length || g.character_source)) {
     const looks = g.states.length ? g.states.length + ' 个形象' : '人物资料'
     return g.character_source ? looks + ' · 已选角色设计' : looks
@@ -218,7 +232,7 @@ function cardStatus(g: DramaGlobal) {
 }
 
 function previewStatus(g: DramaGlobal) {
-  const preview = materialPreview(g, filePath), v = preview.version
+  const preview = cardPreview(g), v = preview.version
   return v ? `${g.states.find(s => s.key === v.state_key)?.name || '状态未整理'} · ${v.label} · ${{ unreviewed: '未审核', in_review: '审核中', approved: '此版已有审核记录', rejected: '需修改' }[v.review.state]} · ${preview.selected ? '项目选用' : '未选用'}` : ''
 }
 
@@ -458,7 +472,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         <template v-else>
           <div class="material-toolbar" role="toolbar" :aria-label="`${activeName}工具栏`">
             <form v-if="!q('continuity')" class="search" @submit.prevent="search">
-              <input v-model="searchDraft" type="search" aria-label="搜索当前内容" placeholder="搜索名称或设定">
+              <input v-model="searchDraft" type="search" aria-label="搜索当前内容" placeholder="搜索名称、造型或设定">
               <button class="btn toolbar-btn" type="submit">搜索</button>
             </form>
             <select v-if="tab === 'materials'" class="toolbar-select" aria-label="素材筛选" :value="q('status') || 'all'" @change="router.replace(link({ status: ($event.target as HTMLSelectElement).value }))">
@@ -518,11 +532,11 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               v-for="g in filtered"
               :key="g.key"
               :class="tab === 'materials' ? 'material-card' : 'setting-card'"
-              :to="link({ material: g.key, kind: g.kind, returnMaterial: undefined, state: tab === 'materials' ? (materialPreview(g, filePath).version?.state_key || g.states[0]?.key) : undefined, setup: undefined, version: undefined, compare: undefined })"
+              :to="link({ material: g.key, kind: g.kind, returnMaterial: undefined, state: tab === 'materials' ? (matchedState(g) || cardPreview(g).version?.state_key || g.states[0]?.key) : undefined, setup: undefined, version: undefined, compare: undefined })"
             >
               <div v-if="tab === 'materials'" class="media-thumb">
-                <ProjectMedia v-if="materialPreview(g, filePath).fileId" :reader="reader" :file-id="materialPreview(g, filePath).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
-                <DramaCharacterSourceCard v-else-if="g.kind === 'character' && g.character_source" :source="g.character_source" :can-edit="false" compact />
+                <ProjectMedia v-if="cardPreview(g).fileId" :reader="reader" :file-id="cardPreview(g).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
+                <DramaCharacterSourceCard v-else-if="g.kind === 'character' && g.character_source && !matchedState(g)" :source="g.character_source" :can-edit="false" compact />
                 <span v-else class="material-empty-icon">{{ ({ character: '人', wardrobe: '衣', prop: '物', location: '景', sound: '♪', music: '♫' } as Record<string, string>)[g.kind] }}</span>
                 <div v-if="g.kind === 'location'" class="location-card-badges" data-testid="location-card-badges">
                   <span v-if="g.asset_id && g.asset_version_id" class="loc-badge source world" data-testid="location-source-badge">
@@ -536,7 +550,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               <div class="material-copy">
                 <span class="muted">{{ tab === 'materials' ? cardStatus(g) : activeName }}</span>
                 <h3>{{ g.name }}</h3>
-                <span v-if="tab === 'materials' && g.kind !== 'character' && materialPreview(g, filePath).version" class="preview-status">{{ previewStatus(g) }}</span>
+                <span v-if="tab === 'materials' && g.kind !== 'character' && cardPreview(g).version" class="preview-status">{{ previewStatus(g) }}</span>
                 <p>{{ human(g.description) || '查看设定与关联内容' }}</p>
                 <span v-if="g.kind !== 'character'" class="read-more">{{ tab === 'materials' ? '查看设定与素材' : '阅读全文' }} →</span>
               </div>

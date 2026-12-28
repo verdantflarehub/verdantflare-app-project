@@ -331,7 +331,8 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
     }
     if ((view.episode || view.scene || view.shot) && names.episode) items.push({ label: names.episode, to: { projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), episode: view.episode, query: filters } })
     if ((view.scene || view.shot) && names.scene) items.push({ label: names.scene, to: { projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), episode: view.episode, scene: view.scene, query: filters } })
-    if (view.shot && names.shot) items.push({ label: names.shot, to: { ...view, query: { revision: view.query.revision } } })
+    if (view.shot && names.shot) items.push({ label: names.shot, to: { ...view,
+      query: { revision: view.query.revision, q:view.query.q, status:view.query.status } } })
     if (view.shot && names.shot && names.version) items.push({ label: names.version, to: view })
     return items
   }

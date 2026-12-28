@@ -127,7 +127,11 @@ export function shotSummary(overview: string | null | undefined, drama?: Project
 
 /** Viewing a candidate never changes selections or approval. Prefer a selected visual,
  * otherwise use the latest registered visual candidate in the supplied order. */
-export function materialPreview(material: DramaGlobal, path?: (id: string) => string | undefined) {
+export function materialPreview(material: DramaGlobal, path?: (id: string) => string | undefined, state?: string) {
+  if (state) {
+    material = {...material, versions:material.versions.filter(v=>v.state_key===state),
+      file_ids:material.states.length===1 ? material.file_ids : []}
+  }
   const picture = (id: string) => !path || resolveVisualKind(id, null, path) === 'image'
   const image = (v: DramaVersion) => (appearance(material) && v.file_refs.find(f => f.purpose==='image' && picture(f.file_id))) ||
     v.file_refs.find(f => ['image', 'preview', 'portrait'].includes(f.purpose) && picture(f.file_id))
@@ -188,6 +192,17 @@ export function documentSection(text: string, anchor?: string): string {
 }
 
 
+// Imported projects may register descendants first. A branch has no single latest
+// version. Display a candidate without claiming its registration time or approval.
+function boardCandidates(versions: DramaVersion[]) {
+  const boards = versions.filter(v=>v.purpose==='storyboard')
+  const candidates = boards.length ? boards : versions
+  const parents = new Set(candidates.map(v=>v.parent_version_key))
+  const tips = candidates.filter(v=>!parents.has(v.key))
+  const heads = new Set(tips)
+  return [...tips,...versions.filter(v=>!heads.has(v))]
+}
+
 // Reviews and boards must not inherit unrelated previews from the shooting wall.
 export function stagePreview(shot:DramaShot, stage:string, path:(file:string)=>string|undefined):ShotPreview {
   if (stage!=='boards' && stage!=='quality') return shotPreview(shot,path)
@@ -198,11 +213,13 @@ export function stagePreview(shot:DramaShot, stage:string, path:(file:string)=>s
     const version=selected.find(v=>v.file_refs.some(f=>f.purpose==='video' && f.file_id===shot.selected_result_file_id))
     return {tier:'ready',kind:'video',fileId:shot.selected_result_file_id,version,selected:true,badge:'整镜已选用'}
   }
-  for (const version of [...selected,...versions.slice().reverse()]) {
+  const candidates = boards ? boardCandidates(versions) : versions.slice().reverse()
+  if (boards) selected.sort((a,b)=>Number(b.purpose==='storyboard')-Number(a.purpose==='storyboard'))
+  for (const version of [...selected,...candidates]) {
     const ref=version.file_refs.find(f=>path(f.file_id) && (boards || f.purpose==='video') &&
       resolveVisualKind(f.file_id,f.purpose,path)===(boards?'image':'video'))
     if (ref) return {tier:'ready',kind:boards?'image':'video',fileId:ref.file_id,version,
-      selected:selected.includes(version),badge:boards?(version.purpose==='storyboard'?'分镜图':'关键帧'):
+      selected:selected.includes(version),badge:boards?(selected.includes(version)?'已选用':versions.length>1?'候选 · '+versions.length+' 版':version.purpose==='storyboard'?'分镜图':'关键帧'):
         selected.includes(version)?'已选用镜头版本':'已有镜头结果'}
   }
   const file=boards?shot.image_file_id:shot.result_file_ids?.find(id=>path(id))

@@ -1,3 +1,4 @@
+import { searchTerms, shotLocations, stateNames } from './drama-search.ts'
 import { editName, formatName } from './creative-delivery.ts'
 import { filePurpose } from './file-purpose.ts'
 import { mediaKind, mvAudioObject, originalFiles, types, type Workbench, type WorkObject } from './workbench.ts'
@@ -5,6 +6,7 @@ import type { ContentRef, DramaVersion, ProjectContent, ProjectFile, ProjectOpen
 
 export type AssetUse = {
   label: string
+  searchText?: string
   textVersion?: string
   object?: string
   tab?: string
@@ -28,14 +30,14 @@ const kinds = { image: '图片', video: '视频', audio: '音频', file: '文件
 const attachmentLabels = { reference: '参考资料', candidate: '候选', selected: '当前选用' } as const
 
 export function assetMatch(search: string) {
-  const terms = search.toLowerCase().match(/\S+/g) || []
+  const terms = searchTerms(search)
   return (common: (string | undefined)[], uses: AssetUse[]) => {
     if (!terms.length) return true
-    const file = common.join(' ').toLowerCase()
+    const file = searchTerms(common.join(' ')).join(' ')
     const remaining = terms.filter((term) => !file.includes(term))
     // A single file can belong to many episodes. Never mix positions to satisfy a query.
     return !remaining.length || uses.some((use) => {
-      const location = [use.label, use.textVersion, ...Object.values(use.position || {})].join(' ').toLowerCase()
+      const location = searchTerms([use.label, use.textVersion, use.searchText, ...Object.values(use.position || {})].join(' ')).join(' ')
       return remaining.every((term) => location.includes(term))
     })
   }
@@ -157,11 +159,12 @@ export function projectAssets(
 
   const drama = content?.ai_short_drama
   if (drama) {
-    function versions(items: DramaVersion[], selected: (key: string) => boolean, use: AssetUse) {
+    function versions(items: DramaVersion[], selected: (key: string) => boolean, use: AssetUse, states?: Map<string,string>) {
       for (const v of items) {
         const label = [use.label, v.label, selected(v.key) ? '已选版本' : '制作版本'].join(' · ')
         const target = {
           ...use,
+          searchText: states?.get(v.state_key || '') ?? use.searchText,
           label,
           position: { ...use.position, version: v.key, ...(v.state_key ? { state: v.state_key } : {}) },
         }
@@ -187,7 +190,8 @@ export function projectAssets(
       const target = at(g.kind, { material: g.key }, g.name)
       for (const id of g.file_ids) add(id, target)
       for (const id of g.reference_file_ids) add(id, { ...target, label: g.name + ' · 参考' })
-      versions(g.versions, (k) => g.selected_versions.some((s) => s.version_key === k), target)
+      versions(g.versions, (k) => g.selected_versions.some((s) => s.version_key === k), target,
+        new Map((g.states || []).map(s => [s.key,stateNames(g.name,s.name)])))
     }
     const episodes = new Map(drama.episodes.map((ep) => [ep.key, ep]))
     for (const u of drama.usages) {
@@ -206,7 +210,8 @@ export function projectAssets(
       const fixed = g.versions.find((v) => v.key === u.version_key)
       for (const f of fixed?.file_refs || []) add(f.file_id, use, f.content_ref)
     }
-    for (const ep of drama.episodes) {
+    for (const [index, ep] of drama.episodes.entries()) {
+      const locations = shotLocations(ep,index)
       add(ep.script_file_id, at('script', { episode: ep.key }, ep.title + ' · 剧本'))
       add(ep.output_file_id, at('delivery', {}, ep.title + ' · 成片'))
       add(ep.edit_file_id, at('production', { view: 'editing', episode: ep.key }, ep.title + ' · 剪辑'))
@@ -214,22 +219,21 @@ export function projectAssets(
         for (const shot of sc.shots) {
           const position = { episode: ep.key, scene: sc.key, shot: shot.key }
           const title = [ep.title, sc.title, shot.key, shot.title].join(' · ')
-          add(shot.image_file_id, at('production', { ...position, view: 'boards' }, title + ' · 分镜'))
-          for (const id of shot.reference_file_ids) add(id, at('production', position, title + ' · 镜头参考'))
+          const use = (label:string, view?:string) => ({
+            ...at('production',view ? {...position,view} : position,label), searchText:locations.get(shot),
+          })
+          add(shot.image_file_id, use(title + ' · 分镜','boards'))
+          for (const id of shot.reference_file_ids) add(id, use(title + ' · 镜头参考'))
           for (const id of new Set([...shot.result_file_ids, shot.selected_result_file_id])) {
             add(
               id,
-              at(
-                'production',
-                { ...position, view: 'quality' },
-                title + (id === shot.selected_result_file_id ? ' · 当前选用' : ' · 条次'),
-              ),
+              use(title + (id === shot.selected_result_file_id ? ' · 当前选用' : ' · 条次'),'quality'),
             )
           }
           versions(
             shot.versions,
             (k) => shot.selected_versions.some((s) => s.version_key === k),
-            at('production', position, title),
+            use(title),
           )
         }
     }

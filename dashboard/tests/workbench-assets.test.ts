@@ -431,3 +431,35 @@ test('scoped pages share one music read and keep exact episode, edit and export 
   assert.equal(reads, 1)
   assert.equal(lists, 3)
 })
+
+test('Chinese ordinal queries use the stable shot number per episode, including repeated shots in different scenes',()=>{
+  const {project,content}=episodeAssets()
+  const ep=content.ai_short_drama.episodes[0]
+  ep.title='渡口'
+  const second=structuredClone(ep.scenes[0])
+  second.key='E01-S02'
+  second.shots[0].title='归港'
+  second.shots[0].versions[0].generation_record_file_ids=[id(6)]
+  ep.scenes.push(second)
+  const rows=assets(project,{},content)
+  const search=(q:string)=>matchingAssets(rows,q,'文件').map(r=>r.file.file_id)
+  assert.deepEqual(search('第一集 第三镜 提示词'),[id(4),id(6)])
+  assert.deepEqual(search('第01集第二场第3镜 提示词'),[id(6)])
+  assert.deepEqual(search('第 1 集 第一场 第三镜 接绳 提示词'),[id(4)])
+  assert.deepEqual(search('第一集 第二场 接绳 提示词'),[])
+  assert.deepEqual(search('第一集 第十三镜'),[])
+  assert.deepEqual(search('第十一集 第三镜'),[])
+})
+
+test('asset search binds the character name to a single version state even when labels are generic',()=>{
+  const {project,content}=episodeAssets()
+  const portrait=(n:number,state_key:string)=>({state_key,key:'v'+n,label:'定妆',file_refs:[file(n)]})
+  content.ai_short_drama.globals.push({kind:'character',key:'hero',name:'船工',file_ids:[],reference_file_ids:[],
+    states:[{key:'early',name:'青年 · 渡口'},{key:'late',name:'晚年 · 归乡'}],
+    versions:[portrait(3,'early'),portrait(6,'late')],selected_versions:[]})
+  const rows=assets(project,{},content)
+  const search=(q:string)=>matchingAssets(rows,q).map(r=>r.file.file_id)
+  assert.deepEqual(search('青年船工'),[id(3)])
+  assert.deepEqual(search('船工 晚年'),[id(6)])
+  assert.deepEqual(search('晚年 青年船工'),[])
+})

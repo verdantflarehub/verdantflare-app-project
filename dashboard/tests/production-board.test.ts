@@ -163,3 +163,53 @@ test('two storyboard shots sharing a frame open their own position in scene orde
   assert.equal(gallery?.items.length,3)
   assert.equal(sceneGallery(scene,'SH001',sh => ({kind:'image',fileId:sh.image_file_id})),undefined)
 })
+
+test('board preview follows the storyboard parent chain regardless of import order, respects selection and leaves branches unranked',async()=>{
+  const {stagePreview}=await import('../src/platform/drama-presentation.ts')
+  const v=(key:string,parent_version_key?:string,purpose='storyboard')=>({key,parent_version_key,purpose,file_refs:[{purpose,file_id:key+'.png'}]})
+  const original=v('original'), second=v('next','original'), frame=v('frame','next','keyframe'), alt=v('alt','original')
+  const show=(versions:object[],selected_versions:object[]=[])=>stagePreview({versions,selected_versions},'boards',id=>id)
+  for(const versions of [[second,original],[original,second],[frame,second,original],[original,frame,second]]){
+    const before=JSON.stringify(versions)
+    assert.equal(show(versions).fileId,'next.png')
+    assert.equal(show(versions).selected,false)
+    const pick=show(versions,[{purpose:'storyboard',version_key:'original'}])
+    assert.equal(pick.fileId,'original.png')
+    assert.equal(pick.selected,true)
+    assert.equal(JSON.stringify(versions),before)
+  }
+  const branch=show([original,alt,second])
+  assert.notEqual(branch.fileId,'original.png')
+  assert.match(branch.badge,/候选/)
+  assert.doesNotMatch(branch.badge,/最新|已选用/)
+  assert.equal(show([second,frame],[{purpose:'keyframe',version_key:'frame'}]).fileId,'frame.png')
+})
+
+test('returning to a shot from a viewed version retains the search and filter, without pinning the version',()=>{
+  const path='/ai_short_drama/'+id+'/production/boards/E01/hall/E01-03'
+  const view=parseDramaPath(path+'?version=second&status=ready&q='+encodeURIComponent('借水 提示词'))!
+  const target=dramaBreadcrumb(view,{shot:'借水',version:'第二版'}).at(-2)!.to
+  assert.equal(target.shot,'E01-03')
+  assert.equal(target.query.q,'借水 提示词')
+  assert.equal(target.query.status,'ready')
+  assert.equal(target.query.version,undefined)
+})
+
+test('a unique age search scopes both the portrait and state, with no fallback to a different age',async()=>{
+  const {findMaterial,searchTerms}=await import('../src/platform/drama-search.ts')
+  const {materialPreview}=await import('../src/platform/drama-presentation.ts')
+  const states=[{key:'child',name:'童年'},{key:'young',name:'青年 · 西归'},{key:'old',name:'晚年 · 问储'}]
+  const g={name:'贾诩',kind:'character',states,file_ids:['old.png'],versions:states.slice(1).map(s=>({
+    state_key:s.key,key:s.key,file_refs:[{file_id:s.key+'.png',purpose:'image'}]})),
+    selected_versions:[{state_key:'old',version_key:'old',purpose:'image'}]}
+  for(const query of ['青年贾诩','贾诩 青年','贾诩西归']){
+    const match=findMaterial(g,query)
+    assert.equal(match?.state,'young')
+    assert.equal(materialPreview(g,undefined,match?.state).fileId,'young.png')
+  }
+  assert.equal(findMaterial(g,'青年 问储'),undefined)
+  assert.equal(findMaterial(g,'贾诩')?.state,undefined)
+  assert.equal(materialPreview(g,undefined,'child').fileId,undefined)
+  assert.equal(materialPreview(g).fileId,'old.png')
+  assert.deepEqual(searchTerms('第十二集第两百零一场 第三十镜'),['第12集','第201场','第30镜'])
+})

@@ -183,3 +183,37 @@ test('a selected region requires a supporting model, a valid box and a separate 
     }
   }
 })
+
+test('board search shows only the matching draft and never edits an unrelated original',async t=>{
+  const {drama,project,shots}=fixture()
+  const shot=shots[1]
+  const file=(n,role='image')=>{
+    project.manifest.files.push({file_id:id(n),path:n+(role==='prompt'?'.txt':'.png'),role})
+    return id(n)
+  }
+  shot.image_file_id=file(10)
+  shot.versions=[
+    {key:'early',label:'初稿',purpose:'storyboard',file_refs:[],generation_record_file_ids:[file(11,'prompt')]},
+    {key:'later',label:'后稿',purpose:'storyboard',file_refs:[],generation_record_file_ids:[]}
+  ]
+  const ui=renderer()
+  const render=async find=>{
+    const view=await ui.mount('components/drama/DramaProductionView.vue',{
+      reader:{project,content:{ai_short_drama:drama}},q:key=>({view:'boards',episode:'e',scene:'s',find})[key]||'',
+      shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects'
+    })
+    t.after(()=>view.unmount())
+    return view.html()
+  }
+  assert.match(await render('接绳'),/修改画面/)
+  assert.doesNotMatch(await render('接绳 初稿 提示词'),/修改画面/)
+  assert.doesNotMatch(await render('接绳 后稿 提示词'),/board-version/)
+  shot.versions[0].file_refs=[{purpose:'image',file_id:file(12)}]
+  shot.versions[1].file_refs=[{purpose:'image',file_id:file(13)}]
+  shot.selected_versions=[{purpose:'storyboard',version_key:'later'}]
+  const old=await render('接绳 初稿 提示词')
+  assert.match(old,/正在查看 · 未选用 · 初稿/)
+  assert.match(old,/本版提示词/)
+  assert.doesNotMatch(old,/修改画面/)
+  assert.match(await render('接绳'),/当前选用 · 后稿/)
+})

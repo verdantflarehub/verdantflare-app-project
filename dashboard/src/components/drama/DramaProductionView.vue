@@ -13,6 +13,8 @@ import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, ty
 import { dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotOrder from '../ShotOrder.vue'
 import ShotLook from './ShotLook.vue'
+import DramaDocument from './DramaDocument.vue'
+import { searchTerms, shotLocations } from '../../platform/drama-search'
 import { duplicateNames, defaultLookImpact, defaultLookVersion } from '../../platform/shot-looks'
 import DramaProse from './DramaProse.vue'
 import ProjectMedia from '../ProjectMedia.vue'
@@ -50,7 +52,7 @@ function filePath(fileId: string): string | undefined {
 }
 
 function previewOf(sh: DramaShot): ShotPreview {
-  return stagePreview(sh,props.q('view'),filePath)
+  return stagePreview(found.value?.get(sh) || sh,props.q('view'),filePath)
 }
 
 const searchDraft = ref(props.q('find'))
@@ -104,12 +106,39 @@ const recasts = computed(()=>{
   }
   return labels
 })
+const locationsByShot = computed(() => episode.value
+  ? shotLocations(episode.value,drama.value.episodes.indexOf(episode.value)) : new Map<DramaShot,string>())
+const terms = computed(() => searchTerms(props.q('find')))
+const promptFiles = computed(() => new Set(project.value.manifest.files.filter(f=>f.role==='prompt').map(f=>f.file_id)))
+const prompts = (v: DramaShot['versions'][number]) =>
+  (v.generation_record_file_ids || []).filter(id=>promptFiles.value.has(id))
+// Scope matches by version, so a query for an older draft shows that draft's
+// picture and records together. Selecting a search result never changes the shot.
+const found = computed(() => {
+  if (!terms.value.length) return
+  const matches = new Map<DramaShot,DramaShot>()
+  for (const sh of scopedShots.value) {
+    const row = board.value ? notes.value.get(sh) : undefined
+    const text = searchTerms([locationsByShot.value.get(sh), recasts.value.get(sh), row?.board?.value,
+      row?.camera?.value, human(sh.overview), shotSummary(sh.overview, drama.value)].join(' ')).join(' ')
+    const missing = terms.value.filter(term=>!text.includes(term))
+    if (!missing.length) {
+      matches.set(sh,sh)
+    } else if (board.value) {
+      const versions = sh.versions.filter(v=>{
+        if (v.purpose!=='storyboard' && v.purpose!=='keyframe') return false
+        const versionText = searchTerms([v.key,v.label,prompts(v).length?'提示词':''].join(' ')).join(' ')
+        return missing.every(term=>versionText.includes(term))
+      })
+      if (versions.length) matches.set(sh,{...sh,versions,image_file_id:null})
+    }
+  }
+  return matches
+})
 function shotMatches(sh: DramaShot) {
+  if (found.value && !found.value.has(sh)) return false
   const preview = previewOf(sh)
   const status = props.q('status') || 'all'
-  const row = board.value ? notes.value.get(sh) : undefined
-  const textMatch = matches(`${recasts.value.get(sh) || ''} ${row?.board?.value || ''} ${row?.camera?.value || ''} ${sh.key} ${sh.title} ${human(sh.overview)} ${shotSummary(sh.overview, drama.value)}`)
-  if (!textMatch) return false
   if (['boards','quality'].includes(props.q('view'))) {
     if(status==='ready')return preview.tier==='ready'
     if(status==='missing')return preview.tier==='missing'
@@ -134,7 +163,11 @@ const picked = computed(() => {
   const index = scene.shots.indexOf(shot)
   const neighbors = [scene.shots[index - 1], scene.shots[index + 1]]
   const versions = shot.versions.filter(v => v.purpose === 'storyboard' || v.purpose === 'keyframe')
-  return {scene, shot, neighbors, versions}
+  const preview = previewOf(shot)
+  // A version search may hide the standalone image. Never edit an unseen original.
+  const standalone = !fixedFrame(shot) && !preview.version &&
+    (!versions.length || (!!preview.fileId && preview.fileId === shot.image_file_id))
+  return {scene, shot, neighbors, versions, preview, standalone}
 })
 const writable=computed(()=>!project.value.production_phase && !!project.value.can_write && project.value.revision_id===project.value.head_revision_id && !!props.reader.content?.ai_short_drama)
 const multi=ref(false), preparing=ref(false), changingFrame=ref(false)
@@ -195,6 +228,7 @@ function sceneStats(s: DramaScene): string {
   const missing = s.shots.length - known.length
   const total = Number(known.reduce((sum, seconds) => sum + seconds, 0).toFixed(6))
   const timing = missing ? (known.length ? `已知 ${total} 秒 · ` : '') + `${missing} 镜时长未定` : `计划 ${total} 秒`
+  if (terms.value.length) return '找到 '+s.shots.filter(shotMatches).length+' 镜 · 本场共 '+s.shots.length+' 镜'
   const visualCount = s.shots.filter(sh => previewOf(sh).tier !== 'missing').length
   return `${s.shots.length} 镜 · ${timing} · ${visualCount}/${s.shots.length} 已有画面`
 }
@@ -326,7 +360,7 @@ function onGridKeydown(e: KeyboardEvent) {
           v-model="searchDraft"
           type="search"
           aria-label="搜索镜头"
-          placeholder="搜索镜号、机位或画面动作"
+          :placeholder="board ? '搜索镜号、镜名或提示词' : '搜索镜号、机位或画面动作'"
           @compositionstart="isImeComposing = true"
           @compositionend="onSearchCompositionEnd"
           @keydown="onSearchKeydown"
@@ -343,7 +377,7 @@ function onGridKeydown(e: KeyboardEvent) {
     <p v-else-if="board && q('shot') && !activeScene?.shots.some(sh => sh.key === q('shot'))" class="empty">当前修订没有这个镜头。
       <RouterLink :to="link({ shot: undefined })">返回整场分镜</RouterLink>
     </p>
-    <div v-else-if="visibleScenes.length" :class="{ storyboard: board, 'changing-frame': changingFrame }">
+    <div v-else-if="visibleScenes.length" :class="{ storyboard: board, 'changing-frame': changingFrame, 'one-result': terms.length && flatVisibleShotKeys.length===1 }">
     <div class="shot-wall" data-roving-grid="true" @keydown="onGridKeydown">
       <section v-for="s in visibleScenes" :key="s.key" class="scene-section">
         <header class="scene-group-head">
@@ -450,9 +484,9 @@ function onGridKeydown(e: KeyboardEvent) {
       </header>
       <template v-if="writable">
         <small v-if="picked.shot.image_file_id && work['frame/'+episode.key+'/'+picked.scene.key+'/'+picked.shot.key]?.adopted?.value===picked.shot.image_file_id">本镜分镜图已换，原片和剪辑保留。</small>
-        <button v-if="!fixedFrame(picked.shot) && !previewOf(picked.shot).version" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
-        <small v-else>本镜使用制作版本，请在分镜与关键帧版本中核对。</small>
-        <ShotPreparation v-if="changingFrame" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"
+        <button v-if="picked.standalone" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
+        <small v-else-if="!picked.preview.version">本镜分镜图不可用，请核对版本。</small>
+        <ShotPreparation v-if="changingFrame && picked.standalone" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"
           :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:picked.shot.image_file_id}" @saved="emit('saved')"/>
         <button v-for="g in groups" :key="g.key" class="btn" :disabled="!g.valid" @click="picks=g.list;multi=true;preparing=true">
           {{g.label}} · {{g.valid?'查看合拍要求':'镜序已变，请核对'}}
@@ -477,9 +511,14 @@ function onGridKeydown(e: KeyboardEvent) {
           <li v-for="seg in [...picked.shot.segments].sort((a,b)=>a.order-b.order)" :key="seg.key">{{ seg.label }}</li>
         </ol>
       </section>
+      <template v-if="picked.preview.version">
+        <p class="current-board">{{ picked.preview.selected ? '当前选用' : '正在查看 · 未选用' }} · {{ picked.preview.version.label }}</p>
+        <DramaDocument v-for="(id,i) in prompts(picked.preview.version)" :key="id" :reader="reader"
+          :file-id="id" :title="prompts(picked.preview.version).length>1 ? '本版提示词 '+(i+1) : '本版提示词'"/>
+      </template>
       <details v-if="picked.versions.length">
         <summary>分镜与关键帧版本 · {{ picked.versions.length }}</summary>
-        <RouterLink v-for="v in picked.versions" :key="v.key" class="board-version"
+        <RouterLink v-for="v in picked.versions" :key="v.key" class="board-version" :aria-current="picked.preview.version?.key===v.key ? 'true' : undefined"
           :to="link({episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,version:v.key})">
           {{ v.label }}{{ picked.shot.selected_versions.some(s=>s.version_key===v.key) ? ' · 已选用' : '' }}
         </RouterLink>
@@ -575,6 +614,8 @@ function onGridKeydown(e: KeyboardEvent) {
   .storyboard.changing-frame {grid-template-columns:minmax(0,1fr) clamp(370px,36%,580px)}
 }
 .storyboard .shot-wall-grid {grid-template-columns:repeat(3, minmax(0, 1fr));gap:12px}
+.storyboard.one-result .shot-card {grid-column:1 / -1}
+.storyboard.one-result .shot-stage {max-height:55vh}
 .pick-shot {width:100%;font:inherit;text-align:left;cursor:pointer;background:transparent;color:inherit;border:0}
 .pick-shot[aria-pressed=true] {color:var(--accent)}
 .board-notes select {max-width:100%;padding:6px;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:6px}
@@ -586,6 +627,7 @@ function onGridKeydown(e: KeyboardEvent) {
 .board-notes h2,.board-notes h3 {margin:0;font-size:16px}
 .board-notes h3 {font-size:14px}
 .board-notes header span {font-size:12px;color:var(--muted)}
+.current-board,.board-version[aria-current] {font-weight:600;overflow-wrap:anywhere}
 .board-version {display:block;padding:8px 0;color:var(--accent)}
 .board-notes summary {cursor:pointer}
 .joins {display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
