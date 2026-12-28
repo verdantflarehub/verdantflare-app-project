@@ -115,17 +115,17 @@ const edits = computed(() => {
             <RouterLink v-for="c in group.clips" :key="c.key" replace :aria-current="current===c?'true':undefined"
               :to="locate(group.episode.key,c.scene.key,c.shot.key)">
               <small>{{c.scene.title}} · {{c.keys.length>1 ? c.label : c.shot.key+' · '+c.label}}</small>
-              <strong>{{c.shot.title}}</strong>
+              <strong>{{c.title}}</strong>
             </RouterLink>
           </div>
           <div class="screen">
             <template v-if="current?.file && neighbours">
               <ShotPlayback :key="current.key" :reader="reader" :shots="neighbours" :file="current.file.file_id"
-                :label="current.shot.title+' · '+current.label" @denied="deny" @sequence="playing=$event" />
+                :label="current.title+' · '+current.label" @denied="deny" @sequence="playing=$event" />
               <div class="row">
                 <button class="btn primary" data-testid="download-edit-source" :disabled="playing||downloading"
-                  @click="downloadOriginal(reader,current.file.file_id)">{{downloading?'正在取回…':'下载本镜原件'}}</button>
-                <RouterLink v-if="!playing" :to="locate(group.episode.key,current.scene.key,current.shot.key,'quality')">回本镜核对</RouterLink>
+                  @click="downloadOriginal(reader,current.file.file_id)">{{downloading?'正在取回…':current.keys.length>1?'下载合拍原件':'下载本镜原件'}}</button>
+                <RouterLink v-if="!playing" :to="locate(group.episode.key,current.scene.key,current.shot.key,'quality')">{{current.keys.length>1?'核对合拍版':'回本镜核对'}}</RouterLink>
               </div>
             </template>
             <template v-else>

@@ -33,8 +33,11 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
       const shots = scene.shots.map(shot => {
         const key = [episode.key, scene.key, shot.key].join('/')
         const range=ranges.get(key)
-        if (range) return {key,scene,shot,keys:range.keys,label:range.label,issue:'',file:range.file}
-        if (reserved.has(key)) return {key,scene,shot,keys:[shot.key],label:'合拍',issue:'合拍范围或版本已变化，请回原镜核对',file:undefined}
+        if (range) {
+          const last=scene.shots.find(s=>s.key===range.keys.at(-1))
+          return {key,scene,shot,keys:range.keys,label:range.label,title:shot.title+' → '+last?.title,issue:'',file:range.file}
+        }
+        if (reserved.has(key)) return {key,scene,shot,keys:[shot.key],title:shot.title,label:'合拍',issue:'合拍范围或版本已变化，请回原镜核对',file:undefined}
         const selected = shot.selected_result_file_id
         const ids = adopted.get(key) ?? new Set<string>()
         if (selected) ids.add(selected)
@@ -54,7 +57,7 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
             ref.content_ref.artifact_id !== file.content_ref.artifact_id ||
             ref.content_ref.store_id !== file.content_ref.store_id)) ? '原件或版本不符' : ''
         const label = version?.label || (selected ? '第 ' + (shot.result_file_ids.indexOf(selected) + 1) + ' 条' : '岗位已采用')
-        return { key, scene, shot, keys:[shot.key], label, issue, file: !issue && file ? file : undefined }
+        return { key, scene, shot, keys:[shot.key], title:shot.title, label, issue, file: !issue && file ? file : undefined }
       }).filter(c=>c.shot.key===c.keys[0])
       return { scene, shots }
     })

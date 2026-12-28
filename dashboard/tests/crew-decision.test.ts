@@ -947,6 +947,7 @@ test('review a whole take from the last shot and restore the exact selected even
   const {mount,state,sent}=setup(t)
   const body=structuredClone(episodes)
   body[0].scenes[0].shots.unshift({key:'first',title:'起身'})
+  for (const sh of body[0].scenes[0].shots) Object.assign(sh,{result_file_ids:[],versions:[]})
   const combined={...row,target_kind:'shot_range',target_key:'first',shot_keys:['first','s']}
   const selected={...combined,phase:'selected',selected_event_id:row.candidate_event_id,selection_event_id:id(90),
     selected_file:row.candidate_file,candidate_file:undefined,candidate_event_id:undefined}
@@ -973,6 +974,7 @@ test('same-range replacement binds the previous decision and the range progress 
   const {mount,state,sent,view}=setup(t)
   const body=structuredClone(episodes)
   body[0].scenes[0].shots.unshift({key:'first',title:'起身'})
+  for (const sh of body[0].scenes[0].shots) Object.assign(sh,{result_file_ids:[],versions:[]})
   const combined={...row,target_kind:'shot_range',target_key:'first',shot_keys:['first','s']}
   const selected={...combined,task_id:id(92),phase:'selected',selected_event_id:id(93),selection_event_id:id(94),
     selected_file:row.candidate_file,candidate_file:undefined,candidate_event_id:undefined}

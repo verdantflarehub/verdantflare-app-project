@@ -11,6 +11,7 @@ const props = defineProps<{
   file: string
   label: string
   standalone?: boolean
+  originals?: ReviewShots['current'][]
 }>()
 const emit = defineEmits<{ denied: []; preview: [id: string]; sequence: [playing: boolean] }>()
 const player = ref<HTMLVideoElement>()
@@ -19,6 +20,7 @@ const index = ref(-1)
 const chosen = computed(() => props.shots.current.file?.file_id)
 const alternate = ref('')
 const clips = computed(() => {
+  if (props.originals) return props.originals.map(c=>({id:c.file?.file_id,name:'原分镜 '+c.key}))
   const { previous, current, next } = props.shots
   return [
     ...(previous ? [{ id: previous.file?.file_id, name: '前镜 ' + previous.key }] : []),
@@ -103,7 +105,7 @@ onBeforeUnmount(() => {
       <template v-if="!standalone && clips.length > 1">
         <small v-if="missing">{{ missing }} 缺少选用原片，暂不能连播。</small>
         <button v-else class="btn" type="button" data-testid="play-neighbours" @click="toggle">
-          {{ active ? '返回本镜' : '连播相邻镜头' }}
+          {{ originals ? (active ? '返回合拍版' : '连播原分镜') : active ? '返回本镜' : '连播相邻镜头' }}
         </button>
       </template>
     </div>

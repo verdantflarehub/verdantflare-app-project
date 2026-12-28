@@ -95,3 +95,21 @@ test('a denied neighbour never falls through to the following clip', async t => 
   assert.doesNotMatch(view.html(),/blob:d/)
   assert.deepEqual(calls,['d','c'])
 })
+
+test('compare a range in story order and return to the combined take without changing the selection',async t=>{
+  const media:string[]=[]
+  const reader={media:async(id:string)=>{media.push(id);return 'blob:'+id}}
+  const originals=[shots.previous,shots.current,shots.next]
+  const range={reader,file:'d',label:'合拍版',shots:{current:{key:'3–1',file:undefined}}}
+  const panel=await renderer().mount('components/ShotPlayback.vue',{...range,originals})
+  t.after(panel.unmount)
+  assert.match(panel.html(),/连播原分镜/)
+  await panel.click('play-neighbours')
+  assert.match(panel.html(),/原分镜 3/)
+  await panel.click('play-neighbours')
+  assert.deepEqual(media,['d','c','d'])
+  const missing=await renderer().mount('components/ShotPlayback.vue',{...range,originals:[shots.previous,{key:'2'},shots.next]})
+  t.after(missing.unmount)
+  assert.match(missing.html(),/原分镜 2 缺少选用原片/)
+  assert.doesNotMatch(missing.html(),/连播原分镜/)
+})

@@ -4,6 +4,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {firstFrameRequest,inspectFrame,frameIdentity, savedShotWork, readShotRun, shotFrames, shotIntent, shotAt} from '../../platform/shot-work'
 import {manuscriptText} from '../../platform/manuscript'
 import ProjectMedia from '../ProjectMedia.vue'
+import ShotPlayback from '../ShotPlayback.vue'
+import { editingSources } from '../../platform/drama-editing'
+import { workbench, type ReviewShots } from '../../platform/workbench'
 import ShotComparison from './ShotComparison.vue'
 import { reviewScope, newDecision, restoreDecision, candidateKey, type Decision } from '../../platform/crew-decision'
 import { accessStatus } from '../../platform/client'
@@ -85,6 +88,10 @@ function rejectProposal(){
 }
 let alive = true
 const reviews=ref<ReturnType<typeof reviewForShot>>([])
+const originalClips=ref(new Map<string,ReviewShots['current']>())
+function originalsFor(row:WorkItem) {
+  return (row.shot_keys??[]).map(key=>originalClips.value.get(key)??{key,file:undefined})
+}
 const activeRanges=ref<WorkItem[]>([])
 const adopted=ref<ReturnType<typeof reviewForShot>>([])
 const feedback=ref<Record<string,string>>({})
@@ -395,6 +402,20 @@ async function loadReviews(preserveMessage=false) {
       r.episode_key===target.episode && r.scene_key===target.scene && r.selection_event_id && r.selected_event_id)
     const next=reviewForShot(body.episodes, rows, target, project.manifest.files,project.revision_id)
     adopted.value=reviewForShot(body.episodes,rows,target,project.manifest.files,project.revision_id,true)
+    const originals=new Map<string,ReviewShots['current']>()
+    if ([...next,...adopted.value].some(item=>item.row.target_kind==='shot_range')) {
+      const ep=body.episodes.filter(e=>e.key===target.episode)
+      const singles=rows.filter(r=>r.target_kind==='shot')
+      const group=editingSources(ep,project.manifest.files,singles,project.revision_id)[0]
+      const board=workbench(project)
+      for (const clip of group?.scenes.find(s=>s.scene.key===target.scene)?.shots??[]) {
+        const key=clip.shot.key, manual=board['shot/'+clip.key]?.selected
+        const file=manual ? project.manifest.files.find(f=>manual.human && f.file_id===manual.value &&
+          f.content_ref.version_id===manual.file_version && /[.](mp4|mov|webm)$/i.test(f.path)) : clip.file
+        originals.set(key,{key,file})
+      }
+    }
+    originalClips.value=originals
     reviews.value=next
     feedback.value=Object.fromEntries(next.map(({row})=>[candidateKey(row),readDraft(feedbackKey(row))||'']))
     const raw=readDraft(key)
@@ -635,7 +656,8 @@ async function openChoice(at:number, direct=false){
   dialog.value?.focus?.({preventScroll:true})
   dialog.value?.scrollIntoView?.({block:'nearest'})
 }
-defineExpose({openDocument,openNewLook,stale})
+const combinedSelected=computed(()=>adopted.value.some(item=>item.row.target_kind==='shot_range'))
+defineExpose({openDocument,openNewLook,stale,combinedSelected})
 async function preview() {
   if(!active() || !choice.value || !(manual.value?manualText.value:input.value).trim() || busy.value || pending.value)return
   if(intent.value==='frame'){showFrame();return}
@@ -753,14 +775,16 @@ onBeforeUnmount(() => {
     <button type="button" class="btn" data-testid="restore-shots" :disabled="reviewLocked || !!decision"
       @click="reviewAction(() => decide(row,'restore_shots'))">恢复分镜选用</button>
   </section>
-  <section v-for="{row,file,kind} in adopted" :key="row.selected_event_id" class="shot-review">
+  <section v-for="{row,file,kind} in adopted" :key="row.selected_event_id" class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}">
     <h3>{{rangeLabel(row) || '已采用作品'}} · {{row.brief}}</h3>
-    <template v-if="row.target_kind==='shot_range'">
+    <ShotPlayback v-if="row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
+      :file="file.file_id" :originals="originalsFor(row)" label="已选用合拍版" @denied="mediaDenied"/>
+    <div v-if="row.target_kind==='shot_range'" class="review-actions">
       <p>已选用整段，剪辑只放一次。{{row.inputs_changed?'分镜已修改，当前仍保留原合拍版。':''}}</p>
       <button type="button" class="btn" data-testid="restore-shots" :disabled="reviewLocked || !!decision"
         @click="reviewAction(() => decide(row,'restore_shots'))">恢复分镜选用</button>
-    </template>
-    <ProjectMedia @denied="mediaDenied" :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头已采用作品" contain/>
+    </div>
+    <ProjectMedia v-else @denied="mediaDenied" :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头已采用作品" contain/>
     <button v-if="kind==='image' && videoKey(row)" type="button" class="btn" data-testid="use-first-frame"
       :disabled="busy || loading || pending || failed || verifying || outdated" @click="useFirstFrame(row)">用作视频首帧</button>
   </section>
@@ -773,9 +797,11 @@ onBeforeUnmount(() => {
       <button class="btn" data-testid="retry-decision" :disabled="reviewLocked" @click="reviewAction(submitDecision)">重试原决定</button>
     </div>
   </section>
-  <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review" :aria-label="'待审 · '+row.brief">
+  <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}" :aria-label="'待审 · '+row.brief">
     <h3>待审作品 · {{rangeLabel(row) ? rangeLabel(row)+' · '+row.brief : row.brief}}</h3>
-    <ShotComparison v-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
+    <ShotPlayback v-if="row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
+      :file="file.file_id" :originals="originalsFor(row)" label="合拍版" @denied="mediaDenied"/>
+    <ShotComparison v-else-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
       @denied="mediaDenied"/>
     <ProjectMedia @denied="mediaDenied" v-else :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
     <div class="review-actions">
@@ -895,6 +921,10 @@ onBeforeUnmount(() => {
 .write-modes button[aria-pressed=true] {color:var(--ink);background:var(--shell-panel);box-shadow:0 1px 3px #0001}
 .availability {font-size:13px;line-height:1.6;color:var(--muted)}
 .shot-review { max-width:660px; margin:0 auto 18px }
+.shot-review.range-review { max-width:none; display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,25%); gap:14px 22px; align-items:start }
+.range-review h3 { grid-column:1/-1; margin:0; overflow-wrap:anywhere }
+.range-review .review-actions { margin:0; padding:16px; background:var(--panel); border:1px solid var(--line); border-radius:12px }
+@media(max-width:850px){.shot-review.range-review{grid-template-columns:minmax(0,1fr)}}
 .review-actions { display:grid; gap:10px; margin-top:12px; border-bottom:1px solid var(--line); padding-bottom:12px; overflow-wrap:anywhere }
 .edit-trigger { display:flex; justify-content:flex-end; margin-bottom:10px }
 .drama-dialog { position:sticky; top:12px; float:right; width:min(350px,34%); margin:0 0 18px 22px; padding:18px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:14px; display:grid; gap:16px; max-height:calc(100vh - 80px); overflow:auto; overflow-wrap:anywhere }

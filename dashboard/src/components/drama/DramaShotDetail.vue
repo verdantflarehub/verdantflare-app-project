@@ -25,6 +25,7 @@ import DramaVersions from './DramaVersions.vue'
 import DramaTips from './DramaTips.vue'
 
 const props = defineProps<{
+  combinedSelected?: boolean
   reader: ProjectReader
   q: (key: string) => string
   link: (change: Record<string, string | undefined>) => RouteLocationRaw
@@ -59,7 +60,7 @@ const results = computed(() => {
     .map(v => [v.file_refs.find(f => f.purpose === 'video')?.file_id, v.label]))
   const files = shot.value.result_file_ids.filter(id => mediaKind(paths.get(id) || '') === 'video')
     .map((id, i) => ({ id, label: (names.get(id) || '第 ' + (i + 1) + ' 条') +
-      (id === shots.current.file?.file_id ? ' · 已选用' : '') }))
+      (id === shots.current.file?.file_id ? (props.combinedSelected ? ' · 原分镜' : ' · 已选用') : '') }))
   const selected = files.find(f => f.id === take.value) || files.find(f => f.id === shots.current.file?.file_id) ||
     files.find(f => f.id === preview.value?.fileId) || files[0]
   if (selected) return { files, shots, selected }
@@ -146,7 +147,7 @@ function usageMaterial(u: DramaUsage) {
       <div class="stack">
         <ShotChanges :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section v-if="results" class="panel">
-          <h2>{{ results.selected.id === results.shots.current.file?.file_id ? '整镜已选用' : '本镜审片' }}</h2>
+          <h2>{{ results.selected.id === results.shots.current.file?.file_id ? (combinedSelected ? '原分镜 · 恢复后使用' : '整镜已选用') : '本镜审片' }}</h2>
           <label v-if="results.files.length > 1">对照条次
             <select data-testid="review-take" :value="results.selected.id"
               @change="take = ($event.target as HTMLSelectElement).value">

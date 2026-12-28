@@ -271,6 +271,7 @@ const objectTitle = computed(() => dramaParam('file') ? fileTitle.value
   : dramaParam('lighting') ? '环境与灯光' : dramaParam('package') ? '交付包'
   : dramaParam('setup') ? dramaSetup.value?.label || '戏份布景详情'
   : dramaParam('material') ? dramaMaterial.value?.name || '资料详情'
+  : dramaParam('view')==='editing' ? '剪辑'
   : dramaParam('shot') ? dramaShot.value?.versions.find(v => v.key === dramaParam('version'))?.label || dramaShot.value?.title || '镜头详情'
   : dramaParam('deliverable') ? dramaDeliverable.value?.title || '成果详情'
   : dramaParam('continuity') ? continuityTitle.value
@@ -281,6 +282,7 @@ const dramaSubtitle = computed(() => {
   if(deskPage.value&&!drama.value.episodes.length)return ''
   if (dramaSetup.value) return ['戏份布景', dramaMaterial.value?.name, dramaState.value?.name].filter(Boolean).join(' · ')
   if (dramaMaterial.value) return [dramaKindName.value, dramaState.value?.name, dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
+  if (dramaParam('view')==='editing') return [dramaEpisode.value?.title,dramaScene.value?.title].filter(Boolean).join(' · ')
   if (dramaShot.value) return [dramaEpisode.value?.title, dramaScene.value?.title, dramaShot.value.duration_seconds != null ? `${dramaShot.value.duration_seconds} 秒` : '', dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
   if (dramaDeliverable.value) return [dramaDeliverable.value.versions.find(v => v.key === dramaDeliverable.value?.selected_version_key)?.label || '当前选用未整理', dramaDeliverable.value.delivery_record_file_ids.length ? '有交付记录' : '尚未登记实际交付回执', dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
   const scenes = drama.value.episodes.reduce((n, e) => n + e.scenes.length, 0)
