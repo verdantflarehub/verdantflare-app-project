@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch, type ComputedRef } from 'vue'
 import { dramaHref,type DramaView } from '../../platform/drama-route'
 import DramaIcon from './DramaIcon.vue'
 const props=defineProps<{location:DramaView;focus?:string}>()
@@ -35,6 +35,32 @@ const groups:Record<string,string[][]>={
 }
 const current=computed(()=>props.location.tab==='script'&&props.location.kind==='character'?'bio':
   props.location.tab==='production'||takeTask.value?stage.value:props.location.tab)
+
+// Scroll only the menu, never the document or the shot player.
+function followCurrent(selection: ComputedRef<string | undefined>) {
+  const menu = ref<HTMLElement>()
+  watch([menu, selection], ([row], _, cleanup) => {
+    if (!row) return
+    const reveal = () => {
+      const item = row.querySelector('a[aria-current="step"], a[aria-current="page"]')
+      if (!item || row.scrollWidth <= row.clientWidth) return
+      const { left, right } = item.getBoundingClientRect()
+      const bounds = row.getBoundingClientRect()
+      if (left < bounds.left || right > bounds.right) {
+        row.scrollLeft += (left + right - bounds.left - bounds.right) / 2
+      }
+    }
+    reveal()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(row)
+    cleanup(() => observer.disconnect())
+  }, { flush: 'post' })
+  return menu
+}
+const stageMenu = followCurrent(stage)
+const sectionMenu = followCurrent(current)
+
 function path(key:string,tab=key) {
   const view:DramaView={projectId:props.location.projectId,tab,query:{}}
   if (key==='bio') { view.tab='script';view.kind='character' }
@@ -52,13 +78,13 @@ function path(key:string,tab=key) {
 }
 </script>
 <template>
-  <nav class="stages" aria-label="影视剧制作阶段">
+  <nav ref="stageMenu" class="stages" aria-label="影视剧制作阶段">
     <RouterLink v-for="[key,name,icon,tab] in stages" :key="key" :to="path(key,tab)"
         :aria-current="stage===key?'step':undefined">
       <DramaIcon :kind="icon"/>{{name}}
     </RouterLink>
   </nav>
-  <nav v-if="groups[stage]" class="sections" aria-label="阶段内容">
+  <nav v-if="groups[stage]" ref="sectionMenu" class="sections" aria-label="阶段内容">
     <RouterLink v-for="[id,label] in groups[stage]" :key="id" :to="path(id)"
         :aria-current="current===id?'page':undefined">{{label}}</RouterLink>
   </nav>
