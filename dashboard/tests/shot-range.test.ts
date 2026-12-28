@@ -2,7 +2,8 @@ import { orderedEdit, editHash } from '../src/platform/project-edit.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { rangeChanges, fixedFrame, shotRange, throughShot } from '../src/platform/shot-range.ts'
-import { orderWorkbench,workObjects,previewSelectable,previewInputsFor } from '../src/platform/workbench.ts'
+import { frameRegion, readFrameRegion } from '../src/platform/frame-region.ts'
+import { mediaKind,orderWorkbench,workObjects,previewSelectable,previewInputsFor } from '../src/platform/workbench.ts'
 import { renderer } from './vue-render.ts'
 const id=(n:number)=>'01900000-0000-7000-8000-'+String(n).padStart(12,'0')
 const choose=(...keys:string[])=>keys.map(shot=>({scene:'s',shot}))
@@ -138,6 +139,47 @@ test('models must accept the original and the guide together and show which oper
     }else{
       assert.ok(view.html().includes(expect))
       assert.equal(view.html().includes('其他部分也可能变化'),expect==='参考生成')
+    }
+  }
+})
+
+test('dragging in either direction uses source pixels and never selects the whole image',()=>{
+  const a={x:.125,y:.25}, b={x:.375,y:.75}
+  const r={width:960,height:540,x:120,y:135,w:240,h:270}
+  assert.deepEqual(frameRegion(960,540,a,b),r)
+  assert.deepEqual(frameRegion(960,540,b,a),r)
+  assert.deepEqual(readFrameRegion(JSON.stringify(r)),r)
+  assert.deepEqual(frameRegion(960,540,b,{x:-1,y:1.2}),{...r,x:0,y:405,w:360,h:135})
+  assert.equal(frameRegion(960,540,a,a),undefined)
+  assert.equal(frameRegion(960,540,{x:0,y:0},{x:1,y:1}),undefined)
+  assert.equal(frameRegion(10000,10000,b,a),undefined)
+  for(const bad of [{x:-1},{w:900},{h:0},{x:undefined},{y:2.5}])
+    assert.equal(readFrameRegion(JSON.stringify({...r,...bad})),undefined)
+  assert.equal(mediaKind('workbench/mask/selection.png'),'file')
+})
+
+test('a selected region requires a supporting model, a valid box and a separate guide',async t=>{
+  const {project}=fixture()
+  project.manifest.files.push({file_id:id(3),path:'original.png',content_ref:{version_id:id(4)}})
+  for(const [inpaint,selectionValid,guide] of [[false,true,true],[true,false,true],[true,true,false],[true,true,true]]){
+    const ui=renderer({capability:async()=>[{
+      label:'分镜测试',path:'sample',model:'sample',mode:'generate',personalBlockers:[],
+      edit:{max:2},maxImages:2,inpaint,aspectRatios:['16:9'],resolutions:[],qualityProfiles:[]
+    }]})
+    const fields={prompt:{value:'只改灯罩'},reference:{value:id(3),file_version:id(4)},
+      region:{value:'{"width":960,"height":540,"x":120,"y":135,"w":240,"h":270}'},guide:{value:guide?id(5):''}}
+    const view=await ui.mount('components/WorkbenchGeneration.vue',{project,medium:'image',object:'frame/e/s/b',
+      fields,disabled:false,selecting:true,selectionValid})
+    t.after(()=>view.unmount())
+    assert.doesNotMatch(view.html(),/原图编辑|参考生成/)
+    const button=view.html().match(/<button[^>]*data-testid="generate"[^>]*>/)
+    if(!inpaint){
+      assert.match(view.html(),/选区已保留/)
+      assert.equal(button,null)
+    }else{
+      assert.match(view.html(),/局部重绘/)
+      assert.ok(button)
+      assert.equal(button[0].includes('disabled'),!selectionValid||!guide)
     }
   }
 })

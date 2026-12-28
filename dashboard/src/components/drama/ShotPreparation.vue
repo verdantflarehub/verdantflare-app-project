@@ -8,6 +8,7 @@ import {rangeChanges,type shotRange} from '../../platform/shot-range'
 import type {LookTarget} from '../../platform/shot-looks'
 import {previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
 import WorkbenchGeneration from '../WorkbenchGeneration.vue'
+import FrameRegion from './FrameRegion.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 
 // Keyed by revision and shot coordinates. A pending write is always checked by
@@ -32,17 +33,27 @@ const canGenerate=computed(()=>original.value && /[.](png|jpe?g|webp)$/i.test(or
 const prompt=ref(row.value.prompt?.value || '')
 const generating=ref(false), uploading=ref(false)
 const guide=ref(row.value.guide?.value===frame?.original ? '' : row.value.guide?.value || '')
+const region=ref(row.value.reference?.value===frame?.original ? row.value.region?.value||'' : '')
+const selecting=ref(!!region.value),validRegion=ref(false),inpaint=ref(false)
+const canSelect=computed(()=>inpaint.value && original.value && /[.](png|jpe?g)$/i.test(original.value.path))
+function toggleRegion(){
+  selecting.value=!selecting.value
+  region.value=''
+  validRegion.value=false
+}
 const picker=ref<HTMLInputElement>()
 const transfer=ref<SavedUpload>()
 let uploader:ReturnType<typeof deliveryUploader>|undefined
 const preview=computed(()=>({
   ...row.value,
+  region:{value:region.value,version:row.value.region?.version||'',human:true},
   guide:{value:guide.value,version:row.value.guide?.version||'',human:true},
   prompt:{value:prompt.value,version:row.value.prompt?.version||'',human:true},
   reference:{value:frame?.original||'',file_version:original.value?.content_ref.version_id,
     version:row.value.reference?.version||'',human:true}
 }))
-const changed=computed(()=>(row.value.guide?.value||'')!==guide.value || row.value.prompt?.value!==prompt.value || row.value.source?.value!==docVersion.value ||
+const changed=computed(()=>(selecting.value && !region.value) || (row.value.region?.value||'')!==region.value ||
+  (row.value.guide?.value||'')!==guide.value || row.value.prompt?.value!==prompt.value || row.value.source?.value!==docVersion.value ||
   row.value.reference?.value!==frame?.original || row.value.reference?.file_version!==original.value?.content_ref.version_id)
 const images=computed(()=>files.value.filter(f=>mediaKind(f.path)==='image' && f.file_id!==frame?.original &&
   !f.path.startsWith('workbench/candidate/')))
@@ -139,8 +150,10 @@ async function upload(event?:Event){
   }
 }
 async function prepare(){
+  if(selecting.value && (!canSelect.value || !validRegion.value || !guide.value || !region.value))return false
   if(!canGenerate.value || !docVersion.value || !frame?.original || !prompt.value.trim())return false
-  const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original,...(guide.value || row.value.guide ? {guide:guide.value} : {})}
+  const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original,...(guide.value || row.value.guide ? {guide:guide.value} : {}),
+    ...(region.value || row.value.region ? {region:region.value} : {})}
   return persist({workbench:Object.entries(inputs).map(([field,value])=>({
     object:key,field,value,action:'edit',base:row.value[field]?.version,
   }))})
@@ -248,15 +261,20 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
 <template>
   <div class="prepare">
     <div v-if="frame && canGenerate && !blocked" :hidden="pending && !busy">
-      <label>仅改 {{frame.shot}} · 修改要求
-        <textarea v-model="prompt" data-testid="frame-prompt" rows="3" placeholder="例如，把风灯移到画面右侧" :disabled="busy || uploading || generating || pending"/>
-      </label>
+      <FrameRegion :key="original?.content_ref.version_id" v-if="selecting && frame.original" :reader="reader" :file="frame.original" :value="region"
+        :disabled="busy || uploading || pending || generating" @change="region=$event" @valid="validRegion=$event"/>
+      <div class="region-head">
+        <label for="frame-requirement">仅改 {{frame.shot}} · 修改要求</label>
+        <button v-if="canSelect || selecting" class="btn" data-testid="toggle-region" :disabled="busy || uploading || pending || generating" @click="toggleRegion">{{selecting?'清除圈选':'圈选范围'}}</button>
+      </div>
+        <textarea id="frame-requirement" v-model="prompt" data-testid="frame-prompt" rows="3" placeholder="例如，把风灯移到画面右侧" :disabled="busy || uploading || generating || pending"/>
       <div v-if="guide" class="guide">
         <ProjectMedia :key="guide" :reader="reader" :file-id="guide" kind="image" label="本次参考图" thumbnail contain/>
         <small>参考图 · 保留本镜原图</small>
         <button type="button" class="btn" data-testid="remove-guide" :disabled="busy || uploading || generating || pending" @click="setGuide('')">移除参考</button>
       </div>
       <WorkbenchGeneration :project="project" :object="key" medium="image" :fields="preview"
+        :selecting="selecting" :selection-valid="validRegion && !!canSelect" @inpaint="inpaint=$event"
         :disabled="busy || uploading || pending" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
     </div>
     <template v-if="!pending">
@@ -301,6 +319,7 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
 </template>
 <style scoped>
 .prepare {display:grid;gap:10px;min-width:0}
+.region-head {display:flex;align-items:center;justify-content:space-between;gap:6px}
 .actions {display:flex;gap:8px}
 .actions button {flex:1}
 .sources small {overflow-wrap:anywhere}

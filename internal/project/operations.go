@@ -249,6 +249,7 @@ type WorldReceipt struct {
 	Result  *WorldResult `json:"result,omitempty"`
 }
 type preparePlan struct {
+	FrameMask       *frameMaskPlan          `json:"frame_mask,omitempty"`
 	Splice          *splicePlan             `json:"splice,omitempty"`
 	ScoreProject    string                  `json:"score_project,omitempty"`
 	MVAudio         *mvAudioChange          `json:"mv_audio,omitempty"`

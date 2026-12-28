@@ -389,6 +389,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
   return [...items.values()]
 }
 export function mediaKind(path: string) {
+  if (path.startsWith('workbench/mask/')) return 'file'
   return /\.(png|jpe?g|webp|gif|avif)$/i.test(path)
     ? 'image'
     : /\.(wav|mp3|m4a|flac|ogg)$/i.test(path)

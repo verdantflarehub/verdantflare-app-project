@@ -530,6 +530,12 @@ func (s *Service) resume(ctx context.Context, p Principal, id, commit string) (R
 		}
 		return Result{}, e
 	}
+	if e = s.executeFrameMask(ctx, p, &c); e != nil {
+		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
+			return s.terminal(ctx, p, c, "failed", e)
+		}
+		return Result{}, e
+	}
 	if e = s.executeExport(ctx, p, &c); e != nil {
 		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrNotFound) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrTooLarge) {
 			return s.terminal(ctx, p, c, "failed", e)

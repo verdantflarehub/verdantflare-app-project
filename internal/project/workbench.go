@@ -158,7 +158,7 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 	for object, row := range data {
 		keys := []string{"reference", "selected", "candidate"}
 		if frameObject(object) {
-			keys = append(keys, "adopted", "upload", "guide")
+			keys = append(keys, "adopted", "upload", "guide", "mask")
 		}
 		for _, key := range keys {
 			current := row[key]

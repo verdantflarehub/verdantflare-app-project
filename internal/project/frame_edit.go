@@ -50,21 +50,20 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 		}
 		return prepareWorkbench(true)(m, r)
 	}
-	// All four fields are saved together when adding, changing or removing
-	// a guide. Older clients can still submit three fields without a guide.
-	hasGuide := false
-	if len(ops) != 3 && len(ops) != 4 {
-		return preparePlan{}, ErrInvalid
-	}
+	// A new instruction must explicitly keep or clear an existing region.
+	fields := map[string]bool{}
 	for _, op := range ops {
-		if op.Field == "guide" {
-			hasGuide = true
+		if op.Object != object || op.Action != "edit" {
+			return preparePlan{}, ErrInvalid
 		}
-		if op.Object != object || op.Action != "edit" || (op.Field != "prompt" && op.Field != "reference" && op.Field != "source" && op.Field != "guide") {
+		switch op.Field {
+		case "source", "prompt", "reference", "guide", "region":
+			fields[op.Field] = true
+		default:
 			return preparePlan{}, ErrInvalid
 		}
 	}
-	if hasGuide != (len(ops) == 4) {
+	if !fields["prompt"] || !fields["reference"] || !fields["source"] {
 		return preparePlan{}, ErrInvalid
 	}
 	plan, err := prepareWorkbench(true)(m, r)
@@ -77,7 +76,7 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 	}
 	row := w[object]
 	if guide := row["guide"]; guide.Value != "" {
-		if !hasGuide || guide.FileVersion == row["reference"].FileVersion || !frameGuide(m, guide) {
+		if !fields["guide"] || guide.FileVersion == row["reference"].FileVersion || !frameGuide(m, guide) {
 			return preparePlan{}, ErrConflict
 		}
 	}
@@ -93,13 +92,25 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 	if !editableFrame(shot) || !ValidID(row["reference"].Value) || shot["image_file_id"] != row["reference"].Value {
 		return preparePlan{}, ErrConflict
 	}
-	return plan, nil
+	if region := row["region"].Value; region != "" {
+		if !fields["region"] || row["guide"].Value == "" {
+			return preparePlan{}, ErrInvalid
+		}
+		if _, err := parseFrameRegion(region); err != nil {
+			return preparePlan{}, err
+		}
+		plan.FrameMask = &frameMaskPlan{Object: object, File: newID()}
+	} else if fields["region"] {
+		delete(row, "mask")
+		plan.Manifest.Extensions[workbenchKey], err = json.Marshal(w)
+	}
+	return plan, err
 }
 
 func frameGuide(m Manifest, guide workField) bool {
 	for _, f := range m.Files {
 		if f.ID == guide.Value && f.Content.VersionID == guide.FileVersion {
-			return guideImage.MatchString(f.Path) && !strings.HasPrefix(f.Path, "workbench/candidate/")
+			return guideImage.MatchString(f.Path) && !strings.HasPrefix(f.Path, "workbench/candidate/") && !strings.HasPrefix(f.Path, "workbench/mask/")
 		}
 	}
 	return false
@@ -153,7 +164,7 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 	row := w[op.Object]
 	found := false
 	for _, f := range m.Files {
-		if f.ID == op.File && f.Content.VersionID == op.Version && frameImage.MatchString(f.Path) {
+		if f.ID == op.File && f.Content.VersionID == op.Version && frameImage.MatchString(f.Path) && !strings.HasPrefix(f.Path, "workbench/mask/") {
 			found = true
 			break
 		}
@@ -219,6 +230,20 @@ func protectFrameEdits(before, after contentObject, old Manifest) error {
 	w, err := readWorkbench(old)
 	if err != nil {
 		return err
+	}
+	// Masks are internal editing data, including after clearing a selection.
+	masks := map[string]bool{}
+	for _, f := range old.Files {
+		if strings.HasPrefix(f.Path, "workbench/mask/") {
+			masks[f.ID] = true
+		}
+	}
+	if len(masks) > 0 {
+		for _, owner := range dramaOwners(after) {
+			if masks[str(owner["image_file_id"])] {
+				return ErrForbidden
+			}
+		}
 	}
 	for key, row := range w {
 		if !frameObject(key) {
