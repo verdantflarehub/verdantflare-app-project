@@ -133,12 +133,10 @@ func TestCrewRangeMCP(t *testing.T) {
 		ref := ContentRef{newID(), newID(), newID()}
 		data := synthetic(color)
 		mem.bytes[ref] = data
-		mem.versions[ref] = ContentVersion{SchemaVersion: 2, ContentRef: ref, MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: run}}
+		mem.versions[ref] = ContentVersion{SchemaVersion: 2, ContentRef: ref, CreatedAt: time.Now().UTC(), MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: run}}
 		up := []FileUpdate{{Path: "takes/" + run + ".mp4", Role: "output", Content: &ref}}
 		if single {
 			v := mem.versions[ref]
-			v.CreatedAt = time.Now().UTC()
-			mem.versions[ref] = v
 			up[0] = FileUpdate{Path: up[0].Path, Role: "video", MediaID: "vfa1_" + v.VersionID, SHA256: v.SHA256}
 		}
 		result, err := s.Commit(ctx, p, CommitRequest{ProjectID: pid, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{UpsertFiles: &up}})
@@ -209,12 +207,72 @@ func TestCrewRangeMCP(t *testing.T) {
 		r.Submission = &CrewSubmission{Kind: "candidate", Service: "video", Run: registered, File: &file, Inputs: inputs}
 		expect(worker, r, ErrConflict)
 	})
+	t.Run("run_ownership", func(t *testing.T) {
+		combined, single := dispatch("A", "B"), dispatch("C", "")
+		send(worker, combined)
+		send(worker, single)
+		submit := func(r CrewRequest, x CrewSubmission) CrewRequest {
+			r.Action, r.Event, r.Submission = "submit", newID(), &x
+			return r
+		}
+		reject := func(actor Principal, r CrewRequest, why string) {
+			t.Helper()
+			actor.RequestID = newID()
+			if status, err := wire.call(actor, "project.crew_task", r, true, nil); status != 409 {
+				t.Errorf("%s: status %d, %v", why, status, err)
+			}
+		}
+		run := CrewSubmission{Kind: "run", Run: newID(), Service: "video", Timeout: 300}
+		send(worker, submit(combined, run))
+		send(worker, submit(single, run))
+		file, _ := archive(run.Run, "black", false)
+		x := CrewSubmission{Kind: "candidate", Service: "video", Run: run.Run, Inputs: inputs, File: &file}
+		reject(worker, submit(combined, x), "two registrations before output: range")
+		reject(worker, submit(single, x), "two registrations before output: shot")
+
+		// Both jobs predate the file. Only the range registered this run in time.
+		run.Run = newID()
+		send(worker, submit(combined, run))
+		output, ref := archive(run.Run, "white", false)
+		send(worker, submit(single, run))
+		x.Run, x.File = run.Run, &output
+		reject(worker, submit(single, x), "late registration claimed another take")
+		// Use a distinct output so candidate deduplication cannot hide a bad recovery.
+		other := CrewSubmission{Kind: "run", Run: newID(), Service: "video", Timeout: 300}
+		send(worker, submit(combined, other))
+		late, _ := archive(other.Run, "gray", false)
+		send(worker, submit(single, other))
+		send(p, CrewRequest{ProjectID: pid, TaskID: single.TaskID, Generation: single.Generation, Action: "cancel", Event: newID()})
+		reject(collector, CrewRequest{ProjectID: pid, TaskID: single.TaskID, Generation: single.Generation, Action: "recover", Event: newID(),
+			Submission: &CrewSubmission{Kind: "result", Service: "video", Run: other.Run, File: &late}}, "late registration recovered another take")
+		good := submit(combined, x)
+		candidate := send(worker, good).Event
+		send(worker, submit(combined, CrewSubmission{Kind: "qc", Candidate: candidate, Verdict: "pass", Note: "连续"}))
+		pick := CrewRequest{ProjectID: pid, TaskID: combined.TaskID, Generation: combined.Generation, Action: "select", ExpectedRevision: head, Event: newID(),
+			Submission: &CrewSubmission{Kind: "selection", Candidate: candidate}}
+		// A previous QC cannot replace source verification at selection time.
+		original := mem.versions[ref]
+		wrong := original
+		wrong.CreatedAt = time.Unix(1, 0)
+		mem.versions[ref] = wrong
+		expect(human, pick, ErrConflict)
+		mem.versions[ref] = original
+		expect(human, pick, nil)
+		if send(worker, good).Event != candidate || list(combined.TaskID).SelectionEvent != pick.Event {
+			t.Fatal("original take lost after late registration")
+		}
+		expect(human, CrewRequest{ProjectID: pid, TaskID: combined.TaskID, Generation: combined.Generation, Action: "restore_shots", ExpectedRevision: head, Event: newID(),
+			Submission: &CrewSubmission{Kind: "restore", Candidate: candidate, Previous: pick.Event}}, nil)
+	})
 	t.Run("recover_after_new_selection", func(t *testing.T) {
 		old := dispatch("C", "")
 		send(worker, old)
 		original := newID()
 		old.Action, old.Event = "submit", newID()
 		old.Submission = &CrewSubmission{Kind: "run", Service: "video", Run: original, Timeout: 300}
+		send(worker, old)
+		another := CrewSubmission{Kind: "run", Service: "video", Run: newID(), Timeout: 300}
+		old.Event, old.Submission = newID(), &another
 		send(worker, old)
 		// The same task now belongs to another target. The late file must
 		// only appear on the original generation, even after a lost reply.
@@ -225,6 +283,13 @@ func TestCrewRangeMCP(t *testing.T) {
 				Revision: head, Kind: "crew", Brief: "合拍", Inputs: inputs, Human: true, Budget: 600}}
 		r := CrewRequest{ProjectID: pid, TaskID: old.TaskID, Generation: send(p, next).Generation, Event: newID(), Action: "claim", LeaseToken: lease}
 		send(worker, r)
+		// Same task ID, different generation. The current range cannot
+		// claim the previous single shot even if it registers the run too.
+		previous, _ := archive(another.Run, "navy", true)
+		r.Action, r.Event, r.Submission = "submit", newID(), &another
+		send(worker, r)
+		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "candidate", Service: "video", Run: another.Run, Inputs: inputs, File: &previous}
+		expect(worker, r, ErrConflict)
 		current := newID()
 		r.Action, r.Event, r.Submission = "submit", newID(), &CrewSubmission{Kind: "run", Service: "video", Run: current, Timeout: 300}
 		send(worker, r)

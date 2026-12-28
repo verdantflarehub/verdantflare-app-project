@@ -22,13 +22,14 @@ type takeDispatch struct {
 	Assignment CrewAssignment
 }
 
+// Registrations after creation cannot claim this output or displace its owner.
 func originalTakeDispatch(ctx context.Context, tx pgx.Tx, org, project string, v ContentVersion) (takeDispatch, error) {
 	rows, err := tx.Query(ctx, `SELECT r.task_id::text, r.generation::text, r.event_id::text, r.created_at, d.payload->'assignment'
  FROM studio.project_crew_events r
  JOIN studio.project_crew_events d USING (organization_id, project_id, task_id, generation)
  WHERE r.organization_id=$1 AND r.project_id=$2 AND r.action='submit' AND r.receipt ? 'run'
- AND r.payload#>>'{submission,service_id}'='video' AND r.payload#>>'{submission,run_id}'=$3
- AND d.action IN ('dispatch','reassign') LIMIT 2`, org, project, v.Source.RunID)
+ AND r.payload#>>'{submission,service_id}'=$3 AND r.payload#>>'{submission,run_id}'=$4
+ AND r.created_at < $5 AND d.action IN ('dispatch','reassign') LIMIT 2`, org, project, v.Source.ServiceID, v.Source.RunID, v.CreatedAt)
 	if err != nil {
 		return takeDispatch{}, err
 	}
@@ -36,15 +37,7 @@ func originalTakeDispatch(ctx context.Context, tx pgx.Tx, org, project string, v
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTooManyRows) {
 		return takeDispatch{}, ErrConflict
 	}
-	if err != nil {
-		return takeDispatch{}, err
-	}
-	a := d.Assignment
-	if a.Kind != "crew" || a.Stage != "shooting" || a.TargetKind != "shot" || a.EpisodeKey == "" || a.SceneKey == "" || a.TargetKey == "" ||
-		len(a.Inputs) == 0 || !d.Registered.Before(v.CreatedAt) {
-		return takeDispatch{}, ErrConflict
-	}
-	return d, nil
+	return d, err
 }
 
 // Both the original version-based layout and the current run-based layout
@@ -92,6 +85,10 @@ func (s *Service) prepareDramaTake(ctx context.Context, tx pgx.Tx, p Principal, 
 		return preparePlan{}, err
 	}
 	a := d.Assignment
+	if v.Source.ServiceID != "video" || a.Kind != "crew" || a.Stage != "shooting" || a.TargetKind != "shot" ||
+		a.EpisodeKey == "" || a.SceneKey == "" || a.TargetKey == "" || len(a.Inputs) == 0 {
+		return preparePlan{}, ErrConflict
+	}
 	doc, err := s.readPublicationDocument(ctx, p, OpenResult{Result: Result{Manifest: m, RevisionID: r.ExpectedRevisionID, ProjectID: m.ProjectID}})
 	if err != nil {
 		return preparePlan{}, err

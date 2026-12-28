@@ -493,13 +493,97 @@ func TestDramaTakeMCP(t *testing.T) {
 	})
 	t.Run("changed_target", func(t *testing.T) {
 		const next = "vec-20261228075351-0103"
-		dispatch(head, "S2", next)
+		old := dispatch(head, "S2", next)
 		edited := edit(head, "S2")
 		q, _ := makeResult(edited, next)
 		reject(p, q, ErrConflict)
 		after, e := s.Open(ctx, p, pid, "")
 		if e != nil || after.RevisionID != edited {
 			t.Fatal("changed shot overwritten", e)
+		}
+		const key = "shot/E01/S2/SH003"
+		w, err := readWorkbench(after.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manual := w[key]["board"]
+		human := p
+		human.ReviewOrigin = "human_interactive"
+		lease := strings.Repeat("c", 64)
+		reassign := CrewRequest{ProjectID: pid, TaskID: old.TaskID, Action: "reassign", Generation: old.Generation, Event: newID(),
+			Assignment: &CrewAssignment{Kind: "crew", Stage: "shooting", TargetKind: "shot", TargetKey: "SH003", EpisodeKey: "E01", SceneKey: "S2",
+				Worker: worker.SubjectID, Collector: collector.SubjectID, LeaseSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(lease))),
+				Revision: edited, Brief: "按手写分镜补拍", Inputs: inputs, Human: true, Budget: 600}}
+		var assigned crewReceipt
+		call(p, "crew_task", reassign, &assigned)
+		active := CrewRequest{ProjectID: pid, TaskID: old.TaskID, Generation: assigned.Generation, Event: newID(), LeaseToken: lease, Action: "claim"}
+		call(worker, "crew_task", active, nil)
+		const reshoot = "vec-20261228075351-0114"
+		submit := func(x CrewSubmission) string {
+			t.Helper()
+			active.Action, active.Event, active.Submission = "submit", newID(), &x
+			var got crewReceipt
+			call(worker, "crew_task", active, &got)
+			return got.Event
+		}
+		submit(CrewSubmission{Kind: "run", Service: "video", Run: reshoot, Timeout: 300})
+		// The director's alternative and the user's keep decision do not
+		// change the effective shot while its replacement is being filmed.
+		other := "葫芦交给旅人"
+		change := []WorkbenchChange{{Object: key, Field: "board", Action: "suggest", Base: manual.Version, Value: &other, Reason: "重排", Impact: "改变道具归属"}}
+		proposal := CommitRequest{ProjectID: pid, CommitID: newID(), ExpectedRevisionID: edited, Changes: &Changes{Workbench: &change}}
+		var proposed Result
+		call(p, "commit", proposal, &proposed)
+		keep := []WorkbenchChange{{Object: key, Field: "board", Action: "keep", Base: manual.Version, Suggestion: proposal.CommitID}}
+		kept, err := s.DashboardEdit(ctx, human, CommitRequest{ProjectID: pid, CommitID: newID(), ExpectedRevisionID: proposed.RevisionID, Changes: &Changes{Workbench: &keep}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		update, media := makeResult(kept.RevisionID, reshoot)
+		// A later registration in a different scene cannot redirect or block this take.
+		dispatch(kept.RevisionID, "S3", reshoot)
+		wire = newEntryWire(t, s)
+		var saved Result
+		call(p, "commit", update, &saved)
+		var take CrewFile
+		for _, f := range saved.Manifest.Files {
+			if f.Content == media.ContentRef {
+				take = CrewFile{FileID: f.ID, VersionID: media.VersionID}
+			}
+		}
+		candidate := submit(CrewSubmission{Kind: "candidate", File: &take, Inputs: inputs, Service: "video", Run: reshoot})
+		qc := submit(CrewSubmission{Kind: "qc", Candidate: candidate, Verdict: "pass", Note: "符合本镜要求"})
+		decision := CrewRequest{ProjectID: pid, TaskID: active.TaskID, Generation: active.Generation, Event: newID(), ExpectedRevision: saved.RevisionID,
+			Action: "select", Submission: &CrewSubmission{Kind: "selection", Candidate: candidate}}
+		if _, err = s.CrewTask(ctx, human, decision); err != nil {
+			t.Fatal("select replacement", err)
+		}
+		q.CommitID, q.ExpectedRevisionID = newID(), saved.RevisionID
+		reject(p, q, ErrConflict)
+		wire = newEntryWire(t, start())
+		var state struct{ State CrewState }
+		call(p, "crew_task", CrewRequest{ProjectID: pid, TaskID: active.TaskID, Action: "status"}, &state)
+		sel := state.State.Selection
+		if active.Generation == old.Generation || state.State.Generation != active.Generation || sel == nil ||
+			sel.Event != decision.Event || sel.Candidate != candidate || sel.File != take || sel.QC != qc || sel.Revision != saved.RevisionID {
+			t.Fatal("lost the replacement decision")
+		}
+		var current OpenResult
+		call(worker, "open", OpenRequest{ProjectID: pid}, &current)
+		w, err = readWorkbench(current.Manifest)
+		board := w[key]["board"]
+		if err != nil || current.RevisionID != saved.RevisionID || !board.Human || board.Version != manual.Version ||
+			board.Value != "保留手写要求" || len(board.Suggestions) != 0 {
+			t.Fatal("manual storyboard changed")
+		}
+		doc, err := s.readDramaRevision(ctx, p, current.Manifest, current.RevisionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shots := dramaOwners(doc)
+		if !hasString(shots["episodes/E01/scenes/S2/shots/SH003"]["result_file_ids"], take.FileID) ||
+			hasString(shots[oldPath]["result_file_ids"], take.FileID) || shots[oldPath]["selected_result_file_id"] != oldFile.ID {
+			t.Fatal("reshoot crossed scenes")
 		}
 	})
 }

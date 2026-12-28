@@ -146,7 +146,7 @@ func (a CrewAssignment) videoDelivery(x *CrewSubmission) bool {
 	return a.Kind == "crew" && a.Stage == "shooting" && a.shotJob() && (x.Service == "video" || x.Service == "video-mcp")
 }
 
-func (s *Service) checkCrewVideo(ctx context.Context, tx pgx.Tx, p Principal, a CrewAssignment, m Manifest, head string, x *CrewSubmission) error {
+func (s *Service) checkCrewVideo(ctx context.Context, tx pgx.Tx, p Principal, r CrewRequest, a CrewAssignment, m Manifest, head string, x *CrewSubmission) error {
 	if x.File == nil || x.Run == "" {
 		return ErrConflict
 	}
@@ -175,6 +175,13 @@ func (s *Service) checkCrewVideo(ctx context.Context, tx pgx.Tx, p Principal, a 
 		if !strings.HasSuffix(strings.ToLower(f.Path), ".mp4") || !v.ContentRef.Valid() || v.ContentRef != f.Content ||
 			v.OrganizationID != p.OrganizationID || v.Source.ProjectID != m.ProjectID || v.MIME != "video/mp4" || v.Size <= 0 ||
 			v.Source.Kind != "task_output" || v.Source.ServiceID != x.Service || v.Source.RunID != x.Run {
+			return ErrConflict
+		}
+		dispatch, err := originalTakeDispatch(ctx, tx, p.OrganizationID, m.ProjectID, v)
+		if err != nil {
+			return err
+		}
+		if dispatch.Task != r.TaskID || dispatch.Generation != r.Generation {
 			return ErrConflict
 		}
 		return nil

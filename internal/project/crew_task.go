@@ -546,7 +546,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 					return nil, ErrConflict
 				}
 				if st.Assignment.videoDelivery(x) {
-					if err := s.checkCrewVideo(ctx, tx, p, st.Assignment, m, head, x); err != nil {
+					if err := s.checkCrewVideo(ctx, tx, p, r, st.Assignment, m, head, x); err != nil {
 						return nil, err
 					}
 					if err := checkNewCrewDelivery(ctx, tx, p, r, true); err != nil {
@@ -621,7 +621,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			}
 			video = original.videoDelivery(x)
 			if video {
-				if err := s.checkCrewVideo(ctx, tx, p, original, m, head, x); err != nil {
+				if err := s.checkCrewVideo(ctx, tx, p, r, original, m, head, x); err != nil {
 					return nil, err
 				}
 			}

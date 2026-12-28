@@ -137,7 +137,7 @@ func (s *Service) crewSelection(ctx context.Context, tx pgx.Tx, p Principal, r C
 		return nil, ErrConflict
 	}
 	if st.Assignment.videoDelivery(source.Submission) {
-		if err := s.checkCrewVideo(ctx, tx, p, st.Assignment, m, head, source.Submission); err != nil {
+		if err := s.checkCrewVideo(ctx, tx, p, r, st.Assignment, m, head, source.Submission); err != nil {
 			return nil, err
 		}
 	}
