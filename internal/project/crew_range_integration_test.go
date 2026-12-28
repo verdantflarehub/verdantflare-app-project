@@ -1,0 +1,295 @@
+//go:build integration
+
+package project
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Exercise MCP and the dashboard service against PostgreSQL. Media and project
+// members are fixtures; this does not dispatch a model or use real accounts.
+func TestCrewRangeMCP(t *testing.T) {
+	ctx := t.Context()
+	fixture := newPublicationFixture(t)
+	var shots []any
+	for _, k := range []string{"A", "B", "C"} {
+		shots = append(shots, contentObject{"key": k, "title": k, "duration_seconds": 4, "review": contentObject{"state": "unreviewed"}})
+	}
+	objectOf(fixture.root["ai_short_drama"])["episodes"] = []any{contentObject{"key": "E1", "title": "第一集", "scenes": []any{contentObject{"key": "S1", "title": "码头", "shots": shots}}}}
+	f, mem, _, start := setupPublicationSource(t, fixture)
+	s := start()
+	media := &cutArtifacts{integrationArtifact: mem}
+	s.content = media
+	_, noFFmpeg := exec.LookPath("ffmpeg")
+	_, noProbe := exec.LookPath("ffprobe")
+	synthetic := func(color string) []byte {
+		t.Helper()
+		if noFFmpeg != nil || noProbe != nil {
+			return []byte("fixture " + color)
+		}
+		path := filepath.Join(t.TempDir(), "take.mp4")
+		cmd := exec.Command("ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c="+color+":s=80x48:r=24:d=10", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=10", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", path)
+		if out, e := cmd.CombinedOutput(); e != nil {
+			t.Fatal(e, string(out))
+		}
+		data, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return data
+	}
+	wire := newEntryWire(t, s)
+	p := f.principal
+	pid, head := f.source.ProjectID, f.source.RevisionID
+	human := p
+	human.ReviewOrigin = "human_interactive"
+	worker, collector := p, p
+	worker.SubjectID, collector.SubjectID = newID(), newID()
+	for _, member := range []Principal{worker, collector} {
+		if _, err := s.ChangeMember(ctx, p, MemberChangeRequest{ProjectID: pid, SubjectID: member.SubjectID, ChangeID: newID(), Role: "reader"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(ops ...WorkbenchChange) {
+		t.Helper()
+		result, err := s.DashboardEdit(ctx, human, CommitRequest{ProjectID: pid, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{Workbench: &ops}})
+		if err != nil {
+			t.Fatal("edit", err)
+		}
+		head = result.RevisionID
+	}
+	field := func(object, name, value string) WorkbenchChange {
+		return WorkbenchChange{Object: object, Field: name, Action: "edit", Value: &value}
+	}
+	edit(field("range/E1/S1/A/B", "order", `["A","B"]`), field("range/E1/S1/A/B", "requirement", "向右"), field("range/E1/S1/B/C", "order", `["B","C"]`), field("range/E1/S1/B/C", "requirement", "转身"))
+	send := func(actor Principal, r CrewRequest) crewReceipt {
+		t.Helper()
+		var receipt crewReceipt
+		actor.RequestID = newID()
+		status, err := wire.call(actor, "project.crew_task", r, true, &receipt)
+		if err != nil || status != 200 || receipt.Event != r.Event {
+			t.Fatalf("%s %#v status=%d err=%v", r.Action, r.Submission, status, err)
+		}
+		return receipt
+	}
+	list := func(task string) CrewTaskSummary {
+		t.Helper()
+		var page struct {
+			Items []CrewTaskSummary `json:"items"`
+		}
+		p.RequestID = newID()
+		status, err := wire.call(p, "project.crew_task_list", CrewTaskListRequest{ProjectID: pid, IncludeProduction: true}, true, &page)
+		if status != 200 || err != nil {
+			t.Fatal(status, err)
+		}
+		for _, row := range page.Items {
+			if row.TaskID == task {
+				return row
+			}
+		}
+		t.Fatal("missing task")
+		return CrewTaskSummary{}
+	}
+	expect := func(actor Principal, r CrewRequest, want error) {
+		t.Helper()
+		if _, err := s.CrewTask(ctx, actor, r); !errors.Is(err, want) {
+			t.Fatalf("%s got %v want %v", r.Action, err, want)
+		}
+	}
+	input := f.source.Manifest.Files[1]
+	inputs := []CrewFile{{FileID: input.ID, VersionID: input.Content.VersionID, Purpose: "布光"}}
+	token := strings.Repeat("b", 64)
+	dispatch := func(first, last string) CrewRequest {
+		t.Helper()
+		r := CrewRequest{ProjectID: pid, TaskID: newID(), Action: "dispatch", Event: newID(), Assignment: &CrewAssignment{
+			Stage: "shooting", EpisodeKey: "E1", SceneKey: "S1", TargetKind: "shot_range", TargetKey: first, ShotKeys: []string{first, last},
+			Worker: worker.SubjectID, Collector: collector.SubjectID, LeaseSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(token))), Revision: head, Kind: "crew", Brief: "合拍", Inputs: inputs, Human: true, Budget: 600}}
+		if first == "A" && last == "C" {
+			expect(p, r, ErrConflict)
+			return r
+		}
+		return CrewRequest{ProjectID: pid, TaskID: r.TaskID, Action: "claim", Event: newID(), Generation: send(p, r).Generation, LeaseToken: token}
+	}
+	dispatch("A", "C")
+	deliver := func(first, last string) CrewRequest {
+		t.Helper()
+		r := dispatch(first, last)
+		send(worker, r)
+		r.Action = "submit"
+		sub := func(x CrewSubmission) string {
+			t.Helper()
+			r.Submission = &x
+			r.Event = newID()
+			return send(worker, r).Event
+		}
+		run := newID()
+		sub(CrewSubmission{Kind: "run", Service: "video", Run: run, Timeout: 300})
+		ref := ContentRef{newID(), newID(), newID()}
+		data := synthetic(map[string]string{"A": "red", "B": "blue"}[first])
+		mem.bytes[ref] = data
+		mem.versions[ref] = ContentVersion{SchemaVersion: 2, ContentRef: ref, MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: run}}
+		up := []FileUpdate{{Path: "takes/" + run + ".mp4", Role: "output", Content: &ref}}
+		result, err := s.Commit(ctx, p, CommitRequest{ProjectID: pid, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{UpsertFiles: &up}})
+		if err != nil {
+			t.Fatal("video", err)
+		}
+		head = result.RevisionID
+		file := CrewFile{VersionID: ref.VersionID}
+		for _, v := range result.Manifest.Files {
+			if v.Content == ref {
+				file.FileID = v.ID
+			}
+		}
+		x := CrewSubmission{Kind: "candidate", File: &file, Inputs: inputs, Service: "video", Run: run}
+		r.Submission = &x
+		r.Event = newID()
+		v := mem.versions[ref]
+		v.Source.RunID = newID()
+		mem.versions[ref] = v
+		expect(worker, r, ErrConflict)
+		v.Source.RunID = run
+		mem.versions[ref] = v
+		candidate := sub(x)
+		if list(r.TaskID).CandidateID != "" {
+			t.Fatal("candidate before QC")
+		}
+		sub(CrewSubmission{Kind: "qc", Candidate: candidate, Note: "连续", Verdict: "pass"})
+		if item := list(r.TaskID); item.CandidateID != candidate || !slices.Equal(item.ShotKeys, []string{first, last}) {
+			t.Fatal("missing range")
+		}
+		return CrewRequest{ProjectID: pid, ExpectedRevision: head, TaskID: r.TaskID, Generation: r.Generation, Action: "select", Event: newID(), Submission: &CrewSubmission{Kind: "selection", Candidate: candidate}}
+	}
+	a, b := deliver("A", "B"), deliver("B", "C")
+	a.ExpectedRevision = head
+	expect(p, a, ErrForbidden)
+	expect(human, a, nil)
+	expect(human, b, ErrConflict)
+	var exported *filmApply
+	t.Run("cut", func(t *testing.T) {
+		if noFFmpeg != nil || noProbe != nil {
+			t.Skip("FFmpeg unavailable")
+		}
+		single := ContentRef{newID(), newID(), newID()}
+		data := synthetic("green")
+		mem.bytes[single] = data
+		mem.versions[single] = ContentVersion{SchemaVersion: 2, ContentRef: single, MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: newID()}}
+		call := func(tool string, in, out any, want int) {
+			t.Helper()
+			p.RequestID = newID()
+			status, e := wire.call(p, "project."+tool, in, true, out)
+			if e != nil || status != want {
+				t.Fatalf("%s: %d want %d err=%v", tool, status, want, e)
+			}
+		}
+		guide := func(role, q, reason string) *filmDecision {
+			var answer struct{ Role, Ref string }
+			call("skill_guide", filmQuery{Project: pid, Revision: head, Role: role, Stage: "review", Problem: q}, &answer, 200)
+			return &filmDecision{Role: role, Field: "clips", Reason: reason, Ref: answer.Ref}
+		}
+		selected := list(a.TaskID)
+		op := filmApply{Project: pid, Expected: head, Operation: newID(), Action: "cut", TargetFrames: 288, Reason: "甲乙合拍后接丙",
+			Edit:       guide("crew-editing", "如何选择动作衔接的剪点，避免剪后动作重复？", "合拍保留八秒再接下一镜四秒"),
+			Director:   guide("director-drama", "剪辑时如何让两次揭示各解决一个问题？", "先交代方向再交代转身"),
+			DramaClips: []dramaClip{{"E1", "S1", "A", "vfa1_" + selected.SelectedFile.VersionID, 0, 192}, {"E1", "S1", "B", "vfa1_" + single.VersionID, 24, 120}}}
+		call("production_apply", op, nil, 409)
+		op.Operation = newID()
+		op.DramaClips[1].Shot = "C"
+		var got filmResult
+		call("production_apply", op, &got, 200)
+		if media.exports != 1 || got.Revision == "" || got.Revision == head {
+			t.Fatal("missing export")
+		}
+		exported = &op
+		head = got.Revision
+		a.ExpectedRevision, b.ExpectedRevision = head, head
+		opened, e := s.Open(ctx, p, pid, head)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var timeline contentObject
+		for _, f := range opened.Manifest.Files {
+			if strings.HasSuffix(f.Path, "timeline.json") {
+				if e := json.Unmarshal(mem.bytes[f.Content], &timeline); e != nil {
+					t.Fatal(e)
+				}
+			}
+		}
+		items := listOf(timeline["items"])
+		if len(items) != 2 || objectOf(items[0])["selection_event_id"] != a.Event || !slices.Equal(listOf(objectOf(items[0])["shot_keys"]), []any{"A", "B"}) || objectOf(items[1])["timeline_in_frame"] != float64(192) {
+			t.Fatal("range missing from timeline")
+		}
+	})
+	restore := a
+	restore.Action, restore.Event = "restore_shots", newID()
+	restore.Submission = &CrewSubmission{Kind: "restore", Candidate: a.Submission.Candidate, Previous: newID()}
+	expect(human, restore, ErrConflict)
+	restore.Submission.Previous = a.Event
+	expect(p, restore, ErrForbidden)
+	expect(human, restore, nil)
+	expect(human, restore, nil)
+	if list(a.TaskID).CandidateID == "" {
+		t.Fatal("lost restored video")
+	}
+	if exported != nil {
+		var replay filmResult
+		p.RequestID = newID()
+		status, err := wire.call(p, "project.production_apply", *exported, true, &replay)
+		if err != nil || status != 200 || replay.Revision != head || media.exports != 1 {
+			t.Fatal("original cut after restore", status, err)
+		}
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cut := filmCut{DramaClips: exported.DramaClips}
+		takes := []filmTake{{Ref: ContentRef{VersionID: list(a.TaskID).CandidateFile.VersionID}}, {}}
+		err = cut.bindRanges(ctx, tx, p.OrganizationID, f.source.Manifest, f.root, takes)
+		tx.Rollback(ctx)
+		if !errors.Is(err, ErrConflict) {
+			t.Fatal("restored source treated as single", err)
+		}
+	}
+	expect(human, b, nil)
+	replacement := deliver("B", "C")
+	expect(human, replacement, ErrConflict)
+	replacement.Submission.Previous = b.Event
+	candidate := replacement.Submission.Candidate
+	replacement.Submission.Candidate = newID()
+	expect(human, replacement, ErrConflict)
+	if list(b.TaskID).SelectionEvent != b.Event {
+		t.Fatal("failed replacement removed selection")
+	}
+	replacement.Submission.Candidate = candidate
+	expect(human, replacement, nil)
+	expect(human, replacement, nil)
+	if list(b.TaskID).SelectedID != "" || list(replacement.TaskID).SelectionEvent != replacement.Event {
+		t.Fatal("replacement was not atomic")
+	}
+	b = replacement
+	claim := dispatch("B", "C")
+	edit(field("shot/E1/S1/C", "board", "先转身"))
+	expect(worker, claim, ErrConflict)
+	item := list(b.TaskID)
+	if item.SelectionEvent != b.Event || !item.InputsChanged || item.SelectedFile == nil {
+		t.Fatal("selected take disappeared after edit")
+	}
+	expect(human, CrewRequest{ProjectID: pid, TaskID: b.TaskID, Generation: b.Generation, Action: "cancel", Event: newID()}, ErrConflict)
+	restore = b
+	restore.Action, restore.Event, restore.ExpectedRevision = "restore_shots", newID(), head
+	restore.Submission = &CrewSubmission{Kind: "restore", Candidate: b.Submission.Candidate, Previous: b.Event}
+	expect(human, restore, nil)
+	b.ExpectedRevision, b.Event = head, newID()
+	expect(human, b, ErrConflict)
+	if item := list(b.TaskID); item.SelectedID != "" || item.CandidateID != "" {
+		t.Fatal("restored stale take actionable")
+	}
+}

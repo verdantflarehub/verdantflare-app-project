@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // This is an internal service receipt. It is intentionally absent from MCP discovery.
@@ -231,7 +233,12 @@ func (s *Service) saveFilm(ctx context.Context, p Principal, id, expected, op st
 			docID = file.ID
 		}
 	}
-	out, e := s.commitPrepared(ctx, p, req, original, false, func(m Manifest, r CommitRequest) (preparePlan, error) {
+	out, e := s.commitPreparedTx(ctx, p, req, original, false, func(tx pgx.Tx, m Manifest, r CommitRequest) (preparePlan, error) {
+		if st.Cut != nil && len(st.Cut.DramaClips) > 0 {
+			if err := st.Cut.bindRanges(ctx, tx, p.OrganizationID, m, doc, st.Takes); err != nil {
+				return preparePlan{}, err
+			}
+		}
 		plan, err := filmPlan(m, r, st, doc, docID)
 		if err == nil && st.Phase == "preview" {
 			// Only a verified draft reaches this point. Store the prior

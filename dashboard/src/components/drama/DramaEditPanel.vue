@@ -8,7 +8,7 @@ import ShotComparison from './ShotComparison.vue'
 import { reviewScope, newDecision, restoreDecision, candidateKey, type Decision } from '../../platform/crew-decision'
 import { accessStatus } from '../../platform/client'
 import { callTool } from '../../platform/mcp'
-import { readProduction, reviewForShot, type WorkPage, type WorkItem } from '../../platform/production-board'
+import { rangeLabel, readProduction, reviewForShot, type WorkPage, type WorkItem } from '../../platform/production-board'
 import { useHost } from '../../platform/host'
 import { ProjectReader, readerError } from '../../platform/project-reader'
 import { createProjectEditor, hasProjectEditRecovery, verifyEditReadback } from '../../platform/project-edit'
@@ -85,6 +85,7 @@ function rejectProposal(){
 }
 let alive = true
 const reviews=ref<ReturnType<typeof reviewForShot>>([])
+const activeRanges=ref<WorkItem[]>([])
 const adopted=ref<ReturnType<typeof reviewForShot>>([])
 const feedback=ref<Record<string,string>>({})
 const reviewStatus=ref('')
@@ -321,6 +322,7 @@ function invalidate(){
   stopStatus()
   frameVisible.value=false
   reviews.value=[]
+  activeRanges.value=[]
   adopted.value=[]
   decision.value=undefined
   open.value=false
@@ -356,6 +358,7 @@ const paused=useProductionWatch(()=>{
   ++reviewSequence
   loading.value=false
   reviews.value=[]
+  activeRanges.value=[]
   adopted.value=[]
   failed.value=true
   if (offline) reviewStatus.value='网络已断开，恢复后会重新核对本镜头作品。'
@@ -388,6 +391,8 @@ async function loadReviews(preserveMessage=false) {
       return callTool<WorkPage>('project.crew_task_list',{project_id:project.project_id,include_production:true,limit:100,...(cursor?{cursor}:{})},project.project_id)
     },{project:project.project_id,revision:project.revision_id})
     if (!current()) return
+    activeRanges.value=rows.filter(r=>r.target_kind==='shot_range' && r.phase==='selected' &&
+      r.episode_key===target.episode && r.scene_key===target.scene && r.selection_event_id && r.selected_event_id)
     const next=reviewForShot(body.episodes, rows, target, project.manifest.files,project.revision_id)
     adopted.value=reviewForShot(body.episodes,rows,target,project.manifest.files,project.revision_id,true)
     reviews.value=next
@@ -405,6 +410,7 @@ async function loadReviews(preserveMessage=false) {
         return
       }
       reviews.value=[]
+      activeRanges.value=[]
       adopted.value=[]
       failed.value=true
       if (error instanceof Error && error.name==='ProjectRevisionChanged') {
@@ -445,11 +451,24 @@ async function reviewAction(submit: () => void) {
 function mediaDenied(){
   denyAccess('当前账号无法继续查看审核画面，请重新打开项目。')
 }
-function decide(row:WorkItem,action:'select'|'revise'){
+const unavailableRanges=computed(()=>activeRanges.value.filter(r=>target?.kind==='shot' &&
+  r.shot_keys?.includes(target.key) && !adopted.value.some(item=>item.row.task_id===r.task_id)))
+function decide(row:WorkItem,action:Decision['action']){
   if (!active() || reviewLocked.value || decision.value || !key ||
-      !reviews.value.some(item=>candidateKey(item.row)===candidateKey(row))) return
+      !(action==='restore_shots' ? activeRanges.value.includes(row) && target?.kind==='shot' && row.shot_keys?.includes(target.key)
+        : reviews.value.some(item=>item.row===row))) return
+  let previous:string|undefined
+  if (action==='select' && row.target_kind==='shot_range') {
+    const selected=activeRanges.value.find(r=>r.shot_keys?.some(k=>row.shot_keys?.includes(k)))
+    if (selected && JSON.stringify(selected.shot_keys)===JSON.stringify(row.shot_keys)) {
+      previous=selected.selection_event_id
+    } else if (selected) {
+      reviewStatus.value=rangeLabel(selected)+' 已选用。请先在该段恢复分镜选用。'
+      return
+    }
+  }
   let request:Decision
-  try {request=newDecision(project.project_id,project.revision_id,row,action,feedback.value[candidateKey(row)]||'')}
+  try {request=newDecision(project.project_id,project.revision_id,row,action,feedback.value[candidateKey(row)]||'',previous)}
   catch(error){reviewStatus.value=readerError(error);return}
   try {
     const storage=window.sessionStorage
@@ -482,7 +501,7 @@ async function submitDecision(){
     }
     const rejected=[400,409].includes(result.status)
     if (!rejected && (result.status!==200 || receipt?.event_id!==request.event_id ||
-        receipt.generation!==request.generation || receipt.phase!==(request.action==='select'?'selected':'working')))throw Error()
+        receipt.generation!==request.generation || receipt.phase!==({select:'selected',revise:'working',restore_shots:'waiting_human'}[request.action])))throw Error()
     if(storage.getItem(key)!==original) {
       reviewStatus.value='审核记录已变化，正在重新核对。'
       reviewRefreshDue=true
@@ -497,11 +516,12 @@ async function submitDecision(){
       return
     }
     writeDraft(feedbackKey(request),null)
-    reviewStatus.value=request.action==='select'?'已采用原候选。':'已退回原任务继续返修。'
+    reviewStatus.value=request.action==='restore_shots'?'已恢复分镜选用，合拍版仍可审看。':
+      request.action==='select'?'已采用原候选。':'已退回原任务继续返修。'
     busy.value=false
     await loadReviews(true)
     if(active()&&!failed.value) {
-      reviews.value=reviews.value.filter(({row})=>candidateKey(row)!==candidateKey(request))
+      if(request.action!=='restore_shots')reviews.value=reviews.value.filter(({row})=>candidateKey(row)!==candidateKey(request))
       if(request.action==='select'&&!adopted.value.some(({row})=>row.task_id===request.task_id&&row.generation===request.generation&&row.selected_event_id===request.submission.candidate_event_id)){
         reviewStatus.value+='尚未从当前修订核对到作品。'
       }
@@ -728,8 +748,18 @@ onBeforeUnmount(() => {
     </div>
     <ProjectMedia @denied="mediaDenied" v-if="frame" :key="frame.file" :reader="reader" :file-id="frame.file" kind="image" :label="frame.label" contain/>
   </section>
+  <section v-for="row in unavailableRanges" :key="row.task_id" class="shot-review">
+    <p>{{rangeLabel(row)}} 的镜序或视频版本已变化，暂不能用于新剪辑。</p>
+    <button type="button" class="btn" data-testid="restore-shots" :disabled="reviewLocked || !!decision"
+      @click="reviewAction(() => decide(row,'restore_shots'))">恢复分镜选用</button>
+  </section>
   <section v-for="{row,file,kind} in adopted" :key="row.selected_event_id" class="shot-review">
-    <h3>已采用作品 · {{row.brief}}</h3>
+    <h3>{{rangeLabel(row) || '已采用作品'}} · {{row.brief}}</h3>
+    <template v-if="row.target_kind==='shot_range'">
+      <p>已选用整段，剪辑只放一次。{{row.inputs_changed?'分镜已修改，当前仍保留原合拍版。':''}}</p>
+      <button type="button" class="btn" data-testid="restore-shots" :disabled="reviewLocked || !!decision"
+        @click="reviewAction(() => decide(row,'restore_shots'))">恢复分镜选用</button>
+    </template>
     <ProjectMedia @denied="mediaDenied" :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头已采用作品" contain/>
     <button v-if="kind==='image' && videoKey(row)" type="button" class="btn" data-testid="use-first-frame"
       :disabled="busy || loading || pending || failed || verifying || outdated" @click="useFirstFrame(row)">用作视频首帧</button>
@@ -738,13 +768,13 @@ onBeforeUnmount(() => {
     <p v-if="reviewStatus" role="status">{{ reviewStatus }}</p>
     <button v-if="!paused && (failed||reviewStatus)" class="btn" :disabled="busy || loading || verifying" data-testid="reload-reviews" @click="loadReviews()">重新读取制作任务</button>
     <div v-if="decision" class="review-actions">
-      <strong>上次{{decision.action==='select'?'采用':'返修'}}尚未确认</strong>
+      <strong>上次{{decision.action==='restore_shots'?'恢复分镜':decision.action==='select'?'采用':'返修'}}尚未确认</strong>
       <p v-if="decision.submission.note">{{decision.submission.note}}</p>
       <button class="btn" data-testid="retry-decision" :disabled="reviewLocked" @click="reviewAction(submitDecision)">重试原决定</button>
     </div>
   </section>
   <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review" :aria-label="'待审 · '+row.brief">
-    <h3>待审作品 · {{ row.brief }}</h3>
+    <h3>待审作品 · {{rangeLabel(row) ? rangeLabel(row)+' · '+row.brief : row.brief}}</h3>
     <ShotComparison v-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
       @denied="mediaDenied"/>
     <ProjectMedia @denied="mediaDenied" v-else :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
@@ -752,7 +782,7 @@ onBeforeUnmount(() => {
       <p v-if="row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
       <textarea autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" :aria-label="row.brief+' · 审核意见'" placeholder="退回时填写返修意见" :disabled="reviewLocked || !!decision" />
       <div class="work-actions">
-        <button v-for="action in (['select','revise'] as const)" :key="action" type="button" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="reviewAction(() => decide(row,action))">{{ action==='select'?'采用':'退回返修' }}</button>
+        <button v-for="action in (['select','revise'] as const)" :key="action" type="button" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="reviewAction(() => decide(row,action))">{{ action==='select'?(row.target_kind==='shot_range'?'选用合拍版':'采用'):'退回返修' }}</button>
       </div>
     </div>
   </section>

@@ -1421,7 +1421,7 @@
   },
   {
     "name": "project.crew_task",
-    "description": "Dispatch, claim and review generation-bound crew work. Registering a run keeps active work open. Submit kind wait_external with its run reference to suspend active time; claim resumes the same assignment. Status includes external_wait_ms. Select a current-generation candidate with passing QC. To replace it, pass the current selection_event_id as submission.previous_selection_event_id. Agent-recorded human decisions require a trusted host review_proof. All writes require stable event_id; all except dispatch require generation.",
+    "description": "Dispatch, claim and review generation-bound crew work. For one combined take use crew/shooting, human_required=true, target_kind=shot_range, episode_key, scene_key, target_key=first shot, saved contiguous shot_keys and fixed inputs. Register a video run and return one matching video candidate for dashboard review. Registering a run keeps active work open. Submit kind wait_external with its run reference to suspend active time; claim resumes the same assignment. Status includes external_wait_ms. Select a current-generation candidate with passing QC. To replace it, pass the current selection_event_id as submission.previous_selection_event_id. Agent-recorded human decisions require a trusted host review_proof. All writes require stable event_id; all except dispatch require generation.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1475,8 +1475,9 @@
             "specialists": {"type":"array","maxItems":8,"uniqueItems":true,"items":{"type":"string","enum":["story", "character", "costume", "props", "set", "lighting", "camera", "acting", "movement", "dialogue", "continuity", "storyboard", "shot", "sound", "editing", "style", "review", "director", "music"]}},
             "episode_key": {"type":"string","minLength":1,"maxLength":64},
             "scene_key": {"type":"string","minLength":1,"maxLength":64},
+            "shot_keys": {"type":"array","minItems":2,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}},
             "target_kind": {
-              "enum": ["shot", "scene", "edit"]
+              "enum": ["shot", "shot_range", "scene", "edit"]
             },
             "target_key": {
               "type": "string",

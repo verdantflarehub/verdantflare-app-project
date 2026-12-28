@@ -71,7 +71,7 @@ const current = computed(() => {
   const g = group.value
   if (!g) return
   const scene = props.q('scene'), shot = props.q('shot')
-  if (shot) return g.scenes.find(s => s.scene.key === scene)?.shots.find(s => s.shot.key === shot)
+  if (shot) return g.scenes.find(s => s.scene.key === scene)?.shots.find(s => s.keys.includes(shot))
   return g.clips.find(c => !scene || c.scene.key === scene)
 })
 const gaps = computed(() => group.value?.scenes.flatMap(s => s.shots.filter(c => !c.file)) || [])
@@ -103,7 +103,7 @@ const edits = computed(() => {
         <option v-if="!group" value="" disabled>选择分集</option>
         <option v-for="g in groups" :key="g.episode.key" :value="g.episode.key">{{g.episode.title}}</option>
       </select>
-      <small v-if="group && !busy && !denied && !problem">{{group.episode.title}} · {{group.clips.length}} 镜可剪</small>
+      <small v-if="group && !busy && !denied && !problem">{{group.episode.title}} · {{group.clips.length}} {{group.clips.some(c=>c.keys.length>1)?'段':'镜'}}可剪</small>
     </div>
     <p v-if="problem" role="alert">{{problem}} <button v-if="!denied" class="btn" @click="load">重新核对</button></p>
     <template v-if="!denied && !paused">
@@ -114,7 +114,7 @@ const edits = computed(() => {
           <div v-if="group.clips.length" class="clips">
             <RouterLink v-for="c in group.clips" :key="c.key" replace :aria-current="current===c?'true':undefined"
               :to="locate(group.episode.key,c.scene.key,c.shot.key)">
-              <small>{{c.scene.title}} · {{c.shot.key}} · {{c.label}}</small>
+              <small>{{c.scene.title}} · {{c.keys.length>1 ? c.label : c.shot.key+' · '+c.label}}</small>
               <strong>{{c.shot.title}}</strong>
             </RouterLink>
           </div>

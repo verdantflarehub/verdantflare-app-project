@@ -322,7 +322,7 @@ func TestCharacterDramaBridgeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	var zeroLifecycle int64
-	if _, err := svc.ChangeLifecycle(withLifecycleAdmin(ctx,u1), u1, LifecycleRequest{ProjectID: x1Create.ProjectID, ExpectedRevisionID: x1ApprovedV1.RevisionID, ExpectedLifecycleVersion: &zeroLifecycle, ChangeID: newID()}, true); err != nil {
+	if _, err := svc.ChangeLifecycle(withLifecycleAdmin(ctx, u1), u1, LifecycleRequest{ProjectID: x1Create.ProjectID, ExpectedRevisionID: x1ApprovedV1.RevisionID, ExpectedLifecycleVersion: &zeroLifecycle, ChangeID: newID()}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.AuthorizeArtifact(ctx, u1, Permission{Action: "read", Version: &x1Portrait, Access: &srcAccess}); !errors.Is(err, ErrForbidden) {
@@ -367,9 +367,11 @@ func TestCharacterDramaBridgeEndToEnd(t *testing.T) {
 		t.Fatalf("expected transient dependency failure on interrupted import, got %v", err)
 	}
 	// Retry with same commit_id recovers cleanly.
-	imported, err := svc.CharacterImport(ctx, u1, importReq)
-	if err != nil {
-		t.Fatalf("import retry failed: %v", err)
+	var imported Result
+	wire := newEntryWire(t, svc)
+	code, err := wire.call(u1, "project.character_import", importReq, true, &imported)
+	if err != nil || code != 200 || !ValidID(imported.RevisionID) {
+		t.Fatalf("MCP import retry failed: %d %v", code, err)
 	}
 	importedReplay, err := svc.CharacterImport(ctx, u1, importReq)
 	if err != nil || importedReplay.RevisionID != imported.RevisionID {

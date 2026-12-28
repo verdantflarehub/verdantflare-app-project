@@ -420,3 +420,31 @@ func TestWorkbenchProductionReadWithSavedDocument(t *testing.T) {
 		t.Fatal("query or rejected shoot changed the saved project", err)
 	}
 }
+
+func TestDirectorTraceMCP(t *testing.T) {
+	f, _, _, restart := setupPublicationIntegration(t)
+	wire := newEntryWire(t, restart())
+	p := f.principal
+	call := func(name string, in, out any) {
+		t.Helper()
+		p.RequestID = newID()
+		status, err := wire.call(p, "project."+name, in, true, out)
+		if status != 200 || err != nil {
+			t.Fatal(name, status, err)
+		}
+	}
+	event := directorEvent{Shot: "SH003", Take: "A", Role: "director-drama", Step: "recommended", Plan: strings.Repeat("b", 64)}
+	text := filmJSON(directorBatch{Version: "1.0.0", Events: []directorEvent{event}})
+	commit := newID()
+	up := []FileUpdate{{Path: traceDir + commit + ".json", Role: "document", MIME: "application/json", Text: &text}}
+	var saved Result
+	call("commit", CommitRequest{ProjectID: f.source.ProjectID, ExpectedRevisionID: f.source.RevisionID, CommitID: commit, Changes: &Changes{UpsertFiles: &up}}, &saved)
+	var result struct {
+		Records  []traceRow `json:"records"`
+		Evidence string     `json:"evidence"`
+	}
+	call("director_trace_list", TraceQuery{ProjectID: f.source.ProjectID, Shot: event.Shot}, &result)
+	if result.Evidence != "client_report_only" || len(result.Records) != 1 || result.Records[0].Revision != saved.RevisionID || len(result.Records[0].Report.Events) != 1 || result.Records[0].Report.Events[0] != event {
+		t.Fatal("report not bound to the committed revision")
+	}
+}

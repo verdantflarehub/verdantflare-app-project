@@ -1,13 +1,29 @@
 import type { DramaEpisode, ProjectFile } from './project-content.ts'
-import { currentWork, workMedia, type WorkItem } from './production-board.ts'
+import { currentWork, rangeLabel, workMedia, type WorkItem } from './production-board.ts'
 
 // Never infer a final take from a preview, a matching filename or a bare shot number.
 export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], tasks: WorkItem[], revision: string) {
   const byId = new Map(files.map(file => [file.file_id, file]))
+  const ranges = new Map<string,{keys:string[],file:ProjectFile,label:string}>()
+  const reserved=new Set<string>()
+  for (const task of tasks) {
+    if (task.target_kind!=='shot_range' || task.phase!=='selected' || !task.selection_event_id ||
+        !task.selected_event_id || task.production_revision_id!==revision || !task.shot_keys?.includes(task.target_key??'')) continue
+    for (const k of task.shot_keys) reserved.add([task.episode_key,task.scene_key,k].join('/'))
+  }
   const adopted = new Map<string, Set<string>>()
   for (const { row, target, file } of currentWork(episodes, tasks, files, revision)) {
     if (!file || !target || !('shot' in target) || !row.selected_event_id || row.timed_out || workMedia(file.path) !== 'video') continue
     const key = [target.episode, target.scene, target.shot].join('/')
+    if (row.target_kind==='shot_range' && row.shot_keys) {
+      const original=byId.get(file.file_id)
+      if (!original) continue
+      for (const k of row.shot_keys) {
+        const member=[target.episode,target.scene,k].join('/')
+        ranges.set(member,{keys:row.shot_keys,file:original,label:rangeLabel(row)+(row.inputs_changed?' · 分镜已修改':'')})
+      }
+      continue
+    }
     const ids = adopted.get(key) ?? new Set<string>()
     ids.add(file.file_id)
     adopted.set(key, ids)
@@ -16,6 +32,9 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
     const scenes = episode.scenes.map(scene => {
       const shots = scene.shots.map(shot => {
         const key = [episode.key, scene.key, shot.key].join('/')
+        const range=ranges.get(key)
+        if (range) return {key,scene,shot,keys:range.keys,label:range.label,issue:'',file:range.file}
+        if (reserved.has(key)) return {key,scene,shot,keys:[shot.key],label:'合拍',issue:'合拍范围或版本已变化，请回原镜核对',file:undefined}
         const selected = shot.selected_result_file_id
         const ids = adopted.get(key) ?? new Set<string>()
         if (selected) ids.add(selected)
@@ -35,8 +54,8 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
             ref.content_ref.artifact_id !== file.content_ref.artifact_id ||
             ref.content_ref.store_id !== file.content_ref.store_id)) ? '原件或版本不符' : ''
         const label = version?.label || (selected ? '第 ' + (shot.result_file_ids.indexOf(selected) + 1) + ' 条' : '岗位已采用')
-        return { key, scene, shot, label, issue, file: !issue && file ? file : undefined }
-      })
+        return { key, scene, shot, keys:[shot.key], label, issue, file: !issue && file ? file : undefined }
+      }).filter(c=>c.shot.key===c.keys[0])
       return { scene, shots }
     })
     return { episode, scenes, clips: scenes.flatMap(s => s.shots).filter(s => s.file) }
@@ -45,7 +64,7 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
 
 export function editNeighbours(group: ReturnType<typeof editingSources>[number], scene: string, shot: string) {
   const items = group.scenes.find(s => s.scene.key === scene)?.shots
-  const index = items?.findIndex(s => s.shot.key === shot) ?? -1
+  const index = items?.findIndex(s => s.keys.includes(shot)) ?? -1
   if (!items || index < 0) return
   const clip = (i: number) => ({ key: items[i].shot.key, file: items[i].file })
   return {

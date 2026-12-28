@@ -112,3 +112,29 @@ test('a missing target or changed project never silently opens the first take', 
  assert.match(changed.html(),/项目已更新/)
  assert.doesNotMatch(changed.html(),/下载本镜原件|上传项目成果|blob:/)
 })
+
+test('a selected range covers both source shots once, including deep links and changed inputs', async ()=>{
+  const combined={...task,target_kind:'shot_range',shot_keys:['SH003','SH004'],selection_event_id:'decision',
+    stage:'shooting',input_count:1,input_files:[{file_id:'a',version_id:'a1'}]}
+  const clips=r=>editingSources(episodes,files,[r],'r')[1]
+  const g=clips(combined)
+  assert.deepEqual(g.clips.map(c=>c.file?.file_id),['a','d'])
+  assert.equal(editNeighbours(g,'S','SH004')?.current.file?.file_id,'d')
+  assert.equal(editNeighbours(g,'S','SH003')?.next,undefined)
+  assert.equal(editNeighbours(g,'S','SH004')?.previous?.file?.file_id,'a')
+  const changed=clips({...combined,inputs_changed:true,input_files:undefined,input_revision_id:'old'})
+  assert.match(changed.clips[1].label,/分镜已修改/)
+  for (const patch of [{shot_keys:['SH003','SH002']},{shot_keys:['SH003','SH003']},{selected_file:{file_id:'d',version_id:'bad'}}]) {
+    assert.match(clips({...combined,...patch}).scenes[0].shots[1].issue,/合拍范围/)
+  }
+  for (const patch of [{selection_event_id:''},{episode_key:'E1'},{phase:'waiting_human'}]) {
+    assert.deepEqual(clips({...combined,...patch}).clips.map(c=>c.file?.file_id),['a','b','c'])
+  }
+  const view=renderer({read:async()=>({project_id,head_revision_id:'r',items:[combined]})})
+  const page=await view.mount('components/drama/DramaEditingView.vue',panel(true,'SH004'))
+  try{
+    assert.match(page.html(),/2 段可剪/)
+    assert.match(page.html(),/SH003–SH004 合拍/)
+    assert.match(page.html(),/blob:d/)
+  }finally{page.unmount()}
+})

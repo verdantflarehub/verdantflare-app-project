@@ -124,9 +124,14 @@ func planDramaCut(old Manifest, req CommitRequest, st filmState, doc contentObje
 	cursor := 0
 	for i, c := range cut.DramaClips {
 		t := &st.Takes[i]
-		file, err := dramaSource(owners, c, old, t.Ref)
-		if err != nil {
-			return preparePlan{}, err
+		binding, combined := cut.ranges[i]
+		file := binding.file
+		if !combined {
+			var err error
+			file, err = dramaSource(owners, c, old, t.Ref)
+			if err != nil {
+				return preparePlan{}, err
+			}
 		}
 		if file == "" {
 			file = newID()
@@ -140,7 +145,12 @@ func planDramaCut(old Manifest, req CommitRequest, st filmState, doc contentObje
 		if c.Episode != episode {
 			episode = ""
 		}
-		items = append(items, contentObject{"source": c, "file_id": file, "take_key": t.Key, "task_id": t.Task, "timeline_in_frame": cursor})
+		item := contentObject{"source": c, "file_id": file, "take_key": t.Key, "task_id": t.Task, "timeline_in_frame": cursor}
+		if combined {
+			item["shot_keys"] = binding.shots
+			item["selection_event_id"] = binding.event
+		}
+		items = append(items, item)
 		cursor += c.Out - c.In
 	}
 	if cursor != cut.Frames {

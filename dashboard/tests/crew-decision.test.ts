@@ -43,11 +43,11 @@ function setup(t:test.TestContext,blocked=false) {
       if(state.decisionError)throw {code:state.decisionError}
       if(state.decisionCode)return {status:state.status,data:{code:state.decisionCode}}
       if(!state.status) throw Error('offline')
-      return {status:state.status,data:{event_id:body.event_id,generation:body.generation,phase:body.action==='select'?'selected':'working'}}
+      return {status:state.status,data:{event_id:body.event_id,generation:body.generation,phase:body.action==='restore_shots'?'waiting_human':body.action==='select'?'selected':'working'}}
     }})
-  const mount=async(media?: (file:string,kind:string)=>Promise<string>,projectFiles=files,open=true)=>{
+  const mount=async(media?: (file:string,kind:string)=>Promise<string>,projectFiles=files,open=true,bodyEpisodes=episodes)=>{
     const panel=await view.mount('components/drama/DramaEditPanel.vue',{
-      reader:{media,project:{project_id,revision_id,manifest:{name:'样例',files:projectFiles}},content:{ai_short_drama:{episodes}}},
+      reader:{media,project:{project_id,revision_id,manifest:{name:'样例',files:projectFiles}},content:{ai_short_drama:{episodes:bodyEpisodes}}},
       choices:[{label:'镜头',target,original:'开门'}],shotDetail:true
     })
     if(open)await panel.click('toggle-text')
@@ -941,4 +941,50 @@ test('first frame excludes pending, unbound and video items, and warns if persis
    assert.doesNotMatch(ui.html(),/草稿已保留在当前标签页/)
    assert.equal(sent.length,0)
  }finally{ui.unmount()}
+})
+
+test('review a whole take from the last shot and restore the exact selected event',async t=>{
+  const {mount,state,sent}=setup(t)
+  const body=structuredClone(episodes)
+  body[0].scenes[0].shots.unshift({key:'first',title:'起身'})
+  const combined={...row,target_kind:'shot_range',target_key:'first',shot_keys:['first','s']}
+  const selected={...combined,phase:'selected',selected_event_id:row.candidate_event_id,selection_event_id:id(90),
+    selected_file:row.candidate_file,candidate_file:undefined,candidate_event_id:undefined}
+  state.items=[combined]
+  const panel=await mount(async id=>'blob:'+id,files,false,body)
+  try{
+    assert.match(panel.html(),/first–s 合拍/)
+    assert.match(panel.html(),/选用合拍版/)
+    state.items=[selected]
+    await panel.click('review-select')
+    assert.equal(sent[0]?.action,'select')
+    assert.match(panel.html(),/恢复分镜选用/)
+    state.items=[combined]
+    await panel.click('restore-shots')
+    assert.equal(sent[1]?.action,'restore_shots')
+    assert.deepEqual(sent[1].submission,{kind:'restore',candidate_event_id:id(7),previous_selection_event_id:id(90)})
+    assert.deepEqual(restoreDecision(JSON.stringify(sent[1]),project_id,revision_id),sent[1])
+    assert.match(panel.html(),/已恢复分镜选用/)
+    assert.match(panel.html(),/选用合拍版/)
+  }finally{panel.unmount()}
+})
+
+test('same-range replacement binds the previous decision and the range progress counts shots once',async t=>{
+  const {mount,state,sent,view}=setup(t)
+  const body=structuredClone(episodes)
+  body[0].scenes[0].shots.unshift({key:'first',title:'起身'})
+  const combined={...row,target_kind:'shot_range',target_key:'first',shot_keys:['first','s']}
+  const selected={...combined,task_id:id(92),phase:'selected',selected_event_id:id(93),selection_event_id:id(94),
+    selected_file:row.candidate_file,candidate_file:undefined,candidate_event_id:undefined}
+  state.items=[combined,selected]
+  const panel=await mount(async id=>'blob:'+id,files,false,body)
+  try{
+    const board=view.module('platform/production-board.ts')
+    const work=board.currentWork(body,state.items,files,revision_id)
+    assert.equal(board.episodeProgress(body[0],undefined,work).selected,2)
+    assert.equal(board.episodeProgress(body[1],undefined,work).selected,0)
+    await panel.click('review-select')
+    assert.equal(sent[0]?.submission.previous_selection_event_id,id(94))
+    assert.deepEqual(restoreDecision(JSON.stringify(sent[0]),project_id,revision_id),sent[0])
+  }finally{panel.unmount()}
 })

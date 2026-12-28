@@ -20,6 +20,7 @@ type CrewFile struct {
 	Purpose   string `json:"purpose,omitempty"`
 }
 type CrewAssignment struct {
+	ShotKeys    []string `json:"shot_keys,omitempty"`
 	Stage       string   `json:"stage,omitempty"`
 	Specialists []string `json:"specialists,omitempty"`
 	EpisodeKey  string   `json:"episode_key,omitempty"`
@@ -179,7 +180,7 @@ func (versions crewVersions) contains(files []CrewFile) bool {
 // A candidate can enter the manifest after dispatch. Only carry a shot
 // across revisions with explicit coordinates and unchanged pinned inputs.
 func (a CrewAssignment) matchesProductionHead(head string, versions crewVersions) bool {
-	if a.Kind != "crew" || a.TargetKind != "shot" || a.TargetKey == "" || head == "" {
+	if a.Kind != "crew" || !a.shotJob() || a.TargetKey == "" || head == "" {
 		return false
 	}
 	if a.Revision != head && (a.EpisodeKey == "" || a.SceneKey == "" || len(a.Inputs) == 0) {
@@ -199,14 +200,14 @@ func crewMember(ctx context.Context, tx pgx.Tx, p Principal, project, subject st
 func crewDirector(role string) bool { return role == "editor" || role == "owner" }
 func (r CrewRequest) dashboardDecision(p Principal) bool {
 	return p.ReviewOrigin == "human_interactive" && ValidID(r.ExpectedRevision) &&
-		(r.Action == "select" || r.Action == "revise") && r.Assignment == nil && r.LeaseToken == "" &&
+		(r.Action == "select" || r.Action == "revise" || r.Action == "restore_shots") && r.Assignment == nil && r.LeaseToken == "" &&
 		r.Submission != nil && ValidID(r.Submission.Candidate) && r.Submission.valid(r.Action)
 }
 func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any, error) {
-	if (r.Action == "revise" || r.ExpectedRevision != "") && !r.dashboardDecision(p) {
+	if (r.Action == "revise" || r.Action == "restore_shots" || r.ExpectedRevision != "") && !r.dashboardDecision(p) {
 		return nil, ErrForbidden
 	}
-	if (r.Action == "dispatch" || r.Action == "reassign") != (r.Assignment != nil) || (r.Action == "submit" || r.Action == "select" || r.Action == "revise" || r.Action == "recover") != (r.Submission != nil) {
+	if (r.Action == "dispatch" || r.Action == "reassign") != (r.Assignment != nil) || (r.Action == "submit" || r.Action == "select" || r.Action == "revise" || r.Action == "restore_shots" || r.Action == "recover") != (r.Submission != nil) {
 		return nil, ErrInvalid
 	}
 	if r.Submission != nil && !r.Submission.valid(r.Action) {
@@ -230,6 +231,12 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 	}
 	if err = advisory(ctx, tx, "crew:"+p.OrganizationID+":"+r.ProjectID+":"+r.TaskID); err != nil {
 		return nil, err
+	}
+	// Read after the range lock: another task may just have superseded this one.
+	if (r.Action == "select" && r.ExpectedRevision != "") || r.Action == "restore_shots" {
+		if err = advisory(ctx, tx, "crew-range:"+p.OrganizationID+":"+r.ProjectID); err != nil {
+			return nil, err
+		}
 	}
 	role, err := crewMember(ctx, tx, p, r.ProjectID, p.SubjectID)
 	if err != nil {
@@ -328,6 +335,15 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 	if r.Action != "recover" && r.Generation != st.Generation {
 		return nil, ErrConflict
 	}
+	isRange := st.Assignment.TargetKind == "shot_range"
+	if isRange {
+		if st.Phase == "selected" && r.Action != "restore_shots" {
+			return nil, ErrConflict
+		}
+		if (r.Action == "select" || r.Action == "restore_shots") && !r.dashboardDecision(p) {
+			return nil, ErrForbidden
+		}
+	}
 	result := crewReceipt{Event: r.Event}
 	switch r.Action {
 	case "dispatch", "reassign":
@@ -338,7 +354,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			return nil, ErrConflict
 		}
 		a := r.Assignment
-		if a == nil || !a.validProductionScope() || !validCrewDigest(a.LeaseSHA) || r.Submission != nil || !ValidID(a.Worker) || !ValidID(a.Collector) || a.Collector == a.Worker || a.Revision != head || a.Kind != "crew" && a.Kind != "craft" || a.Brief == "" || len(a.Brief) > 16000 || a.Budget < 1 || a.Budget > 604800 || len(a.Inputs) > 128 || len(a.TargetKey) > 80 || (a.TargetKind == "") != (a.TargetKey == "") || a.TargetKind != "" && a.TargetKind != "shot" && a.TargetKind != "scene" && a.TargetKind != "edit" {
+		if a == nil || !a.validProductionScope() || !validCrewDigest(a.LeaseSHA) || r.Submission != nil || !ValidID(a.Worker) || !ValidID(a.Collector) || a.Collector == a.Worker || a.Revision != head || a.Kind != "crew" && a.Kind != "craft" || a.Brief == "" || len(a.Brief) > 16000 || a.Budget < 1 || a.Budget > 604800 || len(a.Inputs) > 128 || len(a.TargetKey) > 80 || (a.TargetKind == "") != (a.TargetKey == "") || a.TargetKind != "" && !a.shotJob() && a.TargetKind != "scene" && a.TargetKind != "edit" {
 			return nil, ErrInvalid
 		}
 		if !fresh {
@@ -371,11 +387,16 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			active = st.activeMS(now)
 		}
 		st = CrewState{Assignment: *a, Generation: newID(), Phase: "assigned", WaitAtCheckpointMS: st.externalWaitMS(now), ActiveAtCheckpointMS: &active, RemainingMS: max(0, a.Budget*1000-active)}
-	case "cancel", "resume", "select", "revise":
+	case "cancel", "resume", "select", "revise", "restore_shots":
 		if !crewDirector(role) {
 			return nil, ErrForbidden
 		}
 		switch r.Action {
+		case "restore_shots":
+			if !isRange || st.Phase != "selected" || st.Selected != r.Submission.Candidate || st.SelectionEvent != r.Submission.Previous {
+				return nil, ErrConflict
+			}
+			st.Selected, st.SelectionEvent, st.Selection, st.Phase = "", "", nil, "waiting_human"
 		case "cancel":
 			st.checkpoint(now)
 			st.Generation = newID()
@@ -391,7 +412,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			st.Started = now
 			st.Phase = "working"
 		case "select", "revise":
-			if r.ExpectedRevision != "" && (st.Assignment.Kind != "crew" || st.Assignment.TargetKind != "shot" || st.remaining(now) == 0) {
+			if r.ExpectedRevision != "" && (st.Assignment.Kind != "crew" || !st.Assignment.shotJob() || st.remaining(now) == 0) {
 				return nil, ErrConflict
 			}
 			if r.Action == "revise" && (st.Candidate != r.Submission.Candidate || st.QC == "") {
@@ -400,7 +421,11 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			if st.Phase != "working" && st.Phase != "waiting_human" && !(r.Action == "select" && st.Phase == "selected") {
 				return nil, ErrConflict
 			}
-			if r.Submission.Previous != st.SelectionEvent {
+			if isRange && r.Action == "select" {
+				if err := replaceCrewRange(ctx, tx, p, r, st.Assignment, hash); err != nil {
+					return nil, err
+				}
+			} else if r.Submission.Previous != st.SelectionEvent {
 				return nil, ErrConflict
 			}
 			if st.Candidate == r.Submission.Candidate && st.QC == "" {
@@ -484,6 +509,9 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 					return nil, ErrForbidden
 				}
 			case "candidate":
+				if isRange && (x.Service != "video" || x.Run == "") {
+					return nil, ErrInvalid
+				}
 				if x.Run == "" {
 					var hasRun bool
 					if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM studio.project_crew_events WHERE "+scope+" AND generation=$4 AND receipt ? 'run')", append(key, st.Generation)...).Scan(&hasRun); err != nil {
@@ -510,6 +538,25 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				}
 				if !crewRefs([]CrewFile{*x.File}, m) {
 					return nil, ErrConflict
+				}
+				if isRange {
+					for _, input := range x.Inputs {
+						if input.FileID == x.File.FileID {
+							return nil, ErrConflict
+						}
+					}
+					source, _, err := revision(ctx, tx, p.OrganizationID, r.ProjectID, st.Assignment.Revision)
+					if err != nil {
+						return nil, err
+					}
+					for _, f := range source.Files {
+						if f.Content.VersionID == x.File.VersionID {
+							return nil, ErrConflict
+						}
+					}
+					if err := s.rangeVideo(ctx, p, m, head, x); err != nil {
+						return nil, err
+					}
 				}
 				result.OutputRevision = head
 				st.Candidate = r.Event
@@ -589,7 +636,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 	}
 	if r.Action != "recover" {
 		// Waiting for a human stops the clock even when the input was superseded.
-		if r.Action != "cancel" && r.Action != "pause" {
+		if r.Action != "cancel" && r.Action != "pause" && r.Action != "restore_shots" {
 			m, _, e := revision(ctx, tx, p.OrganizationID, r.ProjectID, head)
 			if e != nil {
 				return nil, e
@@ -639,6 +686,11 @@ func (x CrewSubmission) valid(action string) bool {
 		y.Service, y.Run = "", ""
 		y.File = nil
 		y.Note = ""
+	case "restore_shots":
+		if x.Kind != "restore" || !ValidID(x.Candidate) || !ValidID(x.Previous) {
+			return false
+		}
+		y.Candidate, y.Previous = "", ""
 	case "revise":
 		if x.Kind != "revision" || strings.TrimSpace(x.Note) == "" {
 			return false
@@ -693,13 +745,20 @@ func crewLeaseValid(token, digest string) bool {
 }
 
 func (a CrewAssignment) validProductionScope() bool {
+	if a.TargetKind == "shot_range" {
+		if !a.validRange() {
+			return false
+		}
+	} else if a.ShotKeys != nil {
+		return false
+	}
 	if len(a.Specialists) > 8 || len(a.EpisodeKey) > 64 || len(a.SceneKey) > 64 {
 		return false
 	}
-	if a.SceneKey != "" && (a.EpisodeKey == "" || a.TargetKind != "shot") {
+	if a.SceneKey != "" && (a.EpisodeKey == "" || !a.shotJob()) {
 		return false
 	}
-	if a.EpisodeKey != "" && (a.TargetKind != "shot" && a.TargetKind != "scene") {
+	if a.EpisodeKey != "" && (!a.shotJob() && a.TargetKind != "scene") {
 		return false
 	}
 	switch a.Stage {

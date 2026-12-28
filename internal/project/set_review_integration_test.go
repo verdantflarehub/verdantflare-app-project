@@ -171,4 +171,40 @@ func TestSetReviewDurableRecoveryCASAndGuard(t *testing.T) {
 	if _, err := db.Exec(ctx, "DELETE FROM studio.project_set_review_targets WHERE project_id=$1", f.source.ProjectID); err == nil {
 		t.Fatal("immutable target trigger allowed deletion")
 	}
+
+	t.Run("MCPComment", func(t *testing.T) {
+		// The MCP caller adds a comment; it cannot inherit the dashboard origin.
+		wire := newEntryWire(t, s)
+		caller := f.principal
+		caller.ReviewOrigin = ""
+		call := func(name string, in, out any) {
+			t.Helper()
+			caller.RequestID = newID()
+			status, e := wire.call(caller, "project.review_"+name, in, true, out)
+			if status != 200 || e != nil {
+				t.Fatal(name, status, e)
+			}
+		}
+		open := ReviewOpenRequest{TargetLocator: r.TargetLocator, ExpectedTargetHash: r.ExpectedTargetHash}
+		var before, after ReviewOpenResult
+		call("open", open, &before)
+		if optionalID(before.RecordsHeadRecordID) != result.RecordID {
+			t.Fatal("wrong predecessor")
+		}
+		comment := r
+		comment.CommitID, comment.ExpectedRecordID, comment.ExpectedRevisionID = newID(), before.RecordsHeadRecordID, before.HeadRevisionID
+		comment.Body = "复核本镜布光"
+		var written ReviewAppendResult
+		call("append", comment, &written)
+		var status ReviewStatusResult
+		call("status", StatusRequest{ProjectID: f.source.ProjectID, CommitID: comment.CommitID}, &status)
+		call("open", open, &after)
+		if !ValidID(written.RecordID) || status.Result == nil || status.Result.RecordID != written.RecordID || optionalID(after.RecordsHeadRecordID) != written.RecordID || len(after.Records) != 2 {
+			t.Fatal("comment not persisted")
+		}
+		c, e := loadCommit(ctx, db, caller.OrganizationID, f.source.ProjectID, comment.CommitID)
+		if e != nil || c.Plan.Review == nil || c.Plan.Review.Record.Actor.Origin != "agent" {
+			t.Fatal("comment origin", e)
+		}
+	})
 }

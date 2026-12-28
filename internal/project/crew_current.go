@@ -162,6 +162,9 @@ type crewInputCheck struct {
 }
 
 func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest) (bool, error) {
+	if a.TargetKind == "shot_range" {
+		return check.rangeCurrent(s, ctx, q, p, a, head, current)
+	}
 	if a.TargetKind != "shot" || a.Revision == head {
 		return true, nil
 	}

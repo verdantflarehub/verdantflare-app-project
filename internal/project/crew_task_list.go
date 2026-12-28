@@ -36,6 +36,9 @@ type CrewOpinionEvent struct {
 }
 
 type CrewTaskSummary struct {
+	ShotKeys           []string            `json:"shot_keys,omitempty"`
+	SelectionEvent     string              `json:"selection_event_id,omitempty"`
+	InputsChanged      bool                `json:"inputs_changed,omitempty"`
 	WaitOverdue        bool                `json:"wait_overdue,omitempty"`
 	WaitingRun         *RunRef             `json:"waiting_run,omitempty"`
 	InputFiles         []CrewFile          `json:"input_files,omitempty"`
@@ -166,6 +169,7 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 			InputRevisionID: state.Assignment.Revision, Generation: state.Generation,
 			TargetKind: state.Assignment.TargetKind, TargetKey: state.Assignment.TargetKey}
 		if r.IncludeProduction {
+			item.ShotKeys = state.Assignment.ShotKeys
 			item.Stage, item.Specialists = state.Assignment.Stage, state.Assignment.Specialists
 			item.EpisodeKey, item.SceneKey = state.Assignment.EpisodeKey, state.Assignment.SceneKey
 			item.Updated = updated
@@ -180,7 +184,7 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 			if revisionNote != nil && revisionAt != nil && state.Assignment.Kind == "crew" {
 				item.LastRevisionNote, item.LastRevisionAt = *revisionNote, revisionAt
 			}
-			if len(state.Assignment.Inputs) > 0 || state.Assignment.Kind == "crew" && state.Assignment.TargetKind == "shot" {
+			if len(state.Assignment.Inputs) > 0 || state.Assignment.Kind == "crew" && state.Assignment.shotJob() {
 				assignments[len(items)] = state.Assignment
 			}
 			if progress != nil {
@@ -229,6 +233,17 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 			if e != nil {
 				return nil, e
 			}
+			if a.TargetKind == "shot_range" && item.Phase == "selected" {
+				item.InputsChanged = !current || !a.matchesProductionHead(head, versions)
+				item.ProductionRevision = head
+				if item.SelectedFile == nil || !versions.contains([]CrewFile{*item.SelectedFile}) {
+					item.SelectedFile = nil
+				}
+				if !item.InputsChanged {
+					item.bindInputs(a, head, versions)
+				}
+				continue
+			}
 			if !current {
 				item.CandidateID, item.CandidateFile = "", nil
 				item.SelectedID, item.SelectedFile = "", nil
@@ -238,7 +253,7 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 			if ref, waiting := waits[i]; waiting {
 				item.bindWaitingRun(ref, registered, head, a, versions)
 			}
-			if a.Kind != "crew" || a.TargetKind != "shot" {
+			if a.Kind != "crew" || !a.shotJob() {
 				continue
 			}
 			if a.matchesProductionHead(head, versions) && (item.CandidateFile == nil || versions.contains([]CrewFile{*item.CandidateFile})) &&
@@ -317,7 +332,7 @@ func (s *Service) CrewTaskOpinions(ctx context.Context, p Principal, r CrewTaskO
 }
 
 func (item *CrewTaskSummary) bindWorkFile(state CrewState, file *CrewFile) {
-	if item.TimedOut || state.Assignment.Kind != "crew" || state.Assignment.TargetKind != "shot" ||
+	if item.TimedOut || state.Assignment.Kind != "crew" || !state.Assignment.shotJob() ||
 		state.QC == "" || state.Candidate == "" || file == nil {
 		return
 	}
@@ -325,6 +340,9 @@ func (item *CrewTaskSummary) bindWorkFile(state CrewState, file *CrewFile) {
 	fixed := &CrewFile{FileID: file.FileID, VersionID: file.VersionID}
 	if state.Phase == "selected" && state.Selected == state.Candidate {
 		item.SelectedID, item.SelectedFile = state.Selected, fixed
+		if state.Assignment.TargetKind == "shot_range" {
+			item.SelectionEvent = state.SelectionEvent
+		}
 	} else if (state.Phase == "waiting_human" || state.Phase == "working") && state.Selected == "" {
 		item.CandidateID, item.CandidateFile = state.Candidate, fixed
 	}

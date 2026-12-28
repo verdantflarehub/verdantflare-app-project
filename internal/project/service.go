@@ -307,6 +307,11 @@ func (s *Service) commitWithPreparation(ctx context.Context, p Principal, r Comm
 	return s.commitPrepared(ctx, p, r, r, publication, prepare)
 }
 func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitRequest, original any, publication bool, prepare func(Manifest, CommitRequest) (preparePlan, error)) (Result, error) {
+	return s.commitPreparedTx(ctx, p, r, original, publication, func(_ pgx.Tx, m Manifest, c CommitRequest) (preparePlan, error) {
+		return prepare(m, c)
+	})
+}
+func (s *Service) commitPreparedTx(ctx context.Context, p Principal, r CommitRequest, original any, publication bool, prepare func(pgx.Tx, Manifest, CommitRequest) (preparePlan, error)) (Result, error) {
 	if !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) {
 		return Result{}, ErrInvalid
 	}
@@ -374,7 +379,7 @@ func (s *Service) commitPrepared(ctx context.Context, p Principal, r CommitReque
 				plan, err = changedWithInlineLimit(previous, r, MaxManifestBytes)
 			}
 		} else {
-			plan, err = prepare(previous, r)
+			plan, err = prepare(tx, previous, r)
 		}
 		if err != nil {
 			return Result{}, err
@@ -834,6 +839,7 @@ func (s *Service) Status(ctx context.Context, p Principal, id, commit string) (C
 	}
 	return status, nil
 }
+
 // Creation projects partition the stored work, not its audience. Grant read
 // access only; membership, write, delete and collaboration checks still use role.
 func (s *Service) readable(ctx context.Context, p Principal, id string) error {

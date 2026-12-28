@@ -20,7 +20,7 @@ const props = defineProps<{
 const split = ref(false), rows = ref<WorkItem[]>([]), error = ref(''), busy = ref(false)
 const phases:Record<string,string> = {assigned:'待接单',working:'进行中',waiting_human:'待人工处理',waiting_external:'等待服务结果',selected:'已采用',cancelled:'已取消',submitted:'已提交'}
 const outputs=computed(()=>importedOutputs(props.body.deliverables,props.files))
-const episodes = computed(()=>props.body.episodes.map(ep=>({ep,...episodeProgress(ep,outputs.value)})))
+const episodes = computed(()=>props.body.episodes.map(ep=>({ep,...episodeProgress(ep,outputs.value,work.value)})))
 const season=ref(''), search=ref('')
 const seasons=computed(()=>Array.from(new Set(episodes.value.map(e=>seasonOf(e.ep.title)).filter(Boolean))))
 const visibleEpisodes=computed(()=>episodes.value.filter(({ep},i)=>

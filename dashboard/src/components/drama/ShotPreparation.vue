@@ -89,6 +89,9 @@ async function copy(){
     await navigator.clipboard.writeText([
       '请核对合拍准备。项目 '+project.project_id+' 修订 '+project.revision_id+' 范围 '+range.object,
       '按 '+range.order+' 的剧情顺序。共同要求：'+requirement.value,
+      '合拍范围 '+JSON.stringify({kind:'crew',stage:'shooting',target_kind:'shot_range',
+        episode_key:range.object?.split('/')[1],scene_key:range.object?.split('/')[2],
+        target_key:range.rows?.[0].shot.key,shot_keys:range.rows?.map(r=>r.shot.key),human_required:true}),
       '接手前重读最新项目。逐镜核对动作、对白、人物、造型、参考和人工指定，范围或内容有变化请先指出。仅交回合拍建议，不生成、不拆单、不改选用。'
     ].join('\n'))
     message.value='已复制 VF 委托，尚未派发。'
