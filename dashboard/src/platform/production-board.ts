@@ -1,5 +1,6 @@
 import type { DramaEpisode,DramaDeliverable,ProjectFile,RunRef } from './project-content.ts'
 
+import { savedCut, type SavedCut } from './drama-cut-review.ts'
 import { stagePreview } from './drama-presentation.ts'
 
 export interface WorkItem {
@@ -108,7 +109,14 @@ export function workTarget(episodes: DramaEpisode[], task: WorkItem) {
 export function importedOutputs(deliveries:DramaDeliverable[],files:ProjectFile[]){
   const byId=new Map(files.map(file=>[file.file_id,file]))
   const kinds=new Map<string,string>(),films=new Set<string>(),edits=new Set<string>()
+  const cuts:SavedCut[]=[]
   for(const d of deliveries){
+    const cut=savedCut(d,byId)
+    if(cut){
+      cuts.push(cut)
+      if(cut.episode)edits.add(cut.episode)
+      continue
+    }
     if(!d.key.startsWith('upload_')||d.file_ids.length!==1)continue
     const file=byId.get(d.file_ids[0])
     if(file?.role!=='deliverable')continue
@@ -120,7 +128,7 @@ export function importedOutputs(deliveries:DramaDeliverable[],files:ProjectFile[
     if(kind==='master')films.add(d.episode_key)
     if(kind==='edit'||kind==='project')edits.add(d.episode_key)
   }
-  return {kinds,films,edits,path:(id:string)=>byId.get(id)?.path}
+  return {kinds,films,edits,cuts,path:(id:string)=>byId.get(id)?.path}
 }
 export function episodeProgress(ep: DramaEpisode,imports?:ReturnType<typeof importedOutputs>,work?:ReturnType<typeof currentWork>) {
   const used=new Set<string>()

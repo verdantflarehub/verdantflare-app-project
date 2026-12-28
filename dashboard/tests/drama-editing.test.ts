@@ -138,3 +138,67 @@ test('a selected range covers both source shots once, including deep links and c
     assert.match(page.html(),/blob:d/)
   }finally{page.unmount()}
 })
+
+import { savedCut, cutChapters } from '../src/platform/drama-cut-review.ts'
+import { importedOutputs } from '../src/platform/production-board.ts'
+
+function archivedEdit(key='old') {
+  const film={...files[0],file_id:key+'-film',role:'deliverable',path:'deliverables/edit/'+key+'/film.mp4'}
+  const timeline={...files[1],file_id:key+'-timeline',role:'document',path:'Production/Edits/'+key+'/timeline.json'}
+  const delivery={key,title:'接绳 · 候审片',file_ids:[timeline.file_id,film.file_id],episode_key:'E2'}
+  const source=(shot_key:string,start:number,end:number)=>({episode_key:'E2',scene_key:'S',shot_key,source_in_frame:start,source_out_frame:end})
+  const data={edit_id:key,fps:24,target_frames:240,items:[
+    {source:source('SH002',24,72),timeline_in_frame:0},
+    {source:source('SH003',0,192),timeline_in_frame:48,shot_keys:['SH003','SH004'],selection_event_id:'event'},
+  ]}
+  return {film,timeline,delivery,data}
+}
+test('a saved cut is an edit, never a delivered film, and cannot borrow a namesake timeline',()=>{
+  const a=archivedEdit(),b=archivedEdit('new')
+  const all=[a.film,a.timeline,b.film,b.timeline]
+  const summary=importedOutputs([a.delivery,b.delivery],all)
+  assert.deepEqual(summary.cuts.map(c=>c.timeline),['old-timeline','new-timeline'])
+  assert.deepEqual([...summary.edits],['E2'])
+  assert.equal(summary.films.size,0)
+  const index=new Map(all.map(f=>[f.file_id,f]))
+  assert.equal(savedCut({...a.delivery,file_ids:['old-film','new-timeline']},index)?.timeline,undefined)
+  assert.equal(savedCut({...a.delivery,file_ids:['new-film','old-timeline']},index),undefined)
+})
+test('archived playback uses original cut boundaries, rejecting gaps, overlap, wrong episode and stale film',()=>{
+  const a=archivedEdit(),[one,two]=a.data.items
+  const cut=importedOutputs([a.delivery],[a.film,a.timeline]).cuts[0]
+  const parse=(patch={},duration=10)=>cutChapters(cut,JSON.stringify({...a.data,...patch}),duration)
+  assert.deepEqual(parse().map(c=>[c.at,c.label]),[[0,'SH002'],[48,'SH003–SH004 合拍']])
+  for(const patch of [{edit_id:'new'},{fps:30},{target_frames:239},{items:[one]},{items:[one,{...two,timeline_in_frame:47}]},
+      {items:[one,{...two,shot_keys:['SH003','SH002']}]},{items:[one,{...two,source:{...two.source,episode_key:'E1'}}]},
+      {items:[one,{...two,selection_event_id:''}]},{items:[{...one,source:{...one.source,source_in_frame:-1}},two]}])
+    assert.throws(()=>parse(patch))
+  assert.throws(()=>parse({},10+1/24))
+})
+test('read-only playback loads one fixed cut on demand and returns to the original source after close',async t=>{
+  const a=archivedEdit(), b=archivedEdit('new')
+  const props=panel(false,'SH004')
+  props.reader.project.manifest.files=[...files,a.film,a.timeline,b.film,b.timeline]
+  props.body.deliverables=[a.delivery,b.delivery]
+  const docs=[]
+  props.reader.document=async id=>{docs.push(id);return {text:JSON.stringify(a.data)}}
+  const ui=renderer({read:async()=>{throw Error()}})
+  const page=await ui.mount('components/drama/DramaEditingView.vue',props)
+  t.after(page.unmount)
+  assert.deepEqual(docs,[])
+  assert.match(page.html(),/第二集 · 试剪 2/)
+  await page.click('cut-0')
+  assert.deepEqual(docs,['old-timeline'])
+  assert.match(page.html(),/blob:old-film/)
+  await page.mediaMetadata('cut-film',10)
+  assert.match(page.html(),/SH003–SH004 合拍/)
+  await page.click('chapter-1')
+  assert.match(page.html(),/data-testid="chapter-1"[^>]+aria-current="true"/)
+  await page.click('cut-close')
+  assert.match(page.html(),/blob:c/)
+  await page.click('cut-1')
+  await page.mediaMetadata('cut-film',10)
+  assert.match(page.html(),/blob:new-film/)
+  assert.match(page.html(),/暂不能按镜定位/)
+  assert.doesNotMatch(page.html(),/SH003–SH004 合拍/)
+})

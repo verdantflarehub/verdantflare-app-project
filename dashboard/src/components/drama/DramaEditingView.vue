@@ -10,6 +10,8 @@ import { callTool } from '../../platform/mcp'
 import { useProductionWatch } from '../../platform/production-watch'
 import { useOriginalDownload } from '../../platform/original-download'
 import ShotPlayback from '../ShotPlayback.vue'
+import DramaCutReview from './DramaCutReview.vue'
+import type { SavedCut } from '../../platform/drama-cut-review'
 import DeliveryImport from './DeliveryImport.vue'
 
 const props = defineProps<{
@@ -87,12 +89,14 @@ function changeEpisode(event: Event) {
   picker.value = group.value?.episode.key || ''
   if (target) void router.replace(locate(target))
 }
+const reviewCut = ref<SavedCut>()
+watch([current, paused, denied], () => { reviewCut.value = undefined })
 const edits = computed(() => {
-  const {kinds} = importedOutputs(props.body.deliverables,files)
+  const {kinds,cuts} = importedOutputs(props.body.deliverables,files)
   const uploads = props.body.deliverables.filter(d => ['project','edit'].includes(kinds.get(d.key)||''))
   const existing = new Set(uploads.map(d => d.file_ids[0]))
   const episodes = props.body.episodes.filter(e => e.edit_file_id && !existing.has(e.edit_file_id))
-  return {episodes, uploads, kinds}
+  return {episodes, uploads, kinds, cuts}
 })
 </script>
 <template>
@@ -120,9 +124,9 @@ const edits = computed(() => {
           </div>
           <div class="screen">
             <template v-if="current?.file && neighbours">
-              <ShotPlayback :key="current.key" :reader="reader" :shots="neighbours" :file="current.file.file_id"
+              <ShotPlayback v-if="!reviewCut" :key="current.key" :reader="reader" :shots="neighbours" :file="current.file.file_id"
                 :label="current.title+' · '+current.label" @denied="deny" @sequence="playing=$event" />
-              <div class="row">
+              <div v-if="!reviewCut" class="row">
                 <button class="btn primary" data-testid="download-edit-source" :disabled="playing||downloading"
                   @click="downloadOriginal(reader,current.file.file_id)">{{downloading?'正在取回…':current.keys.length>1?'下载合拍原件':'下载本镜原件'}}</button>
                 <RouterLink v-if="!playing" :to="locate(group.episode.key,current.scene.key,current.shot.key,'quality')">{{current.keys.length>1?'核对合拍版':'回本镜核对'}}</RouterLink>
@@ -142,6 +146,15 @@ const edits = computed(() => {
         </details>
       </template>
       <h2>剪辑表与后期工程</h2>
+      <div v-if="edits.cuts.length" class="projects">
+        <button v-for="(cut,i) in edits.cuts" :key="cut.key" class="edit-row" type="button"
+          :data-testid="'cut-'+i" @click="reviewCut=cut">
+          <small>{{body.episodes.find(e=>e.key===cut.episode)?.title || '跨集'}} · 试剪 {{i+1}}</small>
+          <strong>{{cut.title}}</strong>
+        </button>
+      </div>
+      <DramaCutReview v-if="reviewCut" :key="reviewCut.key" :reader="reader" :cut="reviewCut"
+        @close="reviewCut=undefined" @denied="deny" />
       <DeliveryImport v-if="writable && reader.content?.ai_short_drama && !problem && !busy && (group || !groups.length)" :reader="reader" editing
         :initial-episode="group?.episode.key" @saved="emit('saved')" />
       <p v-if="downloadProblem" role="alert">{{downloadProblem}}</p>
