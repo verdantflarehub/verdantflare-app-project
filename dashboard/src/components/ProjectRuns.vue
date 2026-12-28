@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import {onMounted,computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useHost} from '../platform/host'
-import {runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
+import {type takeForRun,runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
 import type {ProjectOpen,RunRef,ProjectContent} from '../platform/project-content'
 import type {RouteLocationRaw} from 'vue-router'
 import { nativeRunTarget } from '../platform/route-links'
-const props=defineProps<{project:ProjectOpen;drama?:ProjectContent['ai_short_drama'];selected?:RunRef;invalid?:boolean;to:(run:RunRef)=>RouteLocationRaw}>()
+const props=defineProps<{project:ProjectOpen;drama?:ProjectContent['ai_short_drama'];selected?:RunRef;take?:Awaited<ReturnType<typeof takeForRun>>|null;invalid?:boolean;to:(run:RunRef)=>RouteLocationRaw}>()
 const {appSDK}=useHost()
 const shots = computed(() => runShots(props.drama,props.project.project_id))
-const links = (run:RunRef) => shots.value.get(runKey(run)) || []
+const links = (run:RunRef) => props.take === undefined ? shots.value.get(runKey(run)) || [] : props.take ? [props.take] : []
 const selectedShots = computed(() => props.selected ? links(props.selected) : [])
 const denied = ref(false), offline = ref(typeof navigator !== 'undefined' && navigator.onLine === false)
 let hidden = false, disposed = false
@@ -150,7 +150,7 @@ onBeforeUnmount(()=>{
    <li v-for="(shot,i) in selectedShots" :key="i">
      <RouterLink v-if="shot.href && verified" :to="shot.href">{{shot.location}} · {{shot.title}}</RouterLink>
      <span v-else>{{shot.location}} · {{shot.title}}</span>
-     <small>{{shot.selected?'镜头已选用成果':'镜头未选用成果'}}</small>
+     <small>{{ props.take ? (shot.selected ? '此版已选用' : '此版未选用') : (shot.selected?'镜头已选用成果':'镜头未选用成果') }}</small>
    </li>
  </ul>
  <footer v-if="selected && verified">

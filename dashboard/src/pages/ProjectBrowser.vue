@@ -268,7 +268,7 @@ const visibleEntries = computed(() => entries.value.filter(e => (e.title + ' ' +
 const detail = computed(() => entries.value.find(d => d.key === query('item')))
 const reviewShot = computed(() => dramaParam('view') === 'quality' && !!dramaShot.value && !dramaParam('version'))
 const objectTitle = computed(() => dramaParam('file') ? fileTitle.value
-  : dramaParam('fixed') ? '固定修订详情' : dramaParam('run') ? '原生运行详情' : dramaParam('reference') ? '固定来源引用' : dramaParam('candidate') ? drama.value?.world_candidates.find(c => c.key === dramaParam('candidate'))?.name || '入库候选'
+  : dramaParam('fixed') ? '固定修订详情' : dramaParam('run') ? '任务详情' : dramaParam('reference') ? '固定来源引用' : dramaParam('candidate') ? drama.value?.world_candidates.find(c => c.key === dramaParam('candidate'))?.name || '入库候选'
   : dramaParam('lighting') ? '环境与灯光' : dramaParam('package') ? '交付包'
   : dramaParam('setup') ? dramaSetup.value?.label || '戏份布景详情'
   : dramaParam('material') ? dramaMaterial.value?.name || '资料详情'

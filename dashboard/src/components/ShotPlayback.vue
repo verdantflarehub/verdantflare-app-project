@@ -97,7 +97,8 @@ onBeforeUnmount(() => {
 <template>
   <section class="playback" data-testid="shot-playback" aria-label="镜头审片">
     <div class="controls">
-      <strong>{{ active ? active.name : label }}</strong>
+      <strong v-if="active">{{ active.name }}</strong>
+      <slot v-else><strong>{{ label }}</strong></slot>
       <button v-if="!active && chosen && alternate && alternate !== chosen" class="btn" type="button"
         data-testid="switch-take" @click="emit('preview', file === chosen ? alternate : chosen)">
         {{ file === chosen ? '同位置看对照条' : '同位置看已选条' }}

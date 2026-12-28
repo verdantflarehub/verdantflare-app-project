@@ -13,7 +13,7 @@ import {
 } from '../../platform/set-viewer-entry'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
 import { stagePreview } from '../../platform/drama-presentation'
-import { shotRunLink } from '../../platform/production-runs'
+import { shotRunLink, takeRunLink } from '../../platform/production-runs'
 import { mediaKind, reviewShots, dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotPlayback from '../ShotPlayback.vue'
 import ShotLook from './ShotLook.vue'
@@ -57,20 +57,42 @@ const results = computed(() => {
   const key = ['shot', position.episode, position.scene, position.shot].join('/')
   const shots = reviewShots(props.reader.content, { key, position }, project.value, workbench(project.value))
   const paths = new Map(project.value.manifest.files.map(f => [f.file_id, f.path]))
-  const names = new Map(shot.value.versions.filter(v => v.purpose === 'shot_video')
-    .map(v => [v.file_refs.find(f => f.purpose === 'video')?.file_id, v.label]))
+  const versions = new Map(shot.value.versions.filter(v => v.purpose === 'shot_video')
+    .map(v => [v.file_refs.find(f => f.purpose === 'video')?.file_id, v]))
   const files = shot.value.result_file_ids.filter(id => mediaKind(paths.get(id) || '') === 'video')
-    .map((id, i) => ({ id, label: (names.get(id) || '第 ' + (i + 1) + ' 条') +
+    .map((id, i) => ({ id, version: versions.get(id), label: (versions.get(id)?.label || '第 ' + (i + 1) + ' 条') +
       (id === shots.current.file?.file_id ? (props.combinedSelected ? ' · 原分镜' : ' · 已选用') : '') }))
+  const latestVideo = [...shot.value.versions].reverse().find(v=>v.purpose === 'shot_video')?.file_refs.find(f=>f.purpose === 'video')?.file_id
   const selected = files.find(f => f.id === take.value) || files.find(f => f.id === shots.current.file?.file_id) ||
-    files.find(f => f.id === preview.value?.fileId) || files[0]
+    files.find(f => f.id === preview.value?.fileId) || files.find(f => f.id === latestVideo) || files[0]
   if (selected) return { files, shots, selected }
 })
 const legacyResults = computed(() => {
   if (!shot.value || shot.value.versions.length || stage.value === 'boards') return []
   return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId && !results.value?.files.some(f => f.id === id))
 })
-const runLink = computed(() => shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref))
+const viewed = computed(() => props.q('version')
+  ? shot.value?.versions.find(v=>v.key === props.q('version'))
+  : results.value?.selected.version ?? preview.value?.version)
+const fixedVideo = computed(() => props.q('version') && viewed.value?.purpose === 'shot_video'
+  ? viewed.value.file_refs.find(f=>f.purpose === 'video')?.file_id : undefined)
+const takeLink = ref<string>()
+watch([viewed,scope,()=>props.reader], async ([version], _, cleanup) => {
+  takeLink.value = undefined
+  if (version?.purpose !== 'shot_video' || !episode.value || !scene.value || !shot.value) return
+  let current = true
+  cleanup(()=>{ current = false })
+  try {
+    const link = await takeRunLink(props.reader, version, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key})
+    if (current) takeLink.value = link
+  } catch { /* A missing record must not borrow another take's task. */ }
+}, { immediate:true })
+const runLink = computed(() => {
+  const version = viewed.value
+  if (version?.purpose === 'shot_video' && (version.key.startsWith('take-') || (shot.value?.result_file_ids.length ?? 0) > 1)) return takeLink.value
+  if (props.q('version') || (shot.value?.result_file_ids.length ?? 0) > 1) return
+  return shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref)
+})
 const usages = computed(() => shot.value && episode.value && scene.value
   ? shotUses(drama.value, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key}) : [])
 const visibleUses = computed(()=>usages.value.filter(u=>u.setup_key || u.camera_key ||
@@ -129,7 +151,10 @@ function usageMaterial(u: DramaUsage) {
   <template v-if="q('shot') && q('version')">
     <template v-if="shot && shot.versions.some(v => v.key === q('version'))">
       <p class="muted">镜头制作版本 · {{ shot.title }}</p>
-      <DramaVersions fixed :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" />
+      <RouterLink v-if="runLink" class="related-link" :to="runLink">查看关联任务</RouterLink>
+      <ShotPlayback v-if="fixedVideo && viewed" :key="fixedVideo" standalone :reader="reader"
+        :shots="{current:{key:shot.key,file:undefined}}" :file="fixedVideo" :label="viewed.label" />
+      <DramaVersions fixed :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" :playing-file="fixedVideo" />
     </template>
     <p v-else class="empty">当前修订没有此镜头制作版本。</p>
   </template>
@@ -149,17 +174,18 @@ function usageMaterial(u: DramaUsage) {
         <ShotChanges :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section v-if="results" class="panel">
           <h2>{{ results.selected.id === results.shots.current.file?.file_id ? (combinedSelected ? '原分镜 · 恢复后使用' : '整镜已选用') : '本镜审片' }}</h2>
-          <label v-if="results.files.length > 1">对照条次
-            <select data-testid="review-take" :value="results.selected.id"
-              @change="take = ($event.target as HTMLSelectElement).value">
-              <option v-for="item in results.files" :key="item.id" :value="item.id">{{ item.label }}</option>
-            </select>
-          </label>
           <ShotPlayback :key="scope" :reader="reader" :shots="results.shots" :file="results.selected.id"
-            :label="results.selected.label" @preview="take = $event" />
+            :label="results.selected.label" @preview="take = $event">
+            <label v-if="results.files.length > 1" class="take-picker">对照条次
+              <select data-testid="review-take" :value="results.selected.id"
+                @change="take = ($event.target as HTMLSelectElement).value">
+                <option v-for="item in results.files" :key="item.id" :value="item.id">{{ item.label }}</option>
+              </select>
+            </label>
+          </ShotPlayback>
         </section>
         <DramaVersions v-if="preview?.version || (!scoped && shot.versions.length)" :reader="reader"
-          :versions="shot.versions" :selections="shot.selected_versions" :preview-key="preview?.version?.key" />
+          :versions="shot.versions" :selections="shot.selected_versions" :preview-key="viewed?.key" :playing-file="results?.selected.id" />
         <section v-else-if="preview?.fileId && !results?.files.some(f => f.id === preview?.fileId)" class="panel">
           <h2>{{ preview.badge }}</h2>
           <DramaFile :reader="reader" :file-id="preview.fileId" :label="shot.title" />
@@ -250,6 +276,8 @@ function usageMaterial(u: DramaUsage) {
 </template>
 
 <style scoped>
+.take-picker { display:flex; align-items:center; gap:10px; margin-right:auto; min-width:0; color:var(--muted); font-size:13px; white-space:nowrap }
+.take-picker select { min-width:0; padding:8px 12px; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:var(--panel); font:inherit; font-weight:550; text-overflow:ellipsis }
 .with-shots :deep(.image-open > img),
 .with-shots :deep(video[controls]) {
   width: 100%;

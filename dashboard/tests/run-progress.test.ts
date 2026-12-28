@@ -175,7 +175,8 @@ test('opening a stage shows its own visual without changing the selected version
  assert.doesNotMatch(board,/title="film.mp4"/)
  const quality=await render('quality')
  assert.match(quality,/选用成片 <span[^>]*>项目选用/)
- assert.match(quality,/title="film.mp4"/)
+ assert.match(quality,/data-testid="shot-playback"/)
+ assert.doesNotMatch(quality,/video-open-badge|当前查看版本/)
  assert.doesNotMatch(quality,/title="board.png"/)
  const legacy={versions:[],selected_versions:[],image_file_id:'board'}
  assert.match(await render('boards',legacy),/<h2[^>]*>分镜图/)
@@ -265,4 +266,57 @@ test('a missing producer receipt blocks the external task only, recovery reuses 
    assert.doesNotMatch(ui.html(),/open-native-run|已完成/)
    assert.equal(ui.router.currentRoute.value.fullPath,detail)
  }finally{ui.unmount()}
+})
+
+test('the player, take record and task change together without adopting or leaking a late response', async t=>{
+ const videos=['first','second'].map((file_id,i)=>({file_id,path:file_id+'.mp4',role:'video',
+   content_ref:{version_id:projectID.slice(0,-1)+(i+1)}}))
+ const records=videos.map(f=>({file_id:'record-'+f.file_id,path:'Candidates/'+f.content_ref.version_id+'.json',role:'record'}))
+ const versions=videos.map(({file_id,content_ref},i)=>({key:'take-'+content_ref.version_id,label:'原片 '+(i+1),
+   purpose:'shot_video',basis_revision_id:projectID,change_note:'记录 '+file_id,change_record_file_id:records[i].file_id,
+   file_refs:[{file_id,content_ref,purpose:'video'}],review:{state:i?'unreviewed':'approved'},generation_record_file_ids:[]}))
+ const shot={...namedShots[0],versions,selected_versions:[{purpose:'shot_video',version_key:versions[0].key}],
+   result_file_ids:videos.map(f=>f.file_id),selected_result_file_id:'first',run_ref:refs[0]}
+ const source=boundReader([shot])
+ const files=[...videos,...records]
+ const delayed=Promise.withResolvers<void>()
+ const raw=(i:number)=>({episode_key:'ep',scene_key:'river',shot_key:'sh0',version_id:videos[i].content_ref.version_id,
+   run_ref:refs[i],sha256:'a'.repeat(64),size:41,input_revision_id:projectID})
+ let reads=0,broken=false
+ const reader={...source,project:{...source.project,manifest:{...source.project.manifest,files}},
+   file:(key:string)=>files.find(f=>f.file_id===key),media:async(id:string)=>'blob:'+id,
+   download:async(id:string)=>({version:{...videos.find(f=>f.file_id===id)?.content_ref,mime:'video/mp4',size:41,sha256:'a'.repeat(64)}}),
+   document:async(id:string)=>{
+     const index=records.findIndex(r=>r.file_id===id)
+     if(!reads++) await delayed.promise
+     return {mime:'application/json',text:JSON.stringify({...raw(index),...(broken?{scene_key:'another'}:{})})}
+   }}
+ const values:Record<string,string>={episode:'ep',scene:'river',shot:'sh0',view:'quality'}
+ const view=await renderer().mount('components/drama/DramaShotDetail.vue',{reader,q:(k:string)=>values[k]||'',link:()=>base,materialLink:()=>base,target:'shot'})
+ t.after(view.unmount)
+ assert.match(view.html(),/blob:first/)
+ await view.change('review-take','second')
+ delayed.resolve()
+ await view.settle()
+ const html=decodeURIComponent(view.html())
+ assert.match(html,/blob:second/)
+ assert.match(html,/原片 2 <span[^>]*>未选用候选/)
+ assert.match(html,/run=video:native-task-1/)
+ assert.doesNotMatch(html,/run=video:native-task-0|当前查看版本|video-open-badge|查看本版制作依据/)
+ assert.match(html,/回片记录/)
+ await view.click('switch-take')
+ assert.match(decodeURIComponent(view.html()),/run=video:native-task-0/)
+ assert.match(view.html(),/原片 1 <span[^>]*>项目选用/)
+ const path=shotRunLink(projectID, refs, refs[1], versions[1].key)!
+ const back=await renderer({request:async()=>boundResponse(0)}).mount('components/ProjectShared.vue',{reader,tab:'runs'},path)
+ t.after(back.unmount)
+ assert.ok(back.html().includes('/production/quality/ep/river/sh0?version='+versions[1].key))
+ assert.match(back.html(),/此版未选用/)
+ await back.navigate(shotRunLink(projectID, refs, refs[0], versions[1].key)!)
+ assert.doesNotMatch(back.html(),/production\/|此版已选用/)
+ broken=true
+ await view.change('review-take','second')
+ await view.settle()
+ assert.doesNotMatch(view.html(),/查看关联任务/)
+ assert.equal(shot.selected_result_file_id,'first')
 })

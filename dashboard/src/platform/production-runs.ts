@@ -1,11 +1,53 @@
-import type { ProjectContent, RunRef } from './project-content.ts'
+import type { ProjectReader } from './project-reader.ts'
+import type { DramaVersion, ProjectContent, RunRef } from './project-content.ts'
 import { dramaHref, isDramaKey, parseDramaPath } from './drama-route.ts'
 
-export function shotRunLink(projectId:string, refs:RunRef[], run?:RunRef|null) {
+export function shotRunLink(projectId:string, refs:RunRef[], run?:RunRef|null, version?:string) {
   if (!run || !projectId || parseDramaPath('/ai_short_drama/'+projectId)?.projectId !== projectId) return
   const locator = run.service_id + ':' + run.run_id
   if (!selectedRun(refs,locator)) return
-  return dramaHref({projectId,tab:'runs',query:{run:locator}})
+  return dramaHref({projectId,tab:'runs',query:{run:locator,version}})
+}
+
+// A shot can have several takes. Only a matching delivery record identifies
+// the run behind one fixed video. The shot-level reference may be much older.
+export async function takeRunLink(reader: ProjectReader, version: DramaVersion,
+  position: {episode:string;scene:string;shot:string}) {
+  const project = reader.project
+  const video = version.file_refs.find(f => f.purpose === 'video')
+  const id = version.change_record_file_id
+  if (!project || !video || !id || version.purpose !== 'shot_video') return
+  const fixed = video.content_ref.version_id
+  const record = reader.file(id)
+  if (record.role !== 'record' || record.path !== 'Candidates/'+fixed+'.json' || version.key !== 'take-'+fixed) return
+  const [doc, media] = await Promise.all([reader.document(id),reader.download(video.file_id)])
+  if (doc.mime !== 'application/json') return
+  const data = JSON.parse(doc.text)
+  const run = data?.run_ref
+  if (run?.service_id !== 'video' || typeof run.run_id !== 'string' || !run.run_id ||
+      data.episode_key !== position.episode || data.scene_key !== position.scene || data.shot_key !== position.shot ||
+      data.input_revision_id !== version.basis_revision_id || data.version_id !== fixed ||
+      media.version.version_id !== fixed || data.sha256 !== media.version.sha256 || data.size !== media.version.size) return
+  return shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)
+}
+
+// The version in a URL is a locator only. Check a single matching record
+// against the selected task instead of downloading every take in the film.
+export async function takeForRun(reader:ProjectReader, run:RunRef, key:string) {
+  const drama = reader.content?.ai_short_drama, project = reader.project
+  if (!drama || !project || !key.startsWith('take-') || !isDramaKey(key)) return
+  const matches = drama.episodes.flatMap(ep => ep.scenes.flatMap(scene => scene.shots.flatMap(shot =>
+    shot.versions.filter(v=>v.key === key && v.purpose === 'shot_video').map(version=>({ep,scene,shot,version})))))
+  if (matches.length !== 1) return
+  const {ep,scene,shot,version} = matches[0]
+  const position = {episode:ep.key,scene:scene.key,shot:shot.key}
+  const verified = await takeRunLink(reader, version, position)
+  if (!verified || verified !== shotRunLink(project.project_id,project.manifest.run_refs || [],run,key)) return
+  return {
+    location:ep.title+' · '+scene.title, title:shot.title+' · '+version.label,
+    selected:shot.selected_versions.some(v=>v.purpose==='shot_video' && v.version_key===key),
+    href:dramaHref({projectId:project.project_id,tab:'production',view:'quality',...position,query:{version:key}})
+  }
 }
 
 function uniqueKeys(items:{key:string}[]) {

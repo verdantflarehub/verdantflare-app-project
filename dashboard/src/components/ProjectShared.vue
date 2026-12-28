@@ -13,7 +13,7 @@ import { filePurpose, fileLimit, groupedFileLabels } from '../platform/file-purp
 import { assetMatch, projectAssets } from '../platform/workbench-assets'
 import { types, workbench, workObjects, type Workbench } from '../platform/workbench'
 import ProjectRuns from './ProjectRuns.vue'
-import { selectedRun } from '../platform/production-runs'
+import { selectedRun, takeForRun } from '../platform/production-runs'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectCandidateDetail from './ProjectCandidateDetail.vue'
 import ProjectSourceDetail from './ProjectSourceDetail.vue'
@@ -60,6 +60,17 @@ let fileGeneration = 0
 const error = ref('')
 const runs = computed(() => project.value.manifest.run_refs || [])
 const run = computed(() => selectedRun(runs.value,q('run')))
+const take = ref<Awaited<ReturnType<typeof takeForRun>>>()
+watch([run,()=>q('version'),()=>props.reader,()=>props.tab], async ([task,key,reader,tab],_,cleanup)=>{
+  take.value = undefined
+  if (tab !== 'runs' || !task || !key) return
+  let current = true
+  cleanup(()=>{ current = false })
+  try {
+    const result = await takeForRun(reader,task,key)
+    if (current) take.value = result
+  } catch { /* Keep task status available without an unverified shot link. */ }
+}, {immediate:true})
 const refs = computed(() => project.value.manifest.asset_refs || [])
 const sources = computed(() => projectSources(props.reader.content))
 const source = computed(() => sources.value.find(s => s.key === q('reference')))
@@ -69,7 +80,7 @@ const referenceUsages = computed(() => (props.reader.content?.ai_short_drama?.us
 const unassigned=computed(()=>unassignedSources(props.reader.content,refs.value))
 const choices=computed(()=>sourceTargets(props.reader.content,project.value.manifest.files))
 const selected=ref(''), assigning=ref(false)
-const reload=inject<()=>void>('reloadProject')
+const reload=inject<(()=>void)|undefined>('reloadProject',undefined)
 let importer:ReturnType<typeof createAssetImport>|undefined
 function resetAssignment(){
   importer?.dispose()
@@ -169,7 +180,8 @@ onBeforeUnmount(() => { alive = false; generation++; fileGeneration++; stop() })
       <p v-if="!files.length" class="empty">暂无匹配文件。</p></template>
     </template>
     <template v-else-if="tab === 'runs'">
-      <ProjectRuns :invalid="!!route.query.run && !run" :project="project" :drama="reader.content?.ai_short_drama" :selected="run" :to="r=>link({run:r.service_id+':'+r.run_id})" />
+      <ProjectRuns :invalid="!!route.query.run && !run" :project="project" :drama="reader.content?.ai_short_drama"
+        :take="run && q('version') ? take || null : undefined" :selected="run" :to="r=>link({run:r.service_id+':'+r.run_id,version:undefined})" />
       <p v-if="!q('run') && !runs.length" class="empty">暂无关联制作任务。</p>
     </template>
     <template v-else-if="tab === 'references'">

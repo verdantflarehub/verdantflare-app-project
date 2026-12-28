@@ -13,6 +13,7 @@ const stages=[
   ['editing','剪辑','editing','production'],
   ['delivery','成片交付','delivery','delivery']
 ]
+const takeTask=computed(()=>props.location.tab==='runs' && props.location.query.run && props.location.query.version?.startsWith('take-'))
 const stage=computed(()=>{
   const {tab,view}=props.location
   if(tab==='desk')return 'shoot'
@@ -20,7 +21,7 @@ const stage=computed(()=>{
   if(tab==='production')return view && ['quality','boards','editing'].includes(view)?view:'shoot'
   if(tab==='overview'||tab==='script')return tab
   if(tab==='music')return 'editing'
-  if(tab==='continuity')return 'quality'
+  if(tab==='continuity'||takeTask.value)return 'quality'
   if(['files','runs','references','delivery'].includes(tab))return 'delivery'
   return 'materials'
 })
@@ -32,7 +33,7 @@ const groups:Record<string,string[][]>={
   delivery:[['delivery','成果与交付'],['files','文件'],]
 }
 const current=computed(()=>props.location.tab==='script'&&props.location.kind==='character'?'bio':
-  props.location.tab==='production'?stage.value:props.location.tab)
+  props.location.tab==='production'||takeTask.value?stage.value:props.location.tab)
 function path(key:string,tab=key) {
   const view:DramaView={projectId:props.location.projectId,tab,query:{}}
   if (key==='bio') { view.tab='script';view.kind='character' }
