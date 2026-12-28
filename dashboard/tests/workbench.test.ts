@@ -866,7 +866,7 @@ test('Music3 validates the saved song separately from an unfinished arrangement'
     ['', '', false, '需要填写歌词和'],
     ['编配', '  ', false, '编配可单独保存'],
     ['', '输入', false, '还需填写「音乐风格与编配」'],
-    ['编配', '', true, '生成前请先保存本曲的修改'],
+    ['编配', '', true, '编配可单独保存'],
     ['编配', '一二三四五', false, '歌词过长，请缩短至 4 字以内'],
     ['编配', '🌧️文字', false, ''],
   ] as const) {
@@ -878,7 +878,6 @@ test('Music3 validates the saved song separately from an unfinished arrangement'
       const html = view.html()
       assert.equal(/<button[^>]*disabled="true"[^>]*data-testid="generate"/.test(html), !!hint, html)
       if (hint) assert.ok(html.includes(hint), html)
-      if (unsaved) assert.doesNotMatch(html, /还需填写歌词|编配可单独保存/)
     } finally { view.unmount() }
   }
   const long = await ui.mount('components/WorkbenchGeneration.vue', {
@@ -1026,4 +1025,56 @@ test('creative progress ignores late reads from before a suspension and reloads 
     await view.settle()
     assert.doesNotMatch(view.html(), /新进度/)
   } finally { view.unmount() }
+})
+
+test('direct generation waits for the saved draft, cancels without writing and ignores duplicate clicks', async t => {
+  const { reactive, nextTick } = await import('vue')
+  const prev = globalThis.window, storage = globalThis.localStorage, values = new Map()
+  globalThis.localStorage = {
+    getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k),
+  }
+  let accept = false, saves = 0, finish
+  globalThis.window = { localStorage, confirm: () => accept }
+  t.after(() => { globalThis.window = prev; globalThis.localStorage = storage })
+  const sent = []
+  const ui = renderer({ capability: async (_, args) => {
+    if (args.action === 'catalog') return [{
+      label: '模型', path: 'test', model: 'one', mode: 'text_to_video', personalBlockers: [],
+      aspectRatios: ['16:9'], durations: [5], resolutions: [], qualityProfiles: [],
+    }]
+    sent.push(args)
+    return { status: 'not_sent', intentId: args.intentId }
+  } })
+  const props = reactive({
+    project: { project_id: id(1), revision_id: id(2), manifest: { category: 'creative_video', files: [] } },
+    object: 'main', medium: 'video', disabled: false, unsaved: true,
+    fields: { prompt: { value: '保留手部位置', version: '' } },
+    prepare: async () => {
+      saves++
+      if (saves === 1) return false
+      await new Promise(resolve => { finish = resolve })
+      props.project.revision_id = id(5)
+      props.fields.prompt.version = id(6)
+      props.unsaved = false
+      await nextTick()
+      return true
+    },
+  })
+  const view = await ui.mount('components/WorkbenchGeneration.vue', props)
+  t.after(() => view.unmount())
+  assert.doesNotMatch(view.html(), /data-testid="generation-(model|aspect|duration)"/)
+  await view.click('generate')
+  assert.equal(saves, 0)
+  accept = true
+  await view.click('generate')
+  assert.equal(saves, 1)
+  assert.equal(sent.length, 0)
+  await Promise.all([view.click('generate'), view.click('generate')])
+  assert.equal(saves, 2)
+  assert.equal(sent.length, 0)
+  finish()
+  await view.settle()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].revisionId, id(5))
+  assert.equal(sent[0].prompt, '保留手部位置')
 })

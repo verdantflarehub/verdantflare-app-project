@@ -40,6 +40,7 @@ const props = defineProps<{
   medium: string
   disabled: boolean
   unsaved?: boolean
+  prepare?: () => Promise<boolean>
   fields: Record<string, WorkField>
 }>()
 const emit = defineEmits<{ record: [ops: WorkbenchChange[]]; pending: [busy: boolean] }>()
@@ -92,7 +93,6 @@ const versions = computed(() => previewInputsFor(props.project, props.fields))
 const stale = computed(() => result.value && result.value.versions !== versions.value)
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const invalid = computed(() => {
-  if (music.value && props.unsaved) return '生成前请先保存本曲的修改。'
   const ref = props.fields.reference
   if (ref?.value) {
     const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
@@ -143,6 +143,7 @@ const ready = computed(
     !loading.value &&
     !unavailable.value &&
     !props.disabled &&
+    (!props.unsaved || !!props.prepare) &&
     !busy.value &&
     !invalid.value &&
     props.fields.prompt?.value.trim() &&
@@ -297,7 +298,7 @@ onMounted(() => {
   if (direct.value) void load()
 })
 function useOutput(artifactId: string, sha256: string) {
-  if (!recorded.value || !result.value?.taskId || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
+  if (!recorded.value || !result.value?.taskId || props.unsaved || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
   emit('record', [
     {
       object: props.object,
@@ -311,7 +312,7 @@ function useOutput(artifactId: string, sha256: string) {
   ])
 }
 async function run(submit: boolean) {
-  if (busy.value || props.disabled || (submit && (!ready.value || outstanding.value))) return
+  if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : props.unsaved)) return
   const startingVersion = props.fields.generation?.version
   const previous = result.value
   const m = option.value
@@ -321,7 +322,18 @@ async function run(submit: boolean) {
       : [video.value ? modelLabel(m) : m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
           .filter(Boolean)
           .join(' · ')
-    if (!window.confirm('提交 ' + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
+    const action = props.unsaved ? '保存修改并提交 ' : '提交 '
+    if (!window.confirm(action + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
+    if (props.unsaved) {
+      busy.value = true
+      try {
+        if (!(await props.prepare?.())) return
+      } finally {
+        busy.value = false
+      }
+      if (!active || props.unsaved || !ready.value || outstanding.value || option.value !== m ||
+          props.fields.generation?.version !== startingVersion) return
+    }
     baseVersion = props.fields.generation?.version ?? ''
     result.value = {
       versions: versions.value,
@@ -461,19 +473,24 @@ async function run(submit: boolean) {
       /></label>
     </template>
     <template v-else-if="option">
-      <select data-testid="generation-model" aria-label="生成模型" v-model="selected">
+      <span v-if="choices.length === 1">{{ modelLabel(option) }}</span>
+      <select v-else data-testid="generation-model" aria-label="生成模型" v-model="selected">
         <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
-      <select data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
+      <span v-if="option.aspectRatios.length === 1">{{ aspect }}</span>
+      <select v-else-if="option.aspectRatios.length > 1" data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
       </select>
-      <select data-testid="generation-resolution" v-if="option.resolutions.length" v-model="resolution" aria-label="分辨率">
+      <span v-if="option.resolutions.length === 1">{{ resolution }}</span>
+      <select data-testid="generation-resolution" v-else-if="option.resolutions.length" v-model="resolution" aria-label="分辨率">
         <option v-for="v in option.resolutions" :key="v">{{ v }}</option>
       </select>
-      <select v-if="option.qualityProfiles.length" v-model="quality" aria-label="画质">
+      <span v-if="option.qualityProfiles.length === 1">{{ quality }}</span>
+      <select v-else-if="option.qualityProfiles.length" v-model="quality" aria-label="画质">
         <option v-for="v in option.qualityProfiles" :key="v">{{ v }}</option>
       </select>
-      <select data-testid="generation-duration" v-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
+      <span v-if="option.durations?.length === 1">{{ seconds }} 秒</span>
+      <select data-testid="generation-duration" v-else-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
         <option v-for="n in option.durations" :key="n" :value="n">{{ n }} 秒</option>
       </select>
       <label v-else-if="option.seconds"
@@ -494,11 +511,11 @@ async function run(submit: boolean) {
       data-testid="generate"
       @click="run(true)"
     >
-      生成{{ video ? '视频' : music ? '音乐' : '图像' }}
+      {{ unsaved ? '保存并生成' : '生成' }}{{ video ? '视频' : music ? '音乐' : '图像' }}
     </button>
     <p v-if="result">
       {{ result.model }} · {{ statusLabel }}
-      <button class="btn" :disabled="busy || disabled" data-testid="query-generation" @click="run(false)">
+      <button class="btn" :disabled="busy || disabled || unsaved" data-testid="query-generation" @click="run(false)">
         查询原单
       </button>
     </p>
@@ -511,6 +528,7 @@ async function run(submit: boolean) {
       class="btn"
       :disabled="
         disabled ||
+        unsaved ||
         busy ||
         !output.artifactId.startsWith('vfa1_') ||
         fields.candidate?.file_version === output.artifactId.slice(5)

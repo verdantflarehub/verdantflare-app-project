@@ -287,3 +287,38 @@ test('handoff keeps exact source including object and rejects a different source
  assert.equal(f.creates.size,1)
  c.dispose()
 })
+
+test('verified creation opens the editable project directly and archives the original receipt', async t => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  t.after(() => {
+    if (prior) Object.defineProperty(globalThis, 'document', prior)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  const f = fixture(), previous = globalThis.window
+  globalThis.window = { localStorage: f.storage }
+  t.after(() => { globalThis.window = previous })
+  const ui = renderer({ request: async args => {
+    if (args.path === '/api/v1/project/list')
+      return { status: 200, data: { creation_groups: [], can_create_personal: true } }
+    f.responseEdit(data => {
+      data.manifest.extensions = { 'studio.production_format': args.body.production_format }
+      return data
+    })
+    return f.sdk.app.request(args)
+  } })
+  for (const category of ['ai_short_drama', 'creative_video', 'image', 'music', 'script']) {
+    const form = await ui.mount('pages/CreateProjectPage.vue', { modal: true, initialCategory: category },
+      '/projects', { routerView: true })
+    try {
+      assert.doesNotMatch(form.html(), /data-testid="creation-destination"/)
+      await form.fill('project-name', '渡口')
+      await form.submit('submit-project')
+      const route = form.router.currentRoute.value
+      if (category === 'ai_short_drama') assert.equal(route.path, '/ai_short_drama/' + id(1) + '/desk')
+      else assert.deepEqual(route.query, { project: id(1), category, tab: 'desk' })
+      assert.ok([...f.records.keys()].every(key => key.includes(':terminal:')))
+    } finally { form.unmount() }
+  }
+  assert.equal(f.creates.size, 5)
+})

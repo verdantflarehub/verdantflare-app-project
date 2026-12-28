@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { useHost } from '../platform/host'
 import { useCreationDestination } from '../platform/creation-destination'
 import { formatsFor, formats, type ProductionFormat, createBodyLimit, createCategories, workCategories, createError, createProjectCreator, createRequestBytes, type CreateRecord, type CreateResult, type CreateState } from '../platform/project-create'
-import { projectTarget } from '../platform/route-links'
+import { dramaBrowserTarget } from '../platform/drama-route'
 
 import MVSourcePicker from '../components/MVSourcePicker.vue'
 import type { SourceWork } from '../platform/project-content'
@@ -59,9 +59,9 @@ async function task(work: (c: NonNullable<typeof client.value>) => Promise<void>
   try { await work(c) } catch (reason) { if (alive && revision === generation) error.value = createError(reason) }
   finally { if (alive && revision === generation) { sync(); busy.value = false } }
 }
-function create() {
+async function create() {
   if (sourceChanged.value || missingSong.value || category.value === 'character' || pending.value || !permitted.value || !choices.some(c => c.key === category.value) || bodyBytes.value > createBodyLimit) return
-  void task(async c => {
+  await task(async c => {
     const original=destination.value
     // The parent can recreate the source prop while showing the busy state.
     const chosen = source.value && { ...source.value }
@@ -76,21 +76,26 @@ function create() {
     if (!current(c)) return
     sync(); const value = await c.submit(); if (current(c)) result.value = value.result
   })
+  if (!props.returnToCaller && result.value) await viewProject()
 }
 function recover() { void task(async c => { const value = await c.submit(); if (current(c)) result.value = value.result }) }
 function resetDraft() { clearSong(); productionFormat.value=defaultFormat(initialCategory); name.value = ''; category.value = initialCategory; entryPath.value = 'review.md'; entryText.value = initialText }
 function createAgain() { void task(async c => { await c.clearTerminal(); if (current(c)) { result.value = undefined; resetDraft(); sync() } }) }
 async function viewProject() {
   if (!client.value || !result.value || state.value !== 'committed' || busy.value || hidden.value) return
-  const c = client.value, target = projectTarget(result.value.project_id, result.value.revision_id)
+  const c = client.value
   if (props.returnToCaller) {
     void task(async original => { const value = result.value!; await original.clearTerminal(); if (current(original)) emit('created', value) })
     return
   }
+  if (!pending.value) return
+  const query = { category: pending.value.request.category, project: result.value.project_id, tab: 'desk' }
+  const target = dramaBrowserTarget('/projects', query) || { path: '/projects', query }
   try {
     if (current(c)) {
       if(c.pending()) await c.clearTerminal()
-      if(await router.push(target.path)) throw Error()
+      if (!current(c) || hidden.value) return
+      if (await router.push(target)) throw Error()
       emit('close')
     }
   } catch { if (current(c)) error.value = '项目已创建，暂时无法打开，请稍后重试。' }
@@ -133,11 +138,11 @@ onBeforeUnmount(() => { resetDestination(); alive = false; generation++; client.
     </section>
     <p v-else-if="returnToCaller && initialCategory === 'character'" role="status">没有待恢复的角色关联。</p>
     <form v-else-if="client" data-testid="submit-project" class="panel" @submit.prevent="create">
-      <h2 v-if="!songHandoff">项目信息</h2>
       <p v-if="sourceChanged" role="alert">制作来源已变化或暂不可用，请关闭后重新核对。</p>
       <p v-else-if="sourceWork && sourceLabel">本片音源为「{{ sourceLabel }}」。后续改选不会更换本片音源。</p>
       <p v-else-if="sourceWork">将固定引用本次选择的{{category==='creative_video'?'音频':'剧本定稿'}}，后续修改原作不会更换来源。</p>
-      <label v-if="destinations.length">项目归属
+      <p v-if="destinations.length === 1 && destination" class="hint">项目归属 · {{ destinations[0].label }}</p>
+      <label v-else-if="destinations.length">项目归属
         <select :value="destination" data-testid="creation-destination" :disabled="busy || checking || hidden"
           @change="selectDestination(($event.target as HTMLSelectElement).value)">
           <option disabled value="">请选择项目归属</option>

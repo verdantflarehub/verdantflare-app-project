@@ -179,6 +179,15 @@ const needsReview = (field: string) =>
   bases.value[field] !== fields.value[field]?.version || fileChanged(field)
 const unresolved = computed(() => Object.keys(changes.value).some(needsReview))
 const dirty = computed(() => Object.keys(changes.value).length > 0)
+// Validate the visible draft. The host receives only the revision read back after saving.
+const generationFields = computed(() => {
+  if (!dirty.value) return fields.value
+  const draft = { ...fields.value }
+  for (const [key, value] of Object.entries(changes.value)) {
+    draft[key] = { value, version: '', human: true, file_version: fileVersions.value[key] }
+  }
+  return draft
+})
 const media = computed(() => project.value.manifest.files.filter((f) => mediaKind(f.path) !== 'file'))
 const shotImagesOnly = computed(() => form.value === 'mv')
 const referenceTypes = computed(() =>
@@ -661,7 +670,11 @@ async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | '
     emit('saved', next)
     await nextTick()
     note.value = '已保存'
-    if (next.project?.revision_id !== next.project?.head_revision_id) await refresh()
+    if (next.project?.revision_id !== next.project?.head_revision_id) {
+      await refresh()
+      note.value = '已保存，但项目又有更新。请核对当前稿后继续。'
+      return false
+    }
     return true
   } catch (e) {
     if (!alive) return false
@@ -684,6 +697,14 @@ async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | '
     busy.value = false
     recovery.value = pendingWork()
   }
+}
+async function saveBeforeAction() {
+  if (!writer.value || busy.value || conflict.value || recovery.value || unresolved.value) return false
+  const target = current.value.key
+  const id = project.value.project_id
+  if (dirty.value && !(await save())) return false
+  return alive && writer.value && !dirty.value && !recovery.value && !conflict.value &&
+    current.value.key === target && project.value.project_id === id
 }
 async function add(count = 1) {
   if (dirty.value || busy.value) return
@@ -775,7 +796,7 @@ async function upload(event: Event, song = false, original = false) {
   if (
     !file ||
     !writer.value ||
-    dirty.value ||
+    (dirty.value && (song || original)) ||
     busy.value ||
     generating.value ||
     recovery.value ||
@@ -804,6 +825,7 @@ async function upload(event: Event, song = false, original = false) {
     note.value = shotImagesOnly.value ? 'MV 镜头参考请使用 JPG、PNG 或 WebP 图片。' : '暂不支持该文件类型。'
     return
   }
+  if (dirty.value && !(await saveBeforeAction())) return
   const slot = song ? mvAudioObject : original ? originalVideoObject : current.value.key
   const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, slot)
   generating.value = true
@@ -938,7 +960,7 @@ async function copyHandoff() {
     note.value = '暂时无法复制，请检查剪贴板权限。'
   }
 }
-watch([() => current.value.key, skill, () => project.value.revision_id], () => {
+watch([() => current.value.key, skill, dirty, () => project.value.revision_id], () => {
   plan.value = ''
   allowPlanCopy.value = false
 })
@@ -987,7 +1009,8 @@ const roleNames: Record<string, string> = {
   'crew-style': '视觉风格设计专员',
 }
 async function requestPlan() {
-  if (!writer.value || dirty.value || busy.value || generating.value || !video.value || skill.value !== '导演安排') return
+  if (generating.value || !video.value || skill.value !== '导演安排' || !read('requirement').trim()) return
+  if (!(await saveBeforeAction()) || generating.value || skill.value !== '导演安排') return
   const key = current.value.key,
     revision = project.value.revision_id
   plan.value = ''
@@ -1453,10 +1476,10 @@ function exportText() {
                   class="btn"
                   v-if="!allowPlanCopy"
                   data-testid="director-plan"
-                  :disabled="generating || dirty || !read('requirement').trim()"
+                  :disabled="generating || conflict || unresolved || !read('requirement').trim()"
                   @click="requestPlan"
                 >
-                  请导演建议分工
+                  {{ dirty ? '保存并请导演建议分工' : '请导演建议分工' }}
                 </button>
                 <template v-else>
                   <p>可把本次要求交给有项目权限的 VF 智能体。尚未派发。</p>
@@ -1502,7 +1525,7 @@ function exportText() {
               /></template>
             </div>
             <template v-else>
-              <label v-if="!script"
+              <label v-if="!script && (references.length || read('reference'))"
                 >参考资料<select :value="read('reference')" @change="input('reference', $event)">
                   <option value="">不使用参考</option>
                   <option v-for="f in references" :key="f.file_id" :value="f.file_id">
@@ -1511,11 +1534,11 @@ function exportText() {
                 </select></label
               >
               <label v-if="!script && writer" class="btn"
-                >＋ 本机参考<input
+                >{{ dirty ? '保存并添加参考' : '＋ 本机参考' }}<input
                   type="file"
                   hidden
                   :accept="referenceTypes"
-                  :disabled="dirty"
+                  :disabled="unresolved || conflict"
                   @change="upload"
               /></label>
               <label v-if="category === 'creative_video' && writer" class="btn"
@@ -1565,7 +1588,8 @@ function exportText() {
             >
             <button
               v-else-if="dirty || rangeEdit"
-              class="btn primary"
+              class="btn"
+              :class="{ primary: script || (!!skill && skill !== '导演安排') }"
               data-testid="save-workbench"
               :disabled="busy || generating || !writer || unresolved"
               @click="saveInput"
@@ -1585,7 +1609,7 @@ function exportText() {
             <small v-if="!project.production_phase || (writer && note)">{{ writer ? note : '只读' }}</small>
           </div>
           <div v-for="(value, k) in changes" :key="k" class="prior">
-            <p>已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}</p>
+            <p v-if="fields[k] || needsReview(k)">已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}</p>
             <template v-if="needsReview(k) && !recovery">
               <p v-if="fileChanged(k)">原件已变化，请重新选择。</p>
               <p v-else>这一处已更新。我的输入 · {{ showValue(k, value) }}</p>
@@ -1655,9 +1679,10 @@ function exportText() {
               :project="project"
               :object="current.key"
               :medium="generationMedium"
-              :disabled="!!skill || busy || dirty || recovery || conflict"
+              :disabled="!!skill || busy || recovery || conflict || unresolved"
               :unsaved="dirty"
-              :fields="fields"
+              :prepare="saveBeforeAction"
+              :fields="generationFields"
               @pending="generating = $event"
               @record="save($event)"
             />
