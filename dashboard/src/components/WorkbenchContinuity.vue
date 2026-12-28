@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { accessStatus } from '../platform/client'
 import { callTool } from '../platform/mcp'
 import { useProductionWatch } from '../platform/production-watch'
@@ -16,8 +16,9 @@ const props = defineProps<{
   position?: Record<string, string>
   disabled: boolean
   hasRetake: boolean
+  retakeOnly?: boolean
 }>()
-const emit = defineEmits<{ prepare: [advice?: string]; denied: [] }>()
+const emit = defineEmits<{ tasks: [rows?: WorkItem[]]; prepare: [advice?: string]; denied: [] }>()
 type Advice = { task: string; generation: string; note: string }
 const advice = ref<Advice[]>([])
 const previous = ref<Advice[]>([])
@@ -28,6 +29,7 @@ let request = 0
 
 function clear() {
   request++
+  emit('tasks')
   loading.value = pending.value = false
   advice.value = []
   previous.value = []
@@ -39,6 +41,7 @@ function currentInputs(row: WorkItem, files: Map<string, ProjectFile>) {
   if (row.input_revision_id !== props.revision || !Array.isArray(inputs) || inputs.length !== row.input_count ||
     new Set(inputs.map(input => input?.file_id)).size !== inputs.length) return false
   const { previous, current, next } = props.shots || {}
+  if ([previous,current,next].some(clip => clip?.issue)) return false
   const clips = [previous?.file, current?.file, next?.file]
   return inputs.every(input => {
     const file = files.get(input?.file_id)
@@ -62,6 +65,10 @@ async function load() {
       if (page.project_id !== project || page.head_revision_id !== revision) throw Error()
       return page
     }, { project, revision })
+    if (token !== request) return false
+    // The parent resolves playback and the handoff from this exact task page.
+    emit('tasks', tasks)
+    await nextTick()
     if (token !== request) return false
     const files = new Map(props.files.map(file => [file.file_id, file]))
     const fresh: Advice[] = [], old: Advice[] = []
@@ -99,14 +106,25 @@ async function load() {
 }
 const paused = useProductionWatch(() => void load(), clear)
 onBeforeUnmount(clear)
+defineExpose({ refresh: () => paused.value ? false : load() })
+
+function clipVersions() {
+  const {previous, current, next} = props.shots || {}
+  return JSON.stringify([previous, current, next].map(clip =>
+    [clip?.keys || clip?.key, clip?.file?.file_id, clip?.file?.content_ref.version_id]))
+}
 
 async function prepare() {
   if (paused.value || loading.value || props.disabled) return
   if (props.hasRetake || advice.value.length !== 1) return emit('prepare')
   // Reassignment does not change the project revision. Recheck the reply
   // the user saw before copying it into a first, still-unsaved draft.
-  const seen = advice.value[0]
+  const seen = advice.value[0], versions = clipVersions()
   if (!(await load()) || paused.value || props.disabled) return
+  if (versions !== clipVersions()) {
+    message.value = '用片已变化，请核对后再准备补拍。'
+    return
+  }
   const latest = advice.value[0]
   if (advice.value.length !== 1 || latest.task !== seen.task ||
       latest.generation !== seen.generation || latest.note !== seen.note) {
@@ -118,22 +136,25 @@ async function prepare() {
 </script>
 
 <template>
-  <p v-if="loading && !advice.length && !previous.length" role="status">正在核对本镜接戏意见…</p>
-  <p v-else-if="pending" role="status">正在等待本镜接戏意见…</p>
-  <div v-for="item in advice" :key="item.task" class="reply">
-    <strong>本镜接戏意见</strong>
-    <p>{{ item.note }}</p>
-  </div>
-  <details v-if="previous.length" class="reply">
-    <summary>旧版意见 · {{ previous.length }}</summary>
-    <small>项目修订或用片版本不一致，仅供对照。</small>
-    <p v-for="item in previous" :key="item.task">{{ item.note }}</p>
-  </details>
-  <p v-if="message" role="status">{{ message }}</p>
-  <small v-else-if="advice.length > 1">有多条意见，请自行填写补拍要求。</small>
-  <button v-if="!previous.length || advice.length || hasRetake" class="btn" data-testid="prepare-retake" :disabled="paused || loading || disabled" @click="prepare">
-    {{ previous.length && !advice.length ? '查看我的补拍要求' : '准备补拍' }}
-  </button>
+  <p v-if="retakeOnly && message" role="status">{{ message }}</p>
+  <template v-if="!retakeOnly">
+    <p v-if="loading && !advice.length && !previous.length" role="status">正在核对本镜接戏意见…</p>
+    <p v-else-if="pending" role="status">正在等待本镜接戏意见…</p>
+    <div v-for="item in advice" :key="item.task" class="reply">
+      <strong>本镜接戏意见</strong>
+      <p>{{ item.note }}</p>
+    </div>
+    <details v-if="previous.length" class="reply">
+      <summary>旧版意见 · {{ previous.length }}</summary>
+      <small>项目修订或用片版本不一致，仅供对照。</small>
+      <p v-for="item in previous" :key="item.task">{{ item.note }}</p>
+    </details>
+    <p v-if="message" role="status">{{ message }}</p>
+    <small v-else-if="advice.length > 1">有多条意见，请自行填写补拍要求。</small>
+    <button v-if="!previous.length || advice.length || hasRetake" class="btn" data-testid="prepare-retake" :disabled="paused || loading || disabled" @click="prepare">
+      {{ previous.length && !advice.length ? '查看我的补拍要求' : '准备补拍' }}
+    </button>
+  </template>
 </template>
 
 <style scoped>

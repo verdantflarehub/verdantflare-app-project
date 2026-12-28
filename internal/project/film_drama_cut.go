@@ -105,7 +105,7 @@ func (s *Service) bindSingleTakes(ctx context.Context, tx pgx.Tx, p Principal, m
 		if !found || !a.matchesProductionHead(head, versions) {
 			continue
 		}
-		current, err := check.current(s, ctx, tx, p, a, head, m)
+		current, err := check.selectedTake(s, ctx, tx, p, a, head, m)
 		if err != nil {
 			return err
 		}

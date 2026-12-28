@@ -6,7 +6,7 @@ export type ShotOption = { file: string; version?: string; label: string; select
 
 // Keep the production version distinct from its file: several edits may reuse one frame.
 export function shotPreviewOptions(
-  project: ProjectOpen, content: ProjectContent | null, current: WorkObject, board: Workbench,
+  project: ProjectOpen, content: ProjectContent | null, current: WorkObject, board: Workbench, reviewFile?: string,
 ) {
   const pos = current.position
   if (project.manifest.category !== 'ai_short_drama' || !pos?.shot) return
@@ -25,7 +25,7 @@ export function shotPreviewOptions(
       if (!file || !fixed?.version_id || file.content_ref.version_id !== fixed.version_id ||
           file.content_ref.artifact_id !== fixed.artifact_id || file.content_ref.store_id !== fixed.store_id ||
           !['image', 'video'].includes(mediaKind(file.path))) continue
-      const label = [v.label, selected ? '项目选用' : '未选用', v.file_refs.length > 1 && file.path.split('/').pop()]
+      const label = [v.label, selected ? '项目选用' : reviewFile === file.file_id ? '本次用片' : '未选用', v.file_refs.length > 1 && file.path.split('/').pop()]
         .filter(Boolean).join(' · ')
       items.set('version:' + [v.key, file.file_id, fixed.version_id].join(':'), {
         file: file.file_id, version: v.key, label, selected,
@@ -45,6 +45,7 @@ export function shotPreviewOptions(
     items.set(pin,{file:pin,label:'本镜选用 · '+files.get(pin)!.path.split('/').pop(),selected:true})
     included.add(pin)
   } else if (pin===undefined) original(shot.image_file_id, '镜头原图')
+  original(reviewFile, '本次用片')
   for (const id of shot.result_file_ids) original(id, id === shot.selected_result_file_id ? '整镜选用' : '镜头条次')
   for (const id of shot.reference_file_ids) original(id, '本镜参考')
   const row = board[current.key]

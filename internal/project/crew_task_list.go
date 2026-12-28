@@ -229,7 +229,11 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 				continue
 			}
 			item := &items[i]
-			current, e := check.current(s, ctx, s.db, p, a, head, m)
+			verify := check.current
+			if item.Phase == "selected" {
+				verify = check.selectedTake
+			}
+			current, e := verify(s, ctx, s.db, p, a, head, m)
 			if e != nil {
 				return nil, e
 			}

@@ -469,16 +469,20 @@ export function reviewShots(content: ProjectContent | null, current: Pick<WorkOb
     return { current: clip('', chosen(current.key)) }
   return { previous: shots[index - 1], current: shots[index], next: shots[index + 1] }
 }
-type ReviewClip = ReturnType<typeof reviewShots>['current']
+type ReviewClip = ReturnType<typeof reviewShots>['current'] & { keys?: string[]; issue?: string }
 export type ReviewShots = { current: ReviewClip; previous?: ReviewClip; next?: ReviewClip }
 
 export function shotContext(content: ProjectContent | null, current: WorkObject, project: ProjectOpen, rows: Workbench) {
-  const { previous, current: shot, next } = reviewShots(content, current, project, rows)
-  const label = (item: typeof shot) => item.file?.path || '待补选原片'
+  return reviewContext(reviewShots(content, current, project, rows))
+}
+
+export function reviewContext({previous, current: shot, next}: ReviewShots) {
+  const label = (item: typeof shot) => item.issue || item.file?.path || '待补选原片'
   if (!shot.key) return '本镜 · ' + label(shot) + '。尚无可核对的相邻镜顺序。'
-  const lines = ['本镜 ' + shot.key + ' · ' + label(shot)]
+  const name = (item: ReviewClip) => item.keys?.length && item.keys.length > 1 ? item.keys.join('、') + ' 合拍' : item.key
+  const lines = ['本镜 ' + name(shot) + ' · ' + label(shot)]
   for (const item of [previous, next]) {
-    if (item) lines.push('仅对照 ' + item.key + ' · ' + label(item))
+    if (item) lines.push('仅对照 ' + name(item) + ' · ' + label(item))
   }
   if (lines.length === 1) lines.push('当前范围没有相邻镜。')
   return lines.join('\n')

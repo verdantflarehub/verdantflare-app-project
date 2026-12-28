@@ -313,3 +313,116 @@ test('a newer revision prevents copying stale instructions without discarding th
   assert.match(view.html(),/读取当前稿/)
   assert.doesNotMatch(view.html(),/已复制委托/)
 })
+
+const clip = (key: string) => ({
+  file_id:'clip-'+key, path:key+'.mp4', content_ref:{store_id:projectId,artifact_id:revisionId,version_id:'v-'+key},
+})
+function shooting(key: string, target = 'SH003') {
+  return {
+    task_id:'take-'+key, kind:'crew', stage:'shooting', phase:'selected', generation:'shoot-'+key,
+    selected_event_id:'adopt-'+key, selection_event_id:'selection-'+key,
+    episode_key:'E2', scene_key:'S1', target_kind:'shot', target_key:target,
+    input_count:1, input_files:[{file_id:'clip-first',version_id:'v-first'}], input_revision_id:revisionId, production_revision_id:revisionId,
+    selected_file:{file_id:clip(key).file_id, version_id:clip(key).content_ref.version_id},
+  }
+}
+function checkFootage(project, episodes) {
+  project.manifest.files = ['first','second','last','combined'].map(clip)
+  project.manifest.extensions['studio.workbench'][shot].continuity = { value:'保留手势', human:true, version:revisionId }
+  const shots = episodes[1].scenes[0].shots
+  shots.push({...shots[0], key:'SH004'}, {...shots[0], key:'SH005'})
+  shots[0].result_file_ids = ['clip-first','clip-second']
+}
+function captureCopy(t) {
+  const prior = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const copies: string[] = []
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text=>copies.push(text)}})
+  t.after(()=>{
+    if (prior) Object.defineProperty(navigator, 'clipboard', prior)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  })
+  return copies
+}
+test('a new selection in the same revision stops handoff and keeps the saved retake', async t=>{
+  const copies = captureCopy(t)
+  let chosen = 'first'
+  const view = await workbenchView(t, ()=>({items:[shooting(chosen)]}), '我的补拍要求', checkFootage)
+  await openCheck(view)
+  assert.match(view.html(), /本镜 SH003 · first.mp4/)
+  chosen = 'second'
+  await view.click('copy-handoff')
+  assert.deepEqual(copies, [])
+  assert.match(view.html(), /本镜 SH003 · second.mp4/)
+  assert.match(view.html(), /用片已变化/)
+  await view.click('prepare-retake')
+  assert.match(view.html(), /我的补拍要求/)
+  assert.match(view.html(), /本镜 SH003 · second.mp4/)
+  await view.click('copy-handoff')
+  assert.equal(copies.length, 1)
+  assert.match(copies[0], /v-second/)
+  assert.doesNotMatch(copies[0], /v-first/)
+})
+test('continuity recognises the chosen combined take and skips its tail in playback and handoff',async t=>{
+  const copies = captureCopy(t)
+  const range = {...shooting('combined'), target_kind:'shot_range', shot_keys:['SH003','SH004']}
+  const reply = {...advice, input_count:1, input_files:[range.selected_file]}
+  const view = await workbenchView(t, ()=>({items:[range,shooting('last','SH005'),reply]}), undefined, checkFootage)
+  await openCheck(view)
+  assert.match(view.html(), /本镜 SH003.*combined.mp4/)
+  assert.match(view.html(), /仅对照 SH005 · last.mp4/)
+  assert.match(view.html(), /本镜接戏意见/)
+  await view.click('copy-handoff')
+  assert.equal(copies.length,1)
+  assert.equal(copies[0].split('v-combined').length,2)
+  assert.match(copies[0], /v-last/)
+  assert.doesNotMatch(copies[0], /仅对照 SH004/)
+})
+test('divergent project and crew choices never supply a handoff',async t=>{
+  const copies = captureCopy(t)
+  const view = await workbenchView(t, ()=>({items:[shooting('second')]}), undefined,(p,eps)=>{
+    checkFootage(p,eps)
+    eps[1].scenes[0].shots[0].selected_result_file_id = 'clip-first'
+  })
+  await openCheck(view)
+  await view.click('copy-handoff')
+  assert.deepEqual(copies,[])
+  assert.match(view.html(),/不同选用记录/)
+})
+
+test('same opinion cannot prefill a retake when the selected clip changes during confirmation',async t=>{
+  let chosen = 'first'
+  const view = await workbenchView(t, ()=>({items:[shooting(chosen),advice]}), undefined, checkFootage)
+  await openCheck(view)
+  chosen='second'
+  await view.click('prepare-retake')
+  assert.match(view.html(), /用片已变化/)
+  assert.doesNotMatch(view.html(), /value="接绳后再熄灯"/)
+})
+
+test('a workbench video is retained for a neighbour outside the combined take',async t=>{
+  const copies = captureCopy(t)
+  const range = {...shooting('combined'), target_kind:'shot_range', shot_keys:['SH003','SH004']}
+  const view = await workbenchView(t, ()=>({items:[range]}), undefined,(p,eps)=>{
+    checkFootage(p,eps)
+    p.manifest.extensions['studio.workbench']['shot/E2/S1/SH005'] = {
+      selected:{human:true,value:'clip-last',file_version:'v-last',version:revisionId},
+    }
+  })
+  await openCheck(view)
+  await view.click('copy-handoff')
+  assert.equal(copies.length,1)
+  assert.match(copies[0], /v-last/)
+})
+
+test('a conflicting manual video choice blocks automatic use of the crew choice',async t=>{
+  const copies = captureCopy(t)
+  const view = await workbenchView(t, ()=>({items:[shooting('second')]}), undefined,(p,eps)=>{
+    checkFootage(p,eps)
+    p.manifest.extensions['studio.workbench'][shot].selected =
+      {human:true,value:'clip-first',file_version:'v-first',version:revisionId}
+  })
+  await openCheck(view)
+  await view.click('copy-handoff')
+  assert.deepEqual(copies,[])
+  assert.match(view.html(),/不同选用记录/)
+})

@@ -208,7 +208,7 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 		}
 		k := strings.Split(op.Object, "/")
 		scope := CrewAssignment{EpisodeKey: k[1], SceneKey: k[2], TargetKey: k[3]}
-		if !matches || !crewWorkCurrent(scope, previous, m) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || row["reference"].Value != shot["image_file_id"] ||
+		if !matches || !crewWorkCurrent(scope, previous, m, false) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || row["reference"].Value != shot["image_file_id"] ||
 			row["candidate"].Value != op.File || !previewSelectable(m, w, key, row["candidate"]) {
 			return Result{}, ErrConflict
 		}

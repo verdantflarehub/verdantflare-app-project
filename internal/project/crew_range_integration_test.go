@@ -401,6 +401,18 @@ func TestCrewRangeMCP(t *testing.T) {
 	beforeEdit := deliver("C", "")
 	expect(human, beforeEdit, nil)
 	previousTake := list(beforeEdit.TaskID).SelectedFile
+	pendingClaim := dispatch("C", "")
+	pendingChoice := deliver("C", "")
+	edit(field("shot/E1/S1/C", "retake", "保留渡口的逆光"))
+	if row := list(beforeEdit.TaskID); row.SelectedFile == nil || previousTake == nil || *row.SelectedFile != *previousTake || row.ProductionRevision != head || row.SelectedID != beforeEdit.Submission.Candidate {
+		t.Fatal("retake instructions hid the selected original")
+	}
+	expect(worker, pendingClaim, ErrConflict)
+	pendingChoice.ExpectedRevision = head
+	expect(human, pendingChoice, ErrConflict)
+	if row := list(pendingChoice.TaskID); row.CandidateFile != nil || row.ProductionRevision != "" {
+		t.Fatal("stale unselected take still available")
+	}
 	edit(field("shot/E1/S1/C", "camera", "机位移到渡口"))
 	if list(beforeEdit.TaskID).SelectedFile != nil {
 		t.Fatal("old choice survived changed camera")
@@ -465,7 +477,20 @@ func TestCrewRangeMCP(t *testing.T) {
 		if media.exports != 0 {
 			t.Fatal("unselected take reached renderer")
 		}
-		op.Operation = newID()
+		beforeCut, err := s.Open(ctx, p, pid, head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work, err := readWorkbench(beforeCut.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := field("shot/E1/S1/C", "retake", "保留渡口的逆光，改为远景")
+		request.Base = work[request.Object][request.Field].Version
+		edit(request)
+		op.Expected, op.Operation = head, newID()
+		op.Director = guide("director-drama", "剪辑时如何让两次揭示各解决一个问题？", "先交代方向再交代转身")
+		op.Edit = guide("crew-editing", "如何选择动作衔接的剪点，避免剪后动作重复？", "合拍保留八秒再接下一镜四秒")
 		var got filmResult
 		call("production_apply", op, &got, 200)
 		if media.exports != 1 || got.Revision == "" || got.Revision == head {
@@ -642,6 +667,11 @@ func TestCrewRangeMCP(t *testing.T) {
 		if !errors.Is(err, ErrConflict) {
 			t.Fatal("restored source treated as single", err)
 		}
+	}
+	if exported != nil {
+		// C's new brief invalidates the unselected B+C job, not the chosen C take.
+		expect(human, b, ErrConflict)
+		b = deliver("B", "C")
 	}
 	expect(human, b, nil)
 	replacement := deliver("B", "C")

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationRaw } from 'vue-router'
+import { editingSources, editNeighbours, unselectedTake } from '../platform/drama-editing'
+import type { WorkItem } from '../platform/production-board'
 import { shotPreviewOptions } from '../platform/shot-preview-options'
 import { callTool } from '../platform/mcp'
 import { useHost } from '../platform/host'
@@ -22,7 +24,8 @@ import {
   types,
   workbench,
   workObjects,
-  shotContext,
+  reviewContext,
+  type ReviewShots,
   reviewShots,
   type TextSelection,
   type Proposal,
@@ -312,7 +315,43 @@ const selectable = (id: string) => previewSelectable(project.value, data.value, 
 const previewMatchesKind = computed(
   () => preview.value && mediaKind(fileName(preview.value)) === outputKind.value,
 )
-const shotOptions = computed(() => shotPreviewOptions(project.value, props.reader.content, current.value, data.value))
+const continuity = ref<InstanceType<typeof WorkbenchContinuity>>()
+const reviewRows = shallowRef<WorkItem[]>()
+const checking = computed(() => skill.value === '检查前后镜' || skill.value === '补拍这一镜')
+const checkDrama = computed(() => checking.value && !!props.reader.content?.ai_short_drama && !!current.value.position?.shot)
+const shotReview = computed<ReviewShots | undefined>(() => {
+  if (!video.value) return
+  const base = reviewShots(props.reader.content, current.value, project.value, data.value)
+  const pos = current.value.position
+  const episodes = props.reader.content?.ai_short_drama?.episodes
+  const tasks = reviewRows.value
+  if (!checkDrama.value || !tasks || !episodes || !pos?.shot) return base
+  const {revision_id, manifest} = project.value
+  if (!tasks.some(row => row.phase === 'selected' && row.production_revision_id === revision_id)) return base
+  const group = editingSources(episodes, manifest.files, tasks, revision_id).find(g => g.episode.key === pos.episode)
+  const picked = group && editNeighbours(group, pos.scene, pos.shot)
+  if (!picked) return base
+  // Only an unselected shot may use a workbench preview. Never hide a conflicting decision.
+  for (const clip of [picked.previous, picked.current, picked.next]) {
+    if (!clip || clip.keys.length > 1) continue
+    const choice = data.value[['shot', pos.episode, pos.scene, clip.key].join('/')]?.selected
+    const manual = choice?.human && choice.file_version
+      ? manifest.files.find(f => f.file_id === choice.value && f.content_ref.version_id === choice.file_version)
+      : undefined
+    const video = manual && mediaKind(manual.path) === 'video' ? manual : undefined
+    if (clip.issue === unselectedTake) {
+      clip.file = video
+      clip.issue = ''
+    } else if (clip.file && video && video.file_id !== clip.file.file_id) {
+      clip.file = undefined
+      clip.issue = '有不同选用记录，请核对本镜'
+    }
+  }
+  return picked
+})
+const reviewConflict = computed(() => [shotReview.value?.previous, shotReview.value?.current, shotReview.value?.next].some(clip => clip?.issue))
+const reviewFile = computed(() => checkDrama.value && reviewRows.value ? shotReview.value?.current.file : undefined)
+const shotOptions = computed(() => shotPreviewOptions(project.value, props.reader.content, current.value, data.value, reviewFile.value?.file_id))
 const canSelect = computed(() => previewMatchesKind.value && selectable(preview.value))
 watch(
   () => [current.value.key, fields.value.candidate?.file_version] as const,
@@ -323,6 +362,11 @@ watch(
 )
 if (props.shotVersion && current.value.key === props.focus && shotOptions.value) {
   preview.value = [...shotOptions.value].find(([, item]) => item.version === props.shotVersion)?.[0] || 'version:missing'
+}
+function previewTake(file: string) {
+  // The player emits a file ID. The version picker uses a distinct key for each take.
+  preview.value = file === reviewFile.value?.file_id ? '' :
+    [...(shotOptions.value || [])].find(([, item]) => item.file === file)?.[0] || file
 }
 const shownVersion = computed(() => shotOptions.value?.get(preview.value))
 const missingVersion = computed(() => !!shotOptions.value && preview.value.startsWith('version:') && !shownVersion.value)
@@ -335,9 +379,6 @@ const continuePosition = computed(() => {
   const version = shownVersion.value?.version
   return version ? { ...current.value.position, version } : current.value.position || {}
 })
-const shotReview = computed(() => video.value
-  ? reviewShots(props.reader.content, current.value, project.value, data.value)
-  : undefined)
 const pictureViews = computed(() => {
   if (category.value !== 'image') return
   const works = new Map(props.reader.content?.image?.works.map(w => ['image/' + w.key, w]))
@@ -351,6 +392,7 @@ const extractLook = computed(() => category.value === 'image' && skill.value ===
 const lookSource = computed(() => extractLook.value && !dirty.value ? pictures.value?.reference : undefined)
 const visibleMedia = computed(() =>
   missingVersion.value ? undefined :
+  !preview.value && (reviewConflict.value || reviewFile.value) ? reviewFile.value?.file_id :
   shownVersion.value ? shownVersion.value.file :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
   [preview.value, shotReview.value?.current.file?.file_id || '', selected.value,
@@ -893,8 +935,8 @@ function prepareRetake(advice?: string) {
   skill.value = '补拍这一镜'
 }
 const shotScope = computed(() =>
-  ['检查前后镜', '补拍这一镜'].includes(skill.value)
-    ? shotContext(props.reader.content, current.value, project.value, data.value)
+  checking.value && shotReview.value
+    ? reviewContext(shotReview.value)
     : '',
 )
 const allowPlanCopy = ref(false)
@@ -904,7 +946,7 @@ const plan = ref(''),
 const continuityScope = computed(() => {
   const position = current.value.position
   const target = position?.shot || position?.item
-  if (skill.value !== '检查前后镜' || !target || !position) return []
+  if (!checking.value || !target || !position) return []
   const shots = shotReview.value
   const clips = new Map<string, { file_id: string; version_id: string; purpose: string }>()
   for (const [purpose, shot] of [['本镜', shots?.current], ['前镜对照', shots?.previous], ['后镜对照', shots?.next]] as const) {
@@ -914,13 +956,15 @@ const continuityScope = computed(() => {
     if (prior) prior.purpose += '、' + purpose
     else clips.set(file.file_id, { file_id: file.file_id, version_id: file.content_ref.version_id, purpose })
   }
+  const originals = clips.size ? ['按以下固定原片核对，保留文件号、版本和用途 ' + JSON.stringify([...clips.values()])] : []
+  if (skill.value === '补拍这一镜') return checkDrama.value ? originals : []
   const scope = {
     kind: 'craft', specialists: ['continuity'], target_kind: 'shot', target_key: target,
     episode_key: position.episode, scene_key: position.scene, input_revision_id: project.value.revision_id,
   }
   return [
     '请原导演按此范围检查接戏，仅交回本轮意见，不补拍。回传时核对任务与轮次。范围 ' + JSON.stringify(scope),
-    ...(clips.size ? ['按以下固定原片核对，保留文件号、版本和用途 ' + JSON.stringify([...clips.values()])] : []),
+    ...originals,
   ]
 })
 const handoff = computed(() =>
@@ -959,6 +1003,7 @@ async function copyHandoff() {
     if (conflict.value || unresolved.value) return
     const { project_id:id, revision_id:revision } = project.value
     const key = current.value.key, mode = skill.value
+    const seen = handoff.value
     busy.value = true
     try {
       const head = await callTool<{ project_id:string; revision_id:string; head_revision_id:string; can_write:boolean }>(
@@ -970,6 +1015,14 @@ async function copyHandoff() {
         conflict.value = true
         note.value = '项目已变化，请读取当前稿并核对后再委托。'
         return
+      }
+      if (checkDrama.value) {
+        const ok = await continuity.value?.refresh()
+        if (!alive || current.value.key !== key || skill.value !== mode || dirty.value || !writer.value) return
+        if (!ok || !reviewRows.value || reviewConflict.value || handoff.value !== seen) {
+          note.value = ok ? '用片已变化，请核对后再复制委托。' : '暂时无法核对用片，未复制委托。'
+          return
+        }
       }
     } catch {
       if (alive) note.value = '暂时无法核对当前稿，未复制委托。'
@@ -1306,11 +1359,11 @@ function exportText() {
                 :key="JSON.stringify([project.project_id, project.revision_id, current.key])"
                 :reader="reader"
                 :shots="playback"
-                :standalone="!current.files.includes(visibleMedia)"
+                :standalone="visibleMedia !== playback.current.file?.file_id && !current.files.includes(visibleMedia)"
                 @sequence="inSequence = $event"
                 :file="visibleMedia"
                 :label="(playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
-                @preview="preview = $event"
+                @preview="previewTake"
                 @denied="emit('denied')"
               />
               <ProjectMedia
@@ -1352,7 +1405,7 @@ function exportText() {
                   @input="input('lyrics', $event)"
                 />
               </label>
-              <p v-else-if="!pictures || (!visibleMedia && !pictures.items.size)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
+              <p v-else-if="(!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
               <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>出场人物与服装</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second">
@@ -1401,7 +1454,7 @@ function exportText() {
           <div v-if="(available.length || missingVersion) && !script" class="row">
             <select v-if="shotOptions" v-model="preview" data-testid="preview-version" aria-label="预览版本">
               <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
-              <option value="">本镜默认预览</option>
+              <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : '本镜默认预览' }}</option>
               <option v-for="[key, item] in shotOptions" :key="key" :value="key">{{ item.label }}</option>
             </select>
             <select v-else v-model="preview" data-testid="preview-version" aria-label="预览版本">
@@ -1520,11 +1573,14 @@ function exportText() {
                   {{ dirty ? '请先保存本次修改。' : lookSource ? '只读取本图参考 · ' + fileLabel(lookSource.file_id) : '请返回创作，重新选择并保存本图的参考图片。' }}
                 </p>
                 <p v-if="(!extractLook || lookSource) && (!redraw || rangeState?.ready)">尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
-                <button class="btn" data-testid="copy-handoff" :disabled="busy || conflict || dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
+                <button class="btn" data-testid="copy-handoff" :disabled="busy || conflict || reviewConflict || dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
                   复制委托
                 </button>
                 <WorkbenchContinuity
-                  v-if="skill === '检查前后镜' && writer"
+                  v-if="(skill === '检查前后镜' || checkDrama) && writer"
+                  ref="continuity"
+                  :retake-only="skill === '补拍这一镜'"
+                  @tasks="reviewRows = $event"
                   :key="JSON.stringify([project.project_id, project.revision_id, current.key])"
                   :project="project.project_id"
                   :revision="project.revision_id"

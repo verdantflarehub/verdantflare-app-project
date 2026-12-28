@@ -8,7 +8,7 @@ import (
 // A pinned media file can still exist after a user has changed the shot.
 // Recheck effective inputs, not just the presence of the original file.
 // Loading a new candidate or recording progress is not an input change.
-func crewWorkCurrent(a CrewAssignment, before, after Manifest) bool {
+func crewWorkCurrent(a CrewAssignment, before, after Manifest, selectedTake bool) bool {
 	if before.Category != after.Category || before.ProjectID != after.ProjectID {
 		return false
 	}
@@ -32,6 +32,10 @@ func crewWorkCurrent(a CrewAssignment, before, after Manifest) bool {
 	}
 	for _, key := range []string{"main", scope, mvAudioObject} {
 		for _, field := range []string{"requirement", "direction", "plan", "priority", "first", "prompt", "reference", "selected", "scene", "brief", "cast", "board", "camera", "lighting", "sound", "retake"} {
+			// A request for the next take does not undo a past selection.
+			if selectedTake && key == scope && field == "retake" {
+				continue
+			}
 			x, y := old[key][field], next[key][field]
 			if x.Version != y.Version || x.workValue != y.workValue || x.Human != y.Human {
 				return false
@@ -192,6 +196,17 @@ func unchangedCrewFiles(old, current Manifest) map[string]File {
 }
 
 func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest) (bool, error) {
+	return check.matches(s, ctx, q, p, a, head, current, false)
+}
+
+// Only read back an existing decision here. Dispatch, submission and selection
+// always use current(), which checks the complete brief.
+func (check *crewInputCheck) selectedTake(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest) (bool, error) {
+	selected := current.Category == "ai_short_drama" && a.Kind == "crew" && a.Stage == "shooting" && a.TargetKind == "shot"
+	return check.matches(s, ctx, q, p, a, head, current, selected)
+}
+
+func (check *crewInputCheck) matches(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest, selectedTake bool) (bool, error) {
 	if a.TargetKind == "shot_range" {
 		return check.rangeCurrent(s, ctx, q, p, a, head, current)
 	}
@@ -209,7 +224,7 @@ func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer,
 		}
 	}
 	old := check.manifest
-	if !crewWorkCurrent(a, old, current) {
+	if !crewWorkCurrent(a, old, current, selectedTake) {
 		return false, nil
 	}
 	x, ok := crewDocument(old)

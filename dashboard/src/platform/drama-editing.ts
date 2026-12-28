@@ -1,6 +1,8 @@
 import type { DramaEpisode, ProjectFile } from './project-content.ts'
 import { currentWork, rangeLabel, workMedia, type WorkItem } from './production-board.ts'
 
+export const unselectedTake = '尚未选用'
+
 // Never infer a final take from a preview, a matching filename or a bare shot number.
 export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], tasks: WorkItem[], revision: string) {
   const byId = new Map(files.map(file => [file.file_id, file]))
@@ -51,7 +53,7 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
         const issue = states.includes('rejected') ? '已退回' :
           states.includes('in_review') ? '审核中' :
           ids.size > 1 ? '有不同选用记录，请核对本镜' :
-          !id ? '尚未选用' :
+          !id ? unselectedTake :
           !file || !file.content_ref?.version_id || workMedia(file.path) !== 'video' ||
           ((selected || shot.result_file_ids.length) && !shot.result_file_ids.includes(id)) ||
           (ref && (ref.content_ref.version_id !== file.content_ref.version_id ||
@@ -70,7 +72,10 @@ export function editNeighbours(group: ReturnType<typeof editingSources>[number],
   const items = group.scenes.find(s => s.scene.key === scene)?.shots
   const index = items?.findIndex(s => s.keys.includes(shot)) ?? -1
   if (!items || index < 0) return
-  const clip = (i: number) => ({ key: items[i].shot.key, file: items[i].file })
+  const clip = (i: number) => {
+    const {shot, keys, file, issue} = items[i]
+    return {key: shot.key, file, keys, issue}
+  }
   return {
     current: clip(index),
     previous: index ? clip(index - 1) : undefined,

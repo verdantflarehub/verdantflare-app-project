@@ -136,7 +136,7 @@ func (s *Service) dashboardSplice(ctx context.Context, p Principal, r spliceRequ
 			return preparePlan{}, err
 		}
 		check := crewInputCheck{after: doc}
-		current, err := check.current(s, ctx, tx, p, a, r.Expected, m)
+		current, err := check.selectedTake(s, ctx, tx, p, a, r.Expected, m)
 		if err != nil {
 			return preparePlan{}, err
 		}

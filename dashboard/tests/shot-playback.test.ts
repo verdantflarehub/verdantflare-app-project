@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reviewShots, shotContext } from '../src/platform/workbench.ts'
@@ -112,4 +113,20 @@ test('compare a range in story order and return to the combined take without cha
   t.after(missing.unmount)
   assert.match(missing.html(),/原分镜 2 缺少选用原片/)
   assert.doesNotMatch(missing.html(),/连播原分镜/)
+})
+
+test('replacing a neighbour stops the old sequence and returns to the current shot', async t=>{
+  const live = reactive({...shots})
+  const events = []
+  const view = await renderer().mount('components/ShotPlayback.vue', {
+    reader:{media:async id=>'blob:'+id}, file:'b', label:'本镜', shots:live, onSequence:value=>events.push(value),
+  })
+  t.after(view.unmount)
+  await view.click('play-neighbours')
+  assert.match(view.html(), /blob:c/)
+  live.previous = {key:'3',file:files[3]}
+  await view.settle()
+  assert.match(view.html(), /blob:b/)
+  assert.doesNotMatch(view.html(), /blob:c|blob:d/)
+  assert.equal(events.at(-1),false)
 })

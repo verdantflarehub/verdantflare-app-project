@@ -84,6 +84,10 @@ function advance(event: Event) {
   if (player.value !== event.currentTarget || !active.value) return
   void show(index.value + 1 === clips.value.length ? -1 : index.value + 1)
 }
+// A neighbouring selection can change without changing our project revision.
+watch(() => clips.value.map(c => c.id).join('|'), () => {
+  if (index.value >= 0) void show(-1)
+})
 watch(() => props.file, id => {
   remember()
   if (id !== chosen.value) alternate.value = id
