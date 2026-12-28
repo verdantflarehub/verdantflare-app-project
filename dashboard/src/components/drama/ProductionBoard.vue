@@ -8,7 +8,7 @@ import { callTool, MCPRequestError } from '../../platform/mcp'
 import { useHost } from '../../platform/host'
 import type { ProjectReader } from '../../platform/project-reader'
 import ProjectMedia from '../ProjectMedia.vue'
-import { workMedia, workLabel, importedOutputs, productionMatrix, stageNames, readProduction, currentWork, episodeProgress, type WorkItem, type WorkPage } from '../../platform/production-board'
+import { workMedia, importedOutputs, stageNames, readProduction, currentWork, episodeProgress, type WorkItem, type WorkPage } from '../../platform/production-board'
 import type { ProjectFile } from '../../platform/project-content'
 import type { DramaBody } from '../../platform/drama-edit'
 const refreshProject=ref(false)
@@ -51,7 +51,6 @@ const counts = computed(() => {
   }
   return result
 })
-const matrix=computed(()=>productionMatrix(scope.value.map(w=>w.row)))
 const locations=computed(()=>new Map(scope.value.map(({row,target})=>[row.task_id,target?.label])))
 function pointLabel(row:WorkItem) {
   return [phase(row),locations.value.get(row.task_id),row.brief].filter(Boolean).join(' · ')
@@ -197,33 +196,15 @@ onBeforeUnmount(()=>{ ++sequence })
         <RouterLink :to="link({tab:'production',episode:e.ep.key})">查看镜头</RouterLink>
       </div>
     </div>
-    <div v-if="matrix.count" class="matrix">
-      <table aria-label="制作阶段与专员">
-        <thead><tr><th>岗位 · {{matrix.count}} 项</th><th v-for="(label,k) in stageNames" :key="k" scope="col">{{label}} <small>{{ matrix.counts.get(k)||'—' }}</small></th></tr></thead>
-        <tbody>
-          <tr v-for="role in matrix.roles" :key="role">
-            <th scope="row">{{ role }}</th>
-            <td v-for="(_,k) in stageNames" :key="k">
-              <button v-for="row in matrix.cells.get(k+'/'+role)" :key="row.task_id" class="point"
-                :data-state="phase(row)" :aria-pressed="row.task_id===selectedTask"
-                :title="pointLabel(row)" :aria-label="pointLabel(row)" @click="selectTask(row)">
-                {{phase(row)}}<span v-if="locations.get(row.task_id)" class="location">{{locations.get(row.task_id)}}</span>
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
     <button v-if="selectedTask && shown.length" @click="selectTask()">显示本范围全部工作</button>
     <p v-if="error" role="status">{{error}}<button v-if="refreshProject" data-testid="reopen-project" @click="emit('refresh')">读取最新项目</button><button v-else-if="!paused && !denied" data-testid="reload-board" @click="reload">重试</button></p>
-    <p v-else-if="authorized && !scope.length">{{ busy ? '正在读取任务…' : '当前范围暂无已登记的专员任务。' }}</p>
+    <p v-else-if="authorized && !scope.length">{{ busy ? '正在读取任务…' : '这里还没有制作进度。' }}</p>
     <div v-else class="work">
-      <details v-for="{row,target,inputs,file} in shown" :key="row.task_id+row.generation" :open="selectedTask===row.task_id">
-        <summary data-testid="work-detail" @click.prevent="selectTask(row)"><span :class="{active:row.phase==='working'&&!row.timed_out&&!row.candidate_event_id}">{{phase(row)}}</span>
-          {{ workLabel(row) }}<template v-if="target"> · {{target.label}}</template> · {{ row.brief }}</summary>
+      <details v-for="{row,target,file} in shown" :key="row.task_id+row.generation" :open="selectedTask===row.task_id">
+        <summary data-testid="work-detail" :aria-label="pointLabel(row)" @click.prevent="selectTask(row)"><span :class="{active:row.phase==='working'&&!row.timed_out&&!row.candidate_event_id}">{{phase(row)}}</span>
+          {{ stageNames[row.stage||''] || '制作' }}<template v-if="target"> · {{target.label}}</template></summary>
         <p v-if="row.last_revision_note">上次返修 · {{ row.last_revision_note }} <small v-if="row.last_revision_at">{{new Date(row.last_revision_at).toLocaleString('zh-CN')}}</small></p>
         <p v-if="row.progress">{{ row.progress }}</p>
-        <small>{{ row.input_count }} 份输入</small>
         <small v-if="row.updated_at">{{new Date(row.updated_at).toLocaleString('zh-CN')}}</small>
         <RouterLink v-if="target" :to="link(target)">{{ target.label }}</RouterLink>
         <p v-if="row.opinion">{{ row.opinion.note }}</p>
@@ -236,16 +217,6 @@ onBeforeUnmount(()=>{ ++sequence })
             <figcaption>{{row.selected_event_id?'已采用作品':'待决定作品'}}</figcaption>
             <ProjectMedia :reader="reader" :file-id="file.file_id" :kind="workMedia(file.path)" :label="row.brief" thumbnail contain/>
           </figure>
-          <section v-if="inputs.length">
-            <h3>本次输入</h3>
-            <div class="input-strip">
-              <figure v-for="(source,n) in inputs" :key="n+source.file_id+source.content_ref.version_id">
-                <ProjectMedia :reader="reader" :file-id="source.file_id" :kind="workMedia(source.path)" :label="'输入素材 '+(n+1)" thumbnail contain/>
-                <figcaption>{{workMedia(source.path)==='image'?'参考图':workMedia(source.path)==='audio'?'音频':workMedia(source.path)==='video'?'视频':'资料'}} {{n+1}}</figcaption>
-              </figure>
-            </div>
-          </section>
-          <small v-else-if="row.input_count">原始输入暂时无法核对，请查看对应镜头。</small>
         </div>
       </details>
     </div>
@@ -257,8 +228,6 @@ onBeforeUnmount(()=>{ ++sequence })
 .task-assets {display:grid;gap:18px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
 .task-assets :is(figure,section) {min-width:0;margin:0}
 .task-assets :is(h3,figcaption) {font-size:13px;font-weight:550;margin:0 0 8px;color:var(--ink)}
-.input-strip {display:grid;grid-auto-flow:column;grid-auto-columns:min(176px,80%);gap:12px;overflow-x:auto}
-.input-strip figcaption {margin-top:6px;color:var(--muted)}
 .board { margin:24px 0; padding:20px 26px; border-radius:14px; background:var(--shell-panel); min-width:0 }
 header { display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin-bottom:18px }
 h2 { font-size:18px; margin:0 }
@@ -281,18 +250,4 @@ details { padding:12px 0; border-top:1px solid var(--line); line-height:1.75; ov
 summary { cursor:pointer }
 details span,small { margin-right:16px }
 
-.matrix { overflow:auto; margin:14px 0; border:1px solid var(--line); border-radius:12px; max-height:420px }
-.matrix table {width:100%;border-spacing:0;table-layout:auto;font-size:13px;white-space:nowrap}
-.matrix th,.matrix td {text-align:center;border-bottom:1px solid var(--line);padding:8px 14px;min-width:84px}
-.matrix th:first-child {position:sticky;left:0;z-index:1;text-align:left;background:var(--shell-panel)}
-.matrix thead th {position:sticky;top:0;z-index:2;background:var(--panel)}
-.matrix thead th:first-child {z-index:3;background:var(--panel)}
-.matrix tbody th {color:var(--ink);font-weight:600}
-.matrix tbody tr:last-child>* {border-bottom:0}
-.matrix .point {font:inherit;font-size:12px;display:inline-flex;align-items:center;gap:6px;margin:1px 2px;padding:6px 10px;border:0;background:var(--panel);border-radius:7px}
-.point .location {max-width:18ch;overflow:hidden;text-overflow:ellipsis}
-.point::before {content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
-.matrix .point[data-state=进行中] {color:var(--accent);background:var(--accent-soft)}
-.matrix .point:is([data-state=待审核],[data-state=待决定],[data-state=已超时]) {color:var(--amber);background:var(--subtle)}
-.matrix .point[aria-pressed=true] {box-shadow:0 0 0 1.5px currentColor}
 </style>

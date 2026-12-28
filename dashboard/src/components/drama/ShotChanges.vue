@@ -10,29 +10,28 @@ const fields = computed(() => {
   const saved = workbench(props.project)[key]
   if (!saved) return []
   const {prompt, sections} = types.ai_short_drama
-  return [['priority','关键镜 · 优先理由'], ['requirement','本次要求'], ...sections, ['prompt',prompt], ['plan','导演安排']]
-    .filter(([name]) => saved[name]?.value.trim())
-    .map(([name,label]) => ({ name, label, text:saved[name].value, human:saved[name].human }))
+  return [['priority','关键镜 · 优先理由'], ['requirement','本次要求'], ...sections, ['prompt',prompt]]
+    .filter(([name]) => saved[name]?.human)
+    .map(([name,label]) => ({ name, label, text:saved[name].value || '已清空' }))
 })
 </script>
 
 <template>
-  <section v-if="fields.length || first" class="shot-sheet" aria-label="已保存的拍摄单">
-    <h3>拍摄单{{ first ? ' · 本场首拍' : '' }}</h3>
+  <details v-if="fields.length || first" class="shot-changes">
+    <summary>本镜已改 {{ fields.length }} 项{{ first ? ' · 本场首拍' : '' }}</summary>
     <dl>
       <template v-for="field in fields" :key="field.name">
-        <dt>{{ field.label }} <small v-if="field.human">手改</small></dt>
+        <dt>{{ field.label }}</dt>
         <dd>{{ field.text }}</dd>
       </template>
     </dl>
-  </section>
+  </details>
 </template>
 
 <style scoped>
-.shot-sheet {min-width:0;overflow-wrap:anywhere}
-h3 {font-size:15px;margin:0}
+.shot-changes {min-width:0;overflow-wrap:anywhere}
+summary {cursor:pointer;font-size:13px;color:var(--accent)}
 dl {margin:0}
 dt {font-size:12px;color:var(--muted);margin:12px 0 3px}
-small {font-size:11px;margin-left:5px;color:var(--accent)}
 dd {margin:0;font-size:13px;line-height:1.65;white-space:pre-wrap}
 </style>

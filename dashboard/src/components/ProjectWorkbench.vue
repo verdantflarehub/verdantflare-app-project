@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationRaw } from 'vue-router'
 import { shotPreviewOptions } from '../platform/shot-preview-options'
+import { callTool } from '../platform/mcp'
 import { useHost } from '../platform/host'
 import { useOriginalDownload } from '../platform/original-download'
 import { ProjectReader } from '../platform/project-reader'
@@ -932,7 +933,7 @@ const handoff = computed(() =>
       project.value.revision_id +
       '，对象 ' +
       current.value.key,
-    '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。' + (video.value ? '沿用正式拍摄单和审核条件。' : ''),
+    '仅处理本对象。已手改或清空的内容以现稿为准。有冲突只提出建议，列明原值、原因和影响。' + (video.value ? '接手、开拍和重试前按集场镜重读当前项目，核对分镜、出场人、本镜造型、关联参考和拍法。保留本镜手改与固定版本。执行中有变化时只交回旧结果供对照，沿用原审核条件。' : ''),
     ...(redraw.value && rangeState.value?.ready && storedRange.value && chosenFile.value ? [
       '只处理已选音频 ' + chosenFile.value.file_id + '，固定版本 ' + chosenFile.value.content_ref.version_id,
       '按原时间轴处理 ' + rangeText(storedRange.value) + '。不能缩短选段、重做整曲或修改原件、选用及关联 MV。',
@@ -945,7 +946,7 @@ const handoff = computed(() =>
     ] : []),
     ...(shotScope.value ? [shotScope.value] : []),
     ...continuityScope.value,
-    ...(appearances.value ? ['本镜出场依据', appearances.value] : []),
+    ...(appearances.value ? ['出场人物与服装', appearances.value] : []),
     '要求 ' + read(requestField.value),
   ].join('\n'),
 )
@@ -953,6 +954,29 @@ async function copyHandoff() {
   if (redraw.value && (!rangeState.value?.ready || conflict.value || !storedRange.value)) return
   if (extractLook.value && !lookSource.value) return
   if (!writer.value || dirty.value || busy.value || generating.value || recovery.value || !read(requestField.value).trim()) return
+  if (video.value) {
+    if (conflict.value || unresolved.value) return
+    const { project_id:id, revision_id:revision } = project.value
+    const key = current.value.key, mode = skill.value
+    busy.value = true
+    try {
+      const head = await callTool<{ project_id:string; revision_id:string; head_revision_id:string; can_write:boolean }>(
+        'project.open', { project_id:id }, id,
+      )
+      if (!alive || project.value.project_id !== id || project.value.revision_id !== revision ||
+          current.value.key !== key || skill.value !== mode || dirty.value || !writer.value) return
+      if (head.project_id !== id || head.head_revision_id !== revision || head.revision_id !== revision || !head.can_write) {
+        conflict.value = true
+        note.value = '项目已变化，请读取当前稿并核对后再委托。'
+        return
+      }
+    } catch {
+      if (alive) note.value = '暂时无法核对当前稿，未复制委托。'
+      return
+    } finally {
+      busy.value = false
+    }
+  }
   try {
     await navigator.clipboard.writeText(handoff.value)
     note.value = '已复制委托内容，可交给有项目权限的 VF 智能体。尚未派发。'
@@ -1129,22 +1153,14 @@ function exportText() {
       </div>
       <template v-if="drama">
         <div class="tiles story-links">
-          <RouterLink class="box stage" :to="link('script')">剧本正文 <span>›</span></RouterLink>
           <RouterLink class="box stage" :to="link('character')">
             人物 · {{ drama.globals.filter((g) => g.kind === 'character').length }} <span>›</span>
           </RouterLink>
+          <RouterLink class="box stage" :to="link('location')">场景 · {{ drama.globals.filter(g=>g.kind==='location').length }} <span>›</span></RouterLink>
           <RouterLink class="box stage" :to="link('production', { view: 'boards' })">
             整场分镜 · {{ drama.episodes.reduce((n, e) => n + e.scenes.length, 0) }} 场 <span>›</span>
           </RouterLink>
         </div>
-        <nav class="row" aria-label="拍摄资料">
-          <RouterLink v-for="m in menu" :key="m.key" :to="link(m.key)">
-            {{ m.label
-            }}<template v-if="m.key === 'location'">
-              · {{ drama.globals.filter((g) => g.kind === 'location').length }}</template
-            >
-          </RouterLink>
-        </nav>
         <ProductionBoard
           :single="singleFilm(form, drama.episodes)"
           :reader="reader"
@@ -1229,10 +1245,6 @@ function exportText() {
       </div>
       <div class="desk" :class="{ writing: script }">
         <div class="stageview box">
-          <details v-if="read('plan')">
-            <summary>导演安排</summary>
-            <p class="copy">{{ read('plan') }}</p>
-          </details>
           <div class="row">
             <input
               v-if="writer && !current.formal"
@@ -1340,7 +1352,7 @@ function exportText() {
                 />
               </label>
               <p v-else-if="!pictures || (!visibleMedia && !pictures.items.size)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
-              <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>本镜出场依据</strong><br />{{ appearances }}</p>
+              <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>出场人物与服装</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second">
               <h3>{{ second.name }}</h3>
@@ -1507,7 +1519,7 @@ function exportText() {
                   {{ dirty ? '请先保存本次修改。' : lookSource ? '只读取本图参考 · ' + fileLabel(lookSource.file_id) : '请返回创作，重新选择并保存本图的参考图片。' }}
                 </p>
                 <p v-if="(!extractLook || lookSource) && (!redraw || rangeState?.ready)">尚未连接自动派单。可保存要求并将委托交给有权限的 VF 智能体。</p>
-                <button class="btn" data-testid="copy-handoff" :disabled="dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
+                <button class="btn" data-testid="copy-handoff" :disabled="busy || conflict || dirty || !read(requestField).trim() || (extractLook && !lookSource) || (redraw && (!rangeState?.ready || conflict))" @click="copyHandoff">
                   复制委托
                 </button>
                 <WorkbenchContinuity
@@ -1556,7 +1568,7 @@ function exportText() {
                 <summary>
                   {{
                     video
-                      ? '拍摄单'
+                      ? '调整拍法'
                       : script
                         ? '故事与分场'
                         : category === 'image'
@@ -1605,7 +1617,7 @@ function exportText() {
             >
               取消换用
             </button>
-            <small v-if="project.production_phase">本片正在正式制作，修改请沿原拍摄单继续。</small>
+            <small v-if="project.production_phase">本片正在制作，请在原镜头继续修改。</small>
             <small v-if="!project.production_phase || (writer && note)">{{ writer ? note : '只读' }}</small>
           </div>
           <div v-for="(value, k) in changes" :key="k" class="prior">

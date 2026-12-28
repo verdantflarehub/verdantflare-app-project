@@ -140,7 +140,7 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
         <template v-else-if="mode==='priority'">
           <label><input type="checkbox" v-model="important"> 标为关键镜</label>
           <template v-if="important">
-            <label>必拍动作 · 同步到本镜拍摄单<textarea v-model="action" rows="3" maxlength="4096"/></label>
+            <label>本镜必拍动作<textarea v-model="action" rows="3" maxlength="4096"/></label>
             <label>优先理由<textarea v-model="reason" rows="2" maxlength="512"/></label>
           </template>
           <label><input type="checkbox" v-model="first"> {{ scene?'本场':'本片' }}首拍</label>

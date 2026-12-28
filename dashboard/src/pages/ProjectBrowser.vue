@@ -125,12 +125,15 @@ const activeTab = computed(() => {
   if (dramaTab && dramaTab !== 'list') return tabs.value.find(t => t.key === dramaTab) || tabs.value[0]
   return tabs.value.find(t => t.key === businessKey(project.value?.manifest.category || '', query('tab'), query('kind'))) || tabs.value[0]
 })
-const deskTabs=[{key:'desk',label:'工作台'},{key:'panorama',label:'项目全景'},{key:'assets',label:'项目资产'}]
+const creationLabel = computed(() => ({
+  script:'剧本创作', image:'创作', music:'创作', video:'拍摄', creative_video:'拍摄', ai_short_drama:'拍摄',
+}[project.value?.manifest.category || ''] || '创作'))
 const hasDesk = computed(()=>!!project.value && Object.hasOwn(workTypes,project.value.manifest.category))
 const deskPage = computed(()=>{
   if(!hasDesk.value)return ''
   const tab=dramaLocation.value?.tab || query('tab')
-  if(deskTabs.some(t=>t.key===tab))return tab
+  if(tab==='assets')return 'panorama'
+  if(tab==='desk'||tab==='panorama')return tab
   if(!tab && !query('item'))return 'desk'
   return ''
 })
@@ -282,7 +285,7 @@ const dramaSubtitle = computed(() => {
   if (dramaDeliverable.value) return [dramaDeliverable.value.versions.find(v => v.key === dramaDeliverable.value?.selected_version_key)?.label || '当前选用未整理', dramaDeliverable.value.delivery_record_file_ids.length ? '有交付记录' : '尚未登记实际交付回执', dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
   const scenes = drama.value.episodes.reduce((n, e) => n + e.scenes.length, 0)
   const shots = drama.value.episodes.reduce((n, e) => n + e.scenes.reduce((n, s) => n + s.shots.length, 0), 0)
-  const section = deskTabs.find(t=>t.key===deskPage.value)?.label || (dramaLocation.value?.tab === 'music' ? '项目配乐' :
+  const section = (deskPage.value==='panorama'?'全景':deskPage.value?creationLabel.value:'') || (dramaLocation.value?.tab === 'music' ? '项目配乐' :
     dramaLocation.value?.tab === 'overview' ? '概览' : (activeTab.value?.label || '概览'))
   const base = `${drama.value.episodes.length} 集 · ${scenes} 场 · ${shots} 镜 · ${section}`
   if (dramaParam('view') === 'spaces') return `${base} · 场景白模与灯光`
@@ -327,7 +330,7 @@ function link(change: Record<string, string | undefined>) {
   return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...clean } }
 }
 const listLink = computed(() => link({ fromMusic: undefined, category: project.value?.manifest.category || filter.value, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: undefined, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, from: undefined, fromRevision: undefined, fromName: undefined, fromItem: undefined, fromReference: undefined, fromCategory: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }))
-function openProject(item: ProjectItem) { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: item.project_id, revision: undefined, tab: Object.hasOwn(workTypes,item.category)?'desk':undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
+function openProject(item: ProjectItem) { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: item.project_id, revision: undefined, tab: item.category==='ai_short_drama'?'panorama':Object.hasOwn(workTypes,item.category)?'desk':undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
 const galleryFilter = computed(() => extFilter(query('extFilter')))
 function galleryFilterLink(next: ExtFilter) { return link({ extFilter: next === 'all' ? undefined : next }) }
 function galleryAlbumLink(key: string) { return link({ tab: 'extensions', item: key }) }
@@ -599,16 +602,23 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
       <template v-else-if="project && reader">
         <div v-if="navigationError" class="state error" role="alert">{{ navigationError }}</div>
         <RouterLink v-if="musicReturnRoute(route.query.fromMusic)" class="btn" :to="musicReturnRoute(route.query.fromMusic)!">返回来源作品</RouterLink>
-        <nav v-if="hasDesk" class="business-tabs" aria-label="项目视图">
-          <RouterLink v-for="t in deskTabs" :key="t.key" :to="menuLink(t.key)" :class="{active:deskPage===t.key}" :aria-current="deskPage===t.key?'page':undefined">{{t.label}}</RouterLink>
+        <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" :focus="focusObject" />
+        <nav v-else-if="family" class="business-tabs family-stages" aria-label="作品阶段">
+          <RouterLink v-for="stage in videoStages" :key="stage.key"
+            :to="menuLink(stage.key==='shots' ? 'desk' : stage.key)"
+            :aria-current="stage.key===(deskPage==='desk'?'shots':deskPage==='panorama'?'overview':activeTab?.key)?'step':undefined"
+            :class="{active:stage.key===(deskPage==='desk'?'shots':deskPage==='panorama'?'overview':activeTab?.key)}">
+            <DramaIcon :kind="stage.icon"/>{{ stage.label }}</RouterLink>
+        </nav>
+        <nav v-else-if="hasDesk || !objectDetail || image" class="business-tabs" aria-label="项目业务">
+          <template v-if="hasDesk">
+            <RouterLink :to="menuLink('panorama')" :class="{active:deskPage==='panorama'}">全景</RouterLink>
+            <RouterLink :to="menuLink('desk')" :class="{active:deskPage==='desk'}">{{creationLabel}}</RouterLink>
+          </template>
+          <RouterLink v-for="tab in tabs.filter(t=>!['desk','runs','references'].includes(t.key))" :key="tab.key" :class="{active:!deskPage && activeTab?.key===tab.key}" :to="menuLink(tab.key)">{{tab.label}}</RouterLink>
         </nav>
         <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" :shot-version="shotVersion" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
         <template v-else>
-        <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" />
-        <nav v-else-if="family" class="business-tabs family-stages" aria-label="作品阶段">
-          <RouterLink v-for="stage in videoStages" :key="stage.key" :to="menuLink(stage.key)" :class="{active:stage.key===activeTab?.key}" :aria-current="stage.key===activeTab?.key?'step':undefined"><DramaIcon :kind="stage.icon"/>{{ stage.label }}</RouterLink>
-        </nav>
-        <nav v-else-if="!objectDetail || image" class="business-tabs" aria-label="项目业务"><RouterLink v-for="tab in tabs.filter(t=>!['runs','references'].includes(t.key))" :key="tab.key" :class="{ active: activeTab?.key === tab.key }" :aria-current="activeTab?.key === tab.key ? 'page' : undefined" :to="menuLink(tab.key)">{{ tab.label }}</RouterLink></nav>
         <nav v-if="!character&&!objectDetail" class="work-tools" aria-label="作品资料">
           <RouterLink v-if="family && activeTab?.key==='delivery'" :to="menuLink('files')">工程与文件</RouterLink>
           <RouterLink v-if="activeTab?.key==='files'" :to="{path:'/workspace',query:{project:projectID}}">本机工作副本</RouterLink>

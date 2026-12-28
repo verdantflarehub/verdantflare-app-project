@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {fixedFrame, shotRange, throughShot, type ShotPick} from '../../platform/shot-range'
+import ShotPreparation from './ShotPreparation.vue'
+import ShotChanges from './ShotChanges.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
@@ -9,7 +12,7 @@ import { ProjectReader, projectContentView, type DramaGlobal, type DramaScene, t
 import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
 import { workbench } from '../../platform/workbench'
 import ShotOrder from '../ShotOrder.vue'
-import ShotSheet from './ShotSheet.vue'
+import ShotLook from './ShotLook.vue'
 import DramaProse from './DramaProse.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 
@@ -100,6 +103,46 @@ const picked = computed(() => {
   const neighbors = [scene.shots[index - 1], scene.shots[index + 1]]
   const versions = shot.versions.filter(v => v.purpose === 'storyboard' || v.purpose === 'keyframe')
   return {scene, shot, neighbors, versions}
+})
+const writable=computed(()=>!project.value.production_phase && !!project.value.can_write && project.value.revision_id===project.value.head_revision_id && !!props.reader.content?.ai_short_drama)
+const multi=ref(false), preparing=ref(false), changingFrame=ref(false)
+const picks=ref<ShotPick[]>([])
+const drafts=ref<Record<string,string>>({})
+watch(()=>project.value.revision_id,()=>{drafts.value={}})
+const selection=computed(()=>shotRange(drama.value,episode.value?.key||'',picks.value,work.value))
+const startScene=computed(()=>episode.value?.scenes.find(s=>s.key===picks.value[0]?.scene))
+const includesShot=(scene:string,shot:string)=>picks.value.some(p=>p.scene===scene && p.shot===shot)
+function toggleShot(scene:string,shot:string){
+  if(preparing.value)return
+  picks.value=includesShot(scene,shot)?picks.value.filter(p=>p.scene!==scene || p.shot!==shot):[...picks.value,{scene,shot}]
+}
+function toggleMulti(){
+  changingFrame.value=false
+  preparing.value=false
+  multi.value=!multi.value
+  picks.value=[]
+}
+function chooseThrough(event:Event){
+  const end=(event.target as HTMLSelectElement).value
+  if(end && startScene.value)picks.value=throughShot(startScene.value,picks.value[0].shot,end)
+}
+watch([()=>project.value.revision_id,()=>props.q('view'),()=>episode.value?.key,()=>props.q('scene'),()=>props.q('shot'),()=>props.q('find'),()=>props.q('status')],()=>{
+  multi.value=false;preparing.value=false;changingFrame.value=false;picks.value=[]
+})
+const groups=computed(()=>{
+  const here=picked.value
+  if(!here || !episode.value)return []
+  const prefix='range/'+episode.value.key+'/'+here.scene.key+'/'
+  return Object.entries(work.value).flatMap(([key,row])=>{
+    if(!key.startsWith(prefix)||!row.order?.human)return []
+    try{
+      const keys:unknown=JSON.parse(row.order.value)
+      if(!Array.isArray(keys)||!keys.every(k=>typeof k==='string')||!keys.includes(here.shot.key))return []
+      const list=keys.map(shot=>({scene:here.scene.key,shot}))
+      const current=shotRange(drama.value,episode.value!.key,list,work.value)
+      return [{key,list,label:keys[0]+' – '+keys.at(-1),valid:current.object===key && current.order===row.order.value}]
+    }catch{return []}
+  })
 })
 watch([flatVisibleShotKeys, picked], ([keys, selected]) => {
   const current = selected && keys.indexOf(selected.scene.key + ':' + selected.shot.key)
@@ -259,6 +302,7 @@ function onGridKeydown(e: KeyboardEvent) {
         <button class="btn toolbar-btn" type="submit">搜索</button>
       </form>
 
+      <button v-if="board && writable && visibleScenes.length" class="btn toolbar-btn" data-testid="range-toggle" :aria-pressed="multi" @click="toggleMulti">{{multi?'退出多选':'多选'}}</button>
       <RouterLink class="btn toolbar-btn spaces-btn" :to="link({ view: 'spaces', find: undefined })">场景白模与灯光</RouterLink>
     </div>
 
@@ -280,7 +324,7 @@ function onGridKeydown(e: KeyboardEvent) {
             v-for="sh in s.shots.filter(shotMatches)"
             :key="sh.key"
             class="production-card shot-card"
-            :class="{ picked: picked?.shot === sh }"
+            :class="{ picked: multi ? includesShot(s.key,sh.key) : picked?.shot === sh }"
             @mouseenter="onCardHover($event, true)"
             @mouseleave="onCardHover($event, false)"
           >
@@ -296,6 +340,7 @@ function onGridKeydown(e: KeyboardEvent) {
                 :edge="640"
                 :gallery="previewOf(sh).kind === 'image' ? sceneGallery(s, sh.key, previewOf) : undefined"
               />
+              <button v-else-if="multi" class="shot-slate" :disabled="preparing" :aria-pressed="includesShot(s.key,sh.key)" tabindex="-1" @click="toggleShot(s.key,sh.key)">{{sh.title}}</button>
               <RouterLink v-else class="shot-slate" :replace="board" :to="shotLink(s.key, sh.key)" tabindex="-1" :aria-label="sh.title">
                 <svg class="slate-reticle" viewBox="0 0 160 90" aria-hidden="true">
                   <rect x="14" y="12" width="132" height="66" rx="4" fill="none" stroke="currentColor" stroke-width="0.75" stroke-dasharray="4 3" opacity="0.45" />
@@ -304,7 +349,7 @@ function onGridKeydown(e: KeyboardEvent) {
                   <circle cx="80" cy="45" r="9" fill="none" stroke="currentColor" stroke-width="0.9" opacity="0.55" />
                 </svg>
                 <span class="slate-code tabular-nums">{{ shotNumber(s,sh) }}</span>
-                <span class="slate-hint">{{ previewOf(sh).tier === 'previs' ? '白模工程已登记 · 待渲染画面' : board ? '文字分镜' : '待生成镜头画面 · 点击查看依据' }}</span>
+                <span class="slate-hint">{{ previewOf(sh).tier === 'previs' ? '白模工程已登记 · 待渲染画面' : board ? '文字分镜' : '待生成镜头画面 · 查看镜头' }}</span>
               </RouterLink>
 
               <span class="hud-pill hud-tl tabular-nums">{{ board ? sh.key : shotNumber(s,sh) }}<template v-if="notes.get(sh)?.priority?.value"> · 关键镜</template><template v-if="notes.get(sh)?.first?.value==='1'"> · 首拍</template></span>
@@ -314,7 +359,12 @@ function onGridKeydown(e: KeyboardEvent) {
               <span class="hud-pill hud-br tabular-nums">{{ sh.duration_seconds == null ? '时长待定' : `${sh.duration_seconds}s` }}</span>
             </div>
 
-            <RouterLink
+            <button v-if="multi" type="button" class="shot-body roving-item pick-shot" :data-testid="'pick-'+s.key+'-'+sh.key"
+              :tabindex="shotFlatIndex(s.key,sh.key)===activeCardIndex?0:-1" :disabled="preparing" :aria-pressed="includesShot(s.key,sh.key)"
+              @click="toggleShot(s.key,sh.key)" @focus="activeCardIndex=shotFlatIndex(s.key,sh.key)">
+              {{ includesShot(s.key,sh.key)?'☑':'☐' }} {{sh.key}} · {{sh.title}}
+            </button>
+            <RouterLink v-else
               class="shot-body roving-item"
               :replace="board"
               :aria-current="picked?.shot === sh ? 'true' : undefined"
@@ -326,14 +376,36 @@ function onGridKeydown(e: KeyboardEvent) {
                 <h3>{{ sh.title }}</h3>
                 <span v-if="sh.segments.length" class="shot-segment-count tabular-nums">{{ sh.segments.length }} 个分镜</span>
               </div>
-              <p class="shot-summary"><template v-if="board && notes.get(sh)?.camera?.value">{{ notes.get(sh)?.camera?.value }} · </template>{{ (board && notes.get(sh)?.board?.value) || shotSummary(sh.overview, drama) }}</p>
+              <p class="shot-summary"><template v-if="board && notes.get(sh)?.camera?.value">{{ notes.get(sh)?.camera?.value }} · </template>{{ (board ? notes.get(sh)?.board?.value : undefined) ?? shotSummary(sh.overview, drama) }}</p>
             </RouterLink>
           </article>
         </div>
       </section>
     </div>
 
-    <aside v-if="board && picked && episode" :key="picked.shot.key" class="board-notes" aria-label="本镜分镜" aria-live="polite">
+    <aside v-if="multi && episode" class="board-notes" aria-label="合并拍摄" aria-live="polite">
+      <h2>{{preparing?'合并拍摄':'已选 '+picks.length+' 镜'}}</h2>
+      <label v-if="!preparing && startScene">从 {{picks[0].shot}} 连选到
+        <select aria-label="合拍终点" :value="''" @change="chooseThrough">
+          <option value="">选择终点</option>
+          <option v-for="sh in startScene.shots" :key="sh.key" :value="sh.key">{{sh.key}} · {{sh.title}}</option>
+        </select>
+      </label>
+      <p v-if="selection.error">{{selection.error}}</p>
+      <template v-else-if="selection.rows">
+        <button v-if="!preparing" class="btn primary" data-testid="prepare-range" @click="preparing=true">合并拍摄 · {{selection.rows.length}} 镜 · 预计 {{selection.seconds}} 秒</button>
+        <button v-else class="btn" data-testid="adjust-range" @click="preparing=false">调整范围</button>
+        <section v-for="{shot,action,look} in selection.rows" :key="shot.key">
+          <h3>{{shot.key}} · {{shot.title}} · {{shot.duration_seconds}} 秒</h3>
+          <ProjectMedia v-if="preparing && previewOf(shot).fileId" :reader="reader" :file-id="previewOf(shot).fileId!" kind="image" :label="shot.title" thumbnail contain/>
+          <p>{{action || '动作已清空'}}</p>
+          <small v-if="look">{{look}}</small>
+        </section>
+        <ShotPreparation v-if="preparing" :key="selection.object" :range="selection" :reader="reader"
+          :draft="drafts[selection.object]" @draft="(key,value)=>drafts[key]=value" @saved="emit('saved')"/>
+      </template>
+    </aside>
+    <aside v-else-if="board && picked && episode" :key="picked.shot.key" class="board-notes" aria-label="本镜分镜" aria-live="polite">
       <header>
         <span>{{ picked.shot.key }} · {{ picked.shot.duration_seconds == null ? '时长待定' : picked.shot.duration_seconds + ' 秒' }}</span>
         <h2>{{ picked.shot.title }}</h2>
@@ -343,6 +415,15 @@ function onGridKeydown(e: KeyboardEvent) {
         <RouterLink class="btn primary" :to="link({ view: undefined, episode: episode.key, scene: picked.scene.key, shot: picked.shot.key, status: undefined, find: undefined })">进入拍摄</RouterLink>
         </div>
       </header>
+      <template v-if="writable">
+        <button v-if="!fixedFrame(picked.shot) && !previewOf(picked.shot).version" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
+        <small v-else>本镜使用制作版本，请在分镜与关键帧版本中核对。</small>
+        <ShotPreparation v-if="changingFrame" :key="project.revision_id+picked.shot.key" :reader="reader"
+          :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:picked.shot.image_file_id}" @saved="emit('saved')"/>
+        <button v-for="g in groups" :key="g.key" class="btn" :disabled="!g.valid" @click="picks=g.list;multi=true;preparing=true">
+          {{g.label}} · {{g.valid?'查看合拍要求':'镜序已变，请核对'}}
+        </button>
+      </template>
       <div class="joins">
         <template v-for="(neighbor,i) in picked.neighbors" :key="i">
           <RouterLink v-if="neighbor" replace :to="link({episode:episode.key,scene:picked.scene.key,shot:neighbor.key,find:undefined,status:undefined})">
@@ -350,8 +431,11 @@ function onGridKeydown(e: KeyboardEvent) {
           </RouterLink>
         </template>
       </div>
-      <ShotSheet :project="project" :episode="episode.key" :scene="picked.scene.key" :shot="picked.shot.key"/>
+      <ShotLook v-if="reader.content?.ai_short_drama" :key="JSON.stringify([project.revision_id, episode.key,picked.scene.key,picked.shot.key])"
+        :reader="reader" :target="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key}"/>
+      <ShotChanges :project="project" :episode="episode.key" :scene="picked.scene.key" :shot="picked.shot.key"/>
       <section>
+        <p v-if="notes.get(picked.shot)?.board?.human">当前动作 · {{ notes.get(picked.shot)?.board?.value || '已清空' }}</p>
         <h3>分镜原稿</h3>
         <p v-if="picked.shot.script_anchor">原段 · {{ picked.shot.script_anchor }}</p>
         <DramaProse :text="picked.shot.overview || '镜头说明尚未填写。'" :drama="drama"/>
@@ -454,6 +538,9 @@ function onGridKeydown(e: KeyboardEvent) {
 
 .storyboard {display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,24%,360px);gap:18px;align-items:start}
 .storyboard .shot-wall-grid {grid-template-columns:repeat(3, minmax(0, 1fr));gap:12px}
+.pick-shot {width:100%;font:inherit;text-align:left;cursor:pointer;background:transparent;color:inherit;border:0}
+.pick-shot[aria-pressed=true] {color:var(--accent)}
+.board-notes select {max-width:100%;padding:6px;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:6px}
 .shot-card.picked {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .board-notes {position:sticky;top:12px;max-height:calc(100vh - 36px);overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;
   background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:16px;font-size:13px}

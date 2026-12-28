@@ -7,7 +7,7 @@ import { accessStatus } from '../platform/client'
 import {
   currentWork,
   readProduction,
-  workLabel,
+  stageNames,
   type WorkItem,
   type WorkPage,
 } from '../platform/production-board'
@@ -120,19 +120,18 @@ watch(
 </script>
 <template>
   <p v-if="message">{{ message }} <button class="btn" @click="retry++">重试</button></p>
-  <section v-if="rows.length" aria-label="导演分工与交回">
+  <section v-if="rows.length" aria-label="制作进度与成果">
     <div class="heading">
-      <h3>导演分工与交回 · {{ rows.length }}</h3>
+      <h3>制作进度与成果 · {{ rows.length }}</h3>
       <button class="btn" @click="retry++">刷新进度</button>
     </div>
     <article v-for="row in rows" :key="row.task_id">
       <RouterLink v-if="destinations.has(row.task_id)" :to="destinations.get(row.task_id)!"
-        >{{ workLabel(row) }} ›</RouterLink
+        >{{ stageNames[row.stage || ''] || '制作' }} ›</RouterLink
       >
-      <strong v-else>{{ workLabel(row) }}</strong>
+      <strong v-else>{{ stageNames[row.stage || ''] || '制作' }}</strong>
       <div>
         <small>{{ [row.episode_key, row.scene_key, row.target_key].filter(Boolean).join(' / ') }}</small>
-        <p>{{ row.brief }}</p>
         <p v-if="row.progress">{{ row.progress }}</p>
         <p v-if="row.generation && row.opinion?.generation === row.generation && row.opinion.note">意见　{{ row.opinion.note }}</p>
         <p v-if="row.last_revision_note">返修　{{ row.last_revision_note }}</p>

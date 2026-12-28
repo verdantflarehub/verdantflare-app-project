@@ -219,11 +219,21 @@ func (s *Service) CrewTaskList(ctx context.Context, p Principal, r CrewTaskListR
 				registered[ref]++
 			}
 		}
+		var check crewInputCheck
 		for i, a := range assignments {
 			if i >= len(items) {
 				continue
 			}
 			item := &items[i]
+			current, e := check.current(s, ctx, s.db, p, a, head, m)
+			if e != nil {
+				return nil, e
+			}
+			if !current {
+				item.CandidateID, item.CandidateFile = "", nil
+				item.SelectedID, item.SelectedFile = "", nil
+				continue
+			}
 			item.bindInputs(a, head, versions)
 			if ref, waiting := waits[i]; waiting {
 				item.bindWaitingRun(ref, registered, head, a, versions)

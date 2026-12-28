@@ -823,7 +823,10 @@ test('overview offers eight labeled graphic links with actual counts and no full
   assert.doesNotMatch(html,/doc-symbol|MCP 对话/)
 })
 
-test('approved production navigation opens eight distinct stages and preserves access to nested menus',async()=>{
+test('approved production navigation opens eight distinct stages and preserves access to nested menus',async t=>{
+  const prev = globalThis.window
+  globalThis.window = {localStorage:{getItem:()=>null}} as unknown as Window & typeof globalThis
+  t.after(()=>{globalThis.window=prev})
   const view=renderer(),reader=dramaReader()
   const base='/ai_short_drama/'+reader.projectID
   const render=(url:string)=>view.render('pages/ProjectBrowser.vue',{testReader:reader},url)
@@ -836,7 +839,9 @@ test('approved production navigation opens eight distinct stages and preserves a
     const stage=await render(path)
     const current=stage.split('aria-label="影视剧制作阶段"')[1].split('</nav>')[0]
     assert.equal((current.match(/aria-current="step"/g)||[]).length,1)
-    if(path!==base)assert.ok(stage.includes('href="'+base+'"'))
+    assert.ok(current.includes('href="'+base+'/panorama"'))
+    assert.ok(current.includes('href="'+base+'/desk"'))
+    assert.doesNotMatch(current,/项目资产|拍摄单/)
     if(path.endsWith('/editing'))assert.match(stage,/剪辑表与后期工程/)
     if(path.endsWith('/delivery')){assert.match(stage,/文件/);assert.doesNotMatch(stage,/>运行<|>资产引用</)}
     if(path.endsWith('/script/body'))assert.match(stage,/人物小传/)

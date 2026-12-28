@@ -328,7 +328,7 @@ test('reopening the selected work shows only its authorized version outside the 
  stale.unmount()
 })
 
-test('task workpoint restores the exact episode, inputs and decision through a fresh read, never another assignment',async t=>{
+test('production progress restores the exact episode and decision without exposing the specialist input list',async t=>{
   const {data}=setup(t)
   const input={file_id:id(35),version_id:id(36)}
   const catalog=[...files,{file_id:input.file_id,path:'inputs/original.png',content_ref:{version_id:input.version_id}}]
@@ -350,16 +350,17 @@ test('task workpoint restores the exact episode, inputs and decision through a f
   await first.click('episode-tab')
   await first.click('episode-e1')
   await first.click('work-detail')
-  assert.match(first.html(),/拍摄 · 摄影/)
+  assert.match(first.html(),/拍摄 · /)
+  assert.doesNotMatch(first.html(),/拍摄 · 摄影|制作阶段与专员/)
   assert.match(first.html(),/待决定作品/)
-  assert.match(first.html(),/本次输入/)
+  assert.doesNotMatch(first.html(),/本次输入/)
   assert.doesNotMatch(first.html(),/MCP 对话|采用到当前对象/)
   first.unmount()
   assert.doesNotMatch(JSON.stringify([...data.values()]),/original.png|开门|review.mp4/)
   const back=await mount()
   assert.equal(reads,2)
   assert.match(back.html(),/待决定作品/)
-  assert.match(back.html(),/本次输入/)
+  assert.doesNotMatch(back.html(),/本次输入/)
   back.unmount()
   current={...task,generation:id(37)}
   const changed=await mount()

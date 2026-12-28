@@ -394,7 +394,8 @@ test('panorama links the exact production shot and refuses ambiguous, stale and 
   const old = renderer({ read: async () => ({ items: [{ ...row, production_revision_id: undefined }] }) })
   const legacy = await old.mount('components/ProjectCrewProgress.vue', props)
   try {
-    assert.match(legacy.html(), /保留风灯/)
+    assert.match(legacy.html(), /制作进度与成果/)
+    assert.doesNotMatch(legacy.html(), /保留风灯|导演分工/)
     assert.doesNotMatch(legacy.html(), /href=/)
   } finally {
     legacy.unmount()
@@ -535,7 +536,9 @@ test('switching from boards to editing and back keeps the same episode, scene an
     const html = await ui.render('components/drama/DramaStageNav.vue', {
       location: { projectId: id(1), tab: 'production', view, episode: 'e2', scene: 's3', shot: 'SH003', query: {} },
     })
-    for (const stage of ['boards', 'shots', 'quality', 'editing'])
+    assert.ok(html.includes('/desk'))
+    assert.ok(html.includes('/panorama'))
+    for (const stage of ['boards', 'quality', 'editing'])
       assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'), stage)
     assert.doesNotMatch(html, /delivery\/e2|music\/e2/)
   }
@@ -925,7 +928,8 @@ test('plans keep the original production stages and distinguish routine checks f
   await view.click('director-plan')
   assert.match(view.html(), /核对接点/)
   assert.match(view.html(), /复制委托/)
-  assert.match(view.html(), /原安排仍保留/)
+  assert.match(view.html(), /原安排不变/)
+  assert.doesNotMatch(view.html(), /原安排仍保留/)
   assert.doesNotMatch(view.html(), /保存本次安排|机位取舍|保住灯芯亮部/)
   assert.equal(JSON.stringify(project), before)
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShotChanges from './ShotChanges.vue'
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { useHost } from '../../platform/host'
@@ -15,7 +16,6 @@ import { stagePreview } from '../../platform/drama-presentation'
 import { shotRunLink } from '../../platform/production-runs'
 import { mediaKind, reviewShots, workbench } from '../../platform/workbench'
 import ShotPlayback from '../ShotPlayback.vue'
-import ShotSheet from './ShotSheet.vue'
 import ShotLook from './ShotLook.vue'
 import { shotUses } from '../../platform/shot-looks'
 import DramaProse from './DramaProse.vue'
@@ -71,6 +71,8 @@ const legacyResults = computed(() => {
 const runLink = computed(() => shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref))
 const usages = computed(() => shot.value && episode.value && scene.value
   ? shotUses(drama.value, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key}) : [])
+const visibleUses = computed(()=>usages.value.filter(u=>u.setup_key || u.camera_key ||
+  drama.value.globals.some(g=>g.key===u.global_key && ['character','wardrobe'].includes(g.kind))))
 const availableSetPackages = computed(() => detectProjectSetPackages(project.value?.manifest.files))
 const viewerOutcome = ref<ViewerLaunchOutcome | 'idle'>('idle')
 const viewerBusy = ref(false)
@@ -126,12 +128,6 @@ function usageMaterial(u: DramaUsage) {
     <template v-if="shot && shot.versions.some(v => v.key === q('version'))">
       <p class="muted">镜头制作版本 · {{ shot.title }}</p>
       <DramaVersions fixed :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" />
-      <section class="panel">
-        <h2>固定制作依据</h2>
-        <p class="muted">制作依据、修改记录和审核来自本版本。技术检查未登记时不推定通过。</p>
-        <DramaDocument v-for="(r, i) in shot.definition_refs" :key="r.file_id + ':' + i" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :title="'镜头依据 ' + (i + 1)" />
-        <p v-if="!shot.definition_refs.length" class="muted">未登记额外镜头依据。</p>
-      </section>
     </template>
     <p v-else class="empty">当前修订没有此镜头制作版本。</p>
   </template>
@@ -148,6 +144,7 @@ function usageMaterial(u: DramaUsage) {
         </RouterLink>
       </nav>
       <div class="stack">
+        <ShotChanges :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section v-if="results" class="panel">
           <h2>{{ results.selected.id === results.shots.current.file?.file_id ? '整镜已选用' : '本镜审片' }}</h2>
           <label v-if="results.files.length > 1">对照条次
@@ -181,12 +178,11 @@ function usageMaterial(u: DramaUsage) {
         </section>
 
         <section class="panel">
-          <h2>镜头说明与依据</h2>
+          <h2>镜头说明</h2>
           <RouterLink v-if="runLink" class="related-link" :to="runLink">查看关联任务</RouterLink>
           <RouterLink :to="link({ tab: 'script', kind: 'script', shot: undefined, version: undefined })">阅读本场剧本</RouterLink>
           <DramaProse :text="shot.overview || '镜头说明尚未填写。'" :drama="drama" />
           <p class="muted">{{ shot.duration_seconds == null ? '剧本时长未填写' : `剧本预算 ${shot.duration_seconds} 秒` }}</p>
-          <DramaDocument v-for="(r, i) in shot.definition_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :title="`剧本与连续性依据 ${i + 1}`" />
           <h3 v-if="shot.segments.length">镜内分镜</h3>
           <div v-for="s in [...shot.segments].sort((a, b) => a.order - b.order)" :key="s.key" class="row">{{ s.order }} · {{ s.label }}</div>
         </section>
@@ -200,13 +196,12 @@ function usageMaterial(u: DramaUsage) {
       </div>
 
       <aside class="stack">
-        <ShotSheet class="panel" :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section class="panel">
-          <h2>固定素材与场景状态</h2>
+          <h2>出场与造型</h2>
           <ShotLook v-if="!scoped && reader.content?.ai_short_drama" :key="scope" :reader="reader"
             :target="{episode:episode.key,scene:scene.key,shot:shot.key}"/>
-          <p v-if="!usages.length" class="muted">素材、白模与灯光输入尚未关联。</p>
-          <div v-for="u in usages" :key="u.key" class="row">
+          <p v-if="!visibleUses.length" class="muted">还没有指定本镜造型。</p>
+          <div v-for="u in visibleUses" :key="u.key" class="row">
             <RouterLink
               v-if="u.setup_key"
               :to="link({ tab: 'location', kind: 'location', material: u.global_key, state: u.state_key || setupOf(u)?.state_key, setup: u.setup_key, episode: undefined, scene: undefined, shot: undefined })"

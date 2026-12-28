@@ -72,7 +72,7 @@ const advice = {
   kind: 'craft', input_count: 0, specialists: ['continuity'], target_kind: 'shot',
   episode_key: 'E2', scene_key: 'S1', target_key: 'SH003', opinion: { generation: 'round', note: '接绳后再熄灯' },
 }
-async function workbenchView(t, read, retake?: string, setup?: (project, episodes) => void) {
+async function workbenchView(t, read, retake?: string, setup?: (project, episodes) => void, head=revisionId) {
   const old = globalThis.window
   globalThis.window = { localStorage: { getItem: () => null } }
   t.after(() => { globalThis.window = old })
@@ -91,6 +91,8 @@ async function workbenchView(t, read, retake?: string, setup?: (project, episode
   setup?.(project, episodes)
   const props = { page:'desk', reader:{ project, content:{ ai_short_drama:{ episodes, globals:[], usages:[], deliverables:[] } } }, focus:shot, link:()=>'/projects' }
   const ui = renderer({ read: async (name, args, scope) => {
+    if (name==='project.open' && args.project_id===projectId && !args.revision_id && scope===projectId)
+      return {...project,revision_id:head,head_revision_id:head}
     if (name !== 'project.crew_task_list' || args.project_id !== projectId || !args.include_production || scope !== projectId)
       throw Error('unexpected request')
     return { project_id:projectId, head_revision_id:revisionId, ...await read(args) }
@@ -299,4 +301,15 @@ test('copied continuity work pins the saved shot and deduplicates shared takes w
   assert.ok(copied.includes(JSON.stringify([{file_id,version_id,purpose:'本镜、后镜对照'}])))
   assert.doesNotMatch(copied, /worker_id|lease_|collector_id/)
   assert.match(view.html(), /尚未派发/)
+})
+
+test('a newer revision prevents copying stale instructions without discarding the request',async t=>{
+  const view=await workbenchView(t,()=>({items:[]}),undefined,(project)=>{
+    project.manifest.extensions['studio.workbench'][shot].continuity={value:'只核对转身时点',human:true,version:revisionId}
+  },'01900000-0000-7000-8000-000000000006')
+  await openCheck(view)
+  await view.click('copy-handoff')
+  assert.match(view.html(),/项目已变化，请读取当前稿/)
+  assert.match(view.html(),/读取当前稿/)
+  assert.doesNotMatch(view.html(),/已复制委托/)
 })

@@ -221,7 +221,7 @@ export const types: Record<
     ],
     skills: [
       ['检查前后镜', '仅对照相邻镜，交回接戏意见'],
-      ['补拍这一镜', '按当前拍摄单准备补拍方案'],
+      ['补拍这一镜', '按当前镜头要求准备补拍'],
       ['导演安排', '先安排流程、分工和审看点'],
     ],
   },
@@ -375,6 +375,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     ),
   )
   for (const [key, fields] of Object.entries(w)) {
+    if (key.startsWith('range/') && fields.order?.human) continue
     if (key === mvAudioObject || (originalKey(key) && Object.keys(fields).every(field => field === 'reference'))) continue
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))
     const item = items.get(key)!

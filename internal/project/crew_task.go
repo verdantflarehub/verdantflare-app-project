@@ -594,7 +594,12 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 			if e != nil {
 				return nil, e
 			}
-			if !crewRefs(st.Assignment.Inputs, m) {
+			var check crewInputCheck
+			current, e := check.current(s, ctx, tx, p, st.Assignment, head, m)
+			if e != nil {
+				return nil, e
+			}
+			if !current || !crewRefs(st.Assignment.Inputs, m) {
 				return nil, ErrConflict
 			}
 		}

@@ -2,19 +2,21 @@
 import { computed } from 'vue'
 import { dramaHref,type DramaView } from '../../platform/drama-route'
 import DramaIcon from './DramaIcon.vue'
-const props=defineProps<{location:DramaView}>()
+const props=defineProps<{location:DramaView;focus?:string}>()
 const stages=[
-  ['overview','全景','overview','overview'],
+  ['overview','全景','overview','panorama'],
   ['script','剧本开发','script','script'],
   ['materials','拍摄备料','character','character'],
   ['boards','分镜设计','boards','production'],
-  ['shoot','拍摄','film','production'],
+  ['shoot','拍摄','film','desk'],
   ['quality','质检与选用','quality','production'],
   ['editing','剪辑','editing','production'],
   ['delivery','成片交付','delivery','delivery']
 ]
 const stage=computed(()=>{
   const {tab,view}=props.location
+  if(tab==='desk')return 'shoot'
+  if(tab==='panorama'||tab==='assets')return 'overview'
   if(tab==='production')return view && ['quality','boards','editing'].includes(view)?view:'shoot'
   if(tab==='overview'||tab==='script')return tab
   if(tab==='music')return 'editing'
@@ -36,7 +38,11 @@ function path(key:string,tab=key) {
   if (key==='bio') { view.tab='script';view.kind='character' }
   if (['boards','quality','editing'].includes(key)) { view.tab='production';view.view=key }
   if (tab==='music' || groups.materials.some(([id])=>id===tab)) view.kind=tab
-  if (['boards', 'shoot', 'quality', 'editing'].includes(key) && props.location.tab === 'production') {
+  if (['boards','quality','editing'].includes(key) && props.location.tab==='desk' && props.focus?.startsWith('shot/')) {
+    const [,episode,scene,shot]=props.focus.split('/')
+    if(episode && scene && shot)Object.assign(view,{episode,scene,shot})
+  }
+  if (['boards', 'quality', 'editing'].includes(key) && props.location.tab === 'production') {
     const { episode, scene, shot } = props.location
     Object.assign(view, { episode, scene, shot })
   }
