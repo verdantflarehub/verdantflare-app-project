@@ -136,6 +136,11 @@ func (s *Service) crewSelection(ctx context.Context, tx pgx.Tx, p Principal, r C
 	if !versions.contains([]CrewFile{file}) || (r.ExpectedRevision != "" && !st.Assignment.matchesProductionHead(head, versions)) {
 		return nil, ErrConflict
 	}
+	if st.Assignment.videoDelivery(source.Submission) {
+		if err := s.checkCrewVideo(ctx, tx, p, st.Assignment, m, head, source.Submission); err != nil {
+			return nil, err
+		}
+	}
 	rev := receipt.OutputRevision
 	if rev == "" {
 		rev = head

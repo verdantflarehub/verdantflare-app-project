@@ -290,6 +290,12 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				'input_revision_id',payload#>'{assignment,input_revision_id}',
 				'inputs',payload#>'{assignment,inputs}',
 				'execution_seconds',payload#>'{assignment,execution_seconds}')
+				|| jsonb_strip_nulls(jsonb_build_object(
+					'target_kind', payload#>'{assignment,target_kind}',
+					'target_key', payload#>'{assignment,target_key}',
+					'episode_key', payload#>'{assignment,episode_key}',
+					'scene_key', payload#>'{assignment,scene_key}',
+					'shot_keys', payload#>'{assignment,shot_keys}'))
 			   ELSE '{}'::jsonb END
 			FROM studio.project_crew_events WHERE `+scope+`
 			AND ($4 OR generation=$5) ORDER BY created_at,event_id`,
@@ -337,7 +343,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 	}
 	isRange := st.Assignment.TargetKind == "shot_range"
 	if isRange {
-		if st.Phase == "selected" && r.Action != "restore_shots" {
+		if st.Phase == "selected" && r.Action != "restore_shots" && r.Action != "recover" {
 			return nil, ErrConflict
 		}
 		if (r.Action == "select" || r.Action == "restore_shots") && !r.dashboardDecision(p) {
@@ -539,22 +545,11 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 				if !crewRefs([]CrewFile{*x.File}, m) {
 					return nil, ErrConflict
 				}
-				if isRange {
-					for _, input := range x.Inputs {
-						if input.FileID == x.File.FileID {
-							return nil, ErrConflict
-						}
-					}
-					source, _, err := revision(ctx, tx, p.OrganizationID, r.ProjectID, st.Assignment.Revision)
-					if err != nil {
+				if st.Assignment.videoDelivery(x) {
+					if err := s.checkCrewVideo(ctx, tx, p, st.Assignment, m, head, x); err != nil {
 						return nil, err
 					}
-					for _, f := range source.Files {
-						if f.Content.VersionID == x.File.VersionID {
-							return nil, ErrConflict
-						}
-					}
-					if err := s.rangeVideo(ctx, p, m, head, x); err != nil {
+					if err := checkNewCrewDelivery(ctx, tx, p, r, true); err != nil {
 						return nil, err
 					}
 				}
@@ -611,22 +606,28 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		if !crewRefs([]CrewFile{*x.File}, m) {
 			return nil, ErrInvalid
 		}
-		// A collector may receive the same delivery again under a new event ID.
-		// The task lock serializes this check with the attachment insert below.
-		var attached bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM studio.project_crew_events WHERE `+scope+`
-			AND generation=$4 AND action='recover'
-			AND payload->'submission'->>'run_id'=$5
-			AND coalesce(payload->'submission'->>'service_id','')=$6
-			AND payload#>>'{submission,file,file_id}'=$7
-			AND payload#>>'{submission,file,version_id}'=$8
-		)`, append(key, r.Generation, x.Run, x.Service, x.File.FileID, x.File.VersionID)...).Scan(&attached)
-		if err != nil {
-			return nil, err
+		// The task may now have a different target, input revision and worker.
+		// Scope the late delivery to its immutable dispatch, never to current state.
+		video := false
+		if x.Service == "video" || x.Service == "video-mcp" {
+			var original CrewAssignment
+			err = tx.QueryRow(ctx, "SELECT payload->'assignment' FROM studio.project_crew_events WHERE "+scope+
+				" AND generation=$4 AND action IN ('dispatch','reassign')", append(key, r.Generation)...).Scan(&original)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrConflict
+			}
+			if err != nil {
+				return nil, err
+			}
+			video = original.videoDelivery(x)
+			if video {
+				if err := s.checkCrewVideo(ctx, tx, p, original, m, head, x); err != nil {
+					return nil, err
+				}
+			}
 		}
-		if attached {
-			return nil, ErrConflict
+		if err := checkNewCrewDelivery(ctx, tx, p, r, video); err != nil {
+			return nil, err
 		}
 		result.Generation = r.Generation
 		result.OutputRevision = head
@@ -662,6 +663,29 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		return nil, err
 	}
 	return result, tx.Commit(ctx)
+}
+
+// The task lock serializes duplicate detection and event insertion. An exact
+// retry has already returned the immutable receipt before reaching this point.
+func checkNewCrewDelivery(ctx context.Context, tx pgx.Tx, p Principal, r CrewRequest, video bool) error {
+	x := r.Submission
+	var attached bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM studio.project_crew_events
+		WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4
+		AND (action='recover' OR ($9 AND action='submit' AND payload#>>'{submission,kind}'='candidate'))
+		AND payload#>>'{submission,run_id}'=$5
+		AND coalesce(payload#>>'{submission,service_id}','')=$6
+		AND ($9 OR payload#>>'{submission,file,file_id}'=$7)
+		AND payload#>>'{submission,file,version_id}'=$8
+	)`, p.OrganizationID, r.ProjectID, r.TaskID, r.Generation, x.Run, x.Service, x.File.FileID, x.File.VersionID, video).Scan(&attached)
+	if err != nil {
+		return err
+	}
+	if attached {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (x CrewSubmission) valid(action string) bool {

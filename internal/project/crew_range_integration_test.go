@@ -127,21 +127,10 @@ func TestCrewRangeMCP(t *testing.T) {
 		return CrewRequest{ProjectID: pid, TaskID: r.TaskID, Action: "claim", Event: newID(), Generation: send(p, r).Generation, LeaseToken: token}
 	}
 	dispatch("A", "C")
-	deliver := func(first, last string) CrewRequest {
+	archive := func(run, color string) (CrewFile, ContentRef) {
 		t.Helper()
-		r := dispatch(first, last)
-		send(worker, r)
-		r.Action = "submit"
-		sub := func(x CrewSubmission) string {
-			t.Helper()
-			r.Submission = &x
-			r.Event = newID()
-			return send(worker, r).Event
-		}
-		run := newID()
-		sub(CrewSubmission{Kind: "run", Service: "video", Run: run, Timeout: 300})
 		ref := ContentRef{newID(), newID(), newID()}
-		data := synthetic(map[string]string{"A": "red", "B": "blue"}[first])
+		data := synthetic(color)
 		mem.bytes[ref] = data
 		mem.versions[ref] = ContentVersion{SchemaVersion: 2, ContentRef: ref, MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: run}}
 		up := []FileUpdate{{Path: "takes/" + run + ".mp4", Role: "output", Content: &ref}}
@@ -156,18 +145,34 @@ func TestCrewRangeMCP(t *testing.T) {
 				file.FileID = v.ID
 			}
 		}
+		return file, ref
+	}
+	deliver := func(first, last string) CrewRequest {
+		t.Helper()
+		r := dispatch(first, last)
+		send(worker, r)
+		r.Action = "submit"
+		sub := func(x CrewSubmission) string {
+			t.Helper()
+			r.Submission = &x
+			r.Event = newID()
+			return send(worker, r).Event
+		}
+		run := newID()
+		sub(CrewSubmission{Kind: "run", Service: "video", Run: run, Timeout: 300})
+		file, ref := archive(run, map[string]string{"A": "red", "B": "blue"}[first])
 		x := CrewSubmission{Kind: "candidate", File: &file, Inputs: inputs, Service: "video", Run: run}
 		r.Submission = &x
 		r.Event = newID()
 		v := mem.versions[ref]
 		v.Source.RunID = newID()
 		mem.versions[ref] = v
-		if last != "" {
-			expect(worker, r, ErrConflict)
-		}
+		expect(worker, r, ErrConflict)
 		v.Source.RunID = run
 		mem.versions[ref] = v
 		candidate := sub(x)
+		r.Event = newID()
+		expect(worker, r, ErrConflict)
 		if list(r.TaskID).CandidateID != "" {
 			t.Fatal("candidate before QC")
 		}
@@ -177,6 +182,150 @@ func TestCrewRangeMCP(t *testing.T) {
 		}
 		return CrewRequest{ProjectID: pid, ExpectedRevision: head, TaskID: r.TaskID, Generation: r.Generation, Action: "select", Event: newID(), Submission: &CrewSubmission{Kind: "selection", Candidate: candidate}}
 	}
+	t.Run("single_wrong_source", func(t *testing.T) {
+		previous := newID()
+		existing, _ := archive(previous, "brown")
+		r := dispatch("C", "")
+		send(worker, r)
+		r.Action, r.Event = "submit", newID()
+		r.Submission = &CrewSubmission{Kind: "run", Service: "video", Run: newID(), Timeout: 300}
+		send(worker, r)
+		registered := r.Submission.Run
+		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "run", Service: "video", Run: previous, Timeout: 300}
+		send(worker, r)
+		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "candidate", Service: "video", Run: previous, Inputs: inputs, File: &existing}
+		if _, err := s.CrewTask(ctx, worker, r); !errors.Is(err, ErrConflict) {
+			t.Fatal("pre-existing take accepted", err)
+		}
+		file, _ := archive(newID(), "yellow")
+		r.Event = newID()
+		r.Submission = &CrewSubmission{Kind: "candidate", Service: "video", Run: registered, File: &file, Inputs: inputs}
+		expect(worker, r, ErrConflict)
+	})
+	t.Run("recover_after_new_selection", func(t *testing.T) {
+		old := dispatch("C", "")
+		send(worker, old)
+		original := newID()
+		old.Action, old.Event = "submit", newID()
+		old.Submission = &CrewSubmission{Kind: "run", Service: "video", Run: original, Timeout: 300}
+		send(worker, old)
+		// The same task now belongs to another target. The late file must
+		// only appear on the original generation, even after a lost reply.
+		lease := strings.Repeat("d", 64)
+		next := CrewRequest{ProjectID: pid, TaskID: old.TaskID, Generation: old.Generation, Event: newID(), Action: "reassign",
+			Assignment: &CrewAssignment{Stage: "shooting", EpisodeKey: "E1", SceneKey: "S1", TargetKind: "shot_range", TargetKey: "A", ShotKeys: []string{"A", "B"},
+				Worker: worker.SubjectID, Collector: collector.SubjectID, LeaseSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(lease))),
+				Revision: head, Kind: "crew", Brief: "合拍", Inputs: inputs, Human: true, Budget: 600}}
+		r := CrewRequest{ProjectID: pid, TaskID: old.TaskID, Generation: send(p, next).Generation, Event: newID(), Action: "claim", LeaseToken: lease}
+		send(worker, r)
+		current := newID()
+		r.Action, r.Event, r.Submission = "submit", newID(), &CrewSubmission{Kind: "run", Service: "video", Run: current, Timeout: 300}
+		send(worker, r)
+		now, ref := archive(current, "orange")
+		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "candidate", Service: "video", Run: current, Inputs: inputs, File: &now}
+		candidate := send(worker, r).Event
+		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "qc", Candidate: candidate, Note: "连续", Verdict: "pass"}
+		send(worker, r)
+		late := CrewRequest{ProjectID: pid, TaskID: old.TaskID, Generation: old.Generation, Event: newID(), Action: "recover",
+			Submission: &CrewSubmission{Kind: "result", Service: "video", Run: original, File: &now}}
+		if _, err := s.CrewTask(ctx, collector, late); !errors.Is(err, ErrConflict) {
+			t.Errorf("wrong recovery: %v", err)
+		}
+		selectNow := CrewRequest{ProjectID: pid, TaskID: r.TaskID, Generation: r.Generation, ExpectedRevision: head, Event: newID(), Action: "select",
+			Submission: &CrewSubmission{Kind: "selection", Candidate: candidate}}
+		v := mem.versions[ref]
+		v.Source.RunID = original
+		mem.versions[ref] = v
+		if _, err := s.CrewTask(ctx, human, selectNow); !errors.Is(err, ErrConflict) {
+			t.Errorf("wrong selection: %v", err)
+		}
+		v.Source.RunID = current
+		mem.versions[ref] = v
+		expect(human, selectNow, nil)
+		file, _ := archive(original, "purple")
+		late.Event, late.Submission.File = newID(), &file
+		expect(worker, late, ErrForbidden)
+		collector.RequestID = newID()
+		wire.dropNext.Store(true)
+		if _, err := wire.call(collector, "project.crew_task", late, true, nil); err == nil || wire.dropStatus.Load() != 200 {
+			t.Fatalf("lost reply after recovery: %v status %d", err, wire.dropStatus.Load())
+		}
+		output := head
+		edit(field("shot/E1/S1/C", "lighting", "改为黄昏"))
+		reopened := newEntryWire(t, start())
+		read := func(actor Principal, name string, query, result any) {
+			t.Helper()
+			actor.RequestID = newID()
+			if status, err := reopened.call(actor, "project."+name, query, true, result); err != nil || status != 200 {
+				t.Fatalf("%s after restart: %d %v", name, status, err)
+			}
+		}
+		var got crewReceipt
+		read(collector, "crew_task", late, &got)
+		if got.OutputRevision != output || got.Generation != old.Generation || got.Phase != "recovered" {
+			t.Fatal("lost original recovery receipt")
+		}
+		var opened OpenResult
+		read(p, "open", OpenRequest{ProjectID: pid, RevisionID: got.OutputRevision}, &opened)
+		if opened.HeadRevisionID != head || opened.RevisionID != output || !crewRefs([]CrewFile{file}, opened.Manifest) {
+			t.Fatal("missing fixed source")
+		}
+		query := CrewRequest{ProjectID: pid, TaskID: r.TaskID, Action: "status"}
+		var history struct {
+			Events []struct {
+				CrewAssignment
+				Generation string
+				Action     string
+				Receipt    crewReceipt
+				Submission CrewSubmission
+			}
+		}
+		read(p, "crew_task", query, &history)
+		var dispatches, recovered int
+		for _, e := range history.Events {
+			switch e.Action {
+			case "dispatch", "reassign":
+				dispatches++
+				if e.EpisodeKey != "E1" || e.SceneKey != "S1" || e.LeaseSHA != "" || e.Worker != "" || e.Collector != "" {
+					t.Fatal("invalid director history")
+				}
+				if e.Generation == old.Generation && (e.TargetKey != "C" || e.TargetKind != "shot" || e.ShotKeys != nil) ||
+					e.Generation == r.Generation && (e.TargetKind != "shot_range" || !slices.Equal(e.ShotKeys, []string{"A", "B"})) {
+					t.Fatal("wrong historical target")
+				}
+			case "recover":
+				recovered++
+				if e.Generation != old.Generation || e.Receipt.Event != late.Event || e.Receipt.OutputRevision != output ||
+					e.Submission.File == nil || *e.Submission.File != file {
+					t.Fatal("misplaced late result")
+				}
+			}
+		}
+		if dispatches != 2 || recovered != 1 {
+			t.Fatal("wrong number of dispatches or late files")
+		}
+		query.Generation, query.LeaseToken = r.Generation, lease
+		history.Events = nil
+		read(worker, "crew_task", query, &history)
+		if len(history.Events) == 0 {
+			t.Fatal("missing current worker history")
+		}
+		for _, e := range history.Events {
+			if e.Generation != r.Generation || e.TargetKey != "" || e.ShotKeys != nil {
+				t.Fatal("worker received director history")
+			}
+		}
+		late.Event = newID()
+		expect(collector, late, ErrConflict)
+		item := list(r.TaskID)
+		if item.Generation != r.Generation || item.SelectionEvent != selectNow.Event || item.SelectedFile == nil || *item.SelectedFile != now || item.SelectedID != candidate {
+			t.Fatal("recovery disturbed selected take")
+		}
+		restore := selectNow
+		restore.Action, restore.ExpectedRevision, restore.Event = "restore_shots", head, newID()
+		restore.Submission = &CrewSubmission{Kind: "restore", Candidate: candidate, Previous: selectNow.Event}
+		expect(human, restore, nil)
+	})
 	a, b := deliver("A", "B"), deliver("B", "C")
 	a.ExpectedRevision = head
 	expect(p, a, ErrForbidden)
