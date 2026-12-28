@@ -316,6 +316,70 @@ func TestDramaTakeMCP(t *testing.T) {
 			}
 		}
 	})
+	t.Run("revision_retry_after_new_take", func(t *testing.T) {
+		human := p
+		human.ReviewOrigin = "human_interactive"
+		submit := func(x CrewSubmission) string {
+			t.Helper()
+			r := job
+			r.Event, r.Submission = newID(), &x
+			var result crewReceipt
+			call(worker, "crew_task", r, &result)
+			return result.Event
+		}
+		pass := func(candidate string) string {
+			return submit(CrewSubmission{Kind: "qc", Candidate: candidate, Verdict: "pass", Note: "已复核"})
+		}
+		pass(job.Event)
+		revision := CrewRequest{ProjectID: pid, TaskID: job.TaskID, Generation: job.Generation,
+			Action: "revise", ExpectedRevision: head, Event: newID(),
+			Submission: &CrewSubmission{Kind: "revision", Candidate: job.Event, Note: "保留葫芦的位置"}}
+		original, err := s.CrewTask(ctx, human, revision)
+		if err != nil || original.(crewReceipt).Phase != "working" {
+			t.Fatal("return for revision", err)
+		}
+
+		const next = "vec-20261228075351-0109"
+		submit(CrewSubmission{Kind: "run", Service: "video", Run: next, Timeout: 300})
+		update, media := makeResult(head, next)
+		var saved Result
+		producer := newEntryWire(t, s)
+		if code, err := producer.call(p, "project.commit", update, true, &saved); err != nil || code != 200 {
+			t.Fatal("archive retake", code, err)
+		}
+		head = saved.RevisionID
+		var retake CrewFile
+		for _, f := range saved.Manifest.Files {
+			if f.Content == media.ContentRef {
+				retake = CrewFile{FileID: f.ID, VersionID: media.VersionID}
+			}
+		}
+		candidate := submit(CrewSubmission{Kind: "candidate", File: &retake, Inputs: inputs, Service: "video", Run: next})
+		selectTake := func(id string) (any, error) {
+			return restarted.CrewTask(ctx, human, CrewRequest{ProjectID: pid, TaskID: job.TaskID, Generation: job.Generation,
+				Action: "select", Event: newID(), ExpectedRevision: head, Submission: &CrewSubmission{Kind: "selection", Candidate: id}})
+		}
+		if _, err := selectTake(candidate); !errors.Is(err, ErrConflict) {
+			t.Fatal("retake inherited previous QC", err)
+		}
+		qc := pass(candidate)
+		// The original response was lost. Replay against the newer project
+		// head must only return the original receipt, never revise this take.
+		if retry, err := restarted.CrewTask(ctx, human, revision); err != nil || retry != original {
+			t.Fatal("revision retry", err)
+		}
+		if _, err := selectTake(job.Event); !errors.Is(err, ErrConflict) {
+			t.Fatal("revised candidate still eligible", err)
+		}
+		result, err := selectTake(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sel := result.(crewReceipt).Selection
+		if sel == nil || sel.Candidate != candidate || sel.QC != qc || sel.File != retake || sel.Revision != head {
+			t.Fatal("selection did not pin the new take and its own QC")
+		}
+	})
 	t.Run("deleted_target", func(t *testing.T) {
 		const next = "vec-20261228075351-0105"
 		dispatch(head, "S1", next)
