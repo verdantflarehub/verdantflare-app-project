@@ -971,6 +971,19 @@ function storyboardFixture() {
   return {path, where, sc, view, r, reader}
 }
 
+test('review and editing headers do not claim the entry shot script duration for a combined take', async t => {
+  const prev = globalThis.window
+  globalThis.window = {localStorage:{getItem:()=>null}} as unknown as Window & typeof globalThis
+  t.after(()=>{globalThis.window=prev})
+  const {reader, r, where, path} = storyboardFixture()
+  for (const [mode, title] of [['quality','质检与选用'], ['editing','剪辑'], ['shots','灯灭']]) {
+    const html = await r.render('pages/ProjectBrowser.vue', {testReader:reader}, path + mode + '/' + where + 'SH004')
+    const heading = html.match(/<div class="heading-left"[^>]*>(.*?)<\/div>/s)?.[1] || ''
+    assert.ok(heading.includes(title), heading)
+    assert.equal(heading.includes('3.5 秒'), mode === 'shots', heading)
+  }
+})
+
 test('storyboard selection keeps scene order and human directions on both sides of the shooting link', async () => {
   const {where, sc, view, r} = storyboardFixture()
   sc.shots[1].segments = [{key:'b',order:2,label:'回头看'}, {key:'a',order:1,label:'手接绳'}]
