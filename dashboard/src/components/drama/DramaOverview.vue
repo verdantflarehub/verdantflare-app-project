@@ -92,7 +92,7 @@ const scriptKinds = [
   </div>
   <ProductionBoard :single="single" @refresh="emit('refresh')" :reader="reader" :body="drama" :files="project.manifest.files" :link="link" :project-id="project.project_id" :revision="project.revision_id"
     :authorized="!!project.can_write && project.revision_id===project.head_revision_id" />
-  <ProjectRuns :project="project" :drama="drama" :to="r=>({ ...link({tab:'runs'}) as object,query:{run:r.service_id+':'+r.run_id} })" />
+  <ProjectRuns :reader="reader" :project="project" :drama="drama" :to="(r,version)=>({ ...link({tab:'runs'}) as object,query:{run:r.service_id+':'+r.run_id,version} })" />
   <header class="section-head">
     <h2>剧本与配套设定</h2>
     <span class="muted">一部作品，共用一套创作依据</span>

@@ -9,6 +9,11 @@ export function shotRunLink(projectId:string, refs:RunRef[], run?:RunRef|null, v
   return dramaHref({projectId,tab:'runs',query:{run:locator,version}})
 }
 
+async function takeRecordPath(run:string) {
+  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(run))
+  return 'Candidates/video/'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')+'.json'
+}
+
 // A shot can have several takes. Only a matching delivery record identifies
 // the run behind one fixed video. The shot-level reference may be much older.
 export async function takeRunLink(reader: ProjectReader, version: DramaVersion,
@@ -19,34 +24,50 @@ export async function takeRunLink(reader: ProjectReader, version: DramaVersion,
   if (!project || !video || !id || version.purpose !== 'shot_video') return
   const fixed = video.content_ref.version_id
   const record = reader.file(id)
-  if (record.role !== 'record' || record.path !== 'Candidates/'+fixed+'.json' || version.key !== 'take-'+fixed) return
+  if (record.role !== 'record' || version.key !== 'take-'+fixed) return
   const [doc, media] = await Promise.all([reader.document(id),reader.download(video.file_id)])
   if (doc.mime !== 'application/json') return
   const data = JSON.parse(doc.text)
   const run = data?.run_ref
   if (run?.service_id !== 'video' || typeof run.run_id !== 'string' || !run.run_id ||
+      (record.path !== 'Candidates/'+fixed+'.json' && record.path !== await takeRecordPath(run.run_id)) ||
       data.episode_key !== position.episode || data.scene_key !== position.scene || data.shot_key !== position.shot ||
       data.input_revision_id !== version.basis_revision_id || data.version_id !== fixed ||
       media.version.version_id !== fixed || data.sha256 !== media.version.sha256 || data.size !== media.version.size) return
   return shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)
 }
 
-// The version in a URL is a locator only. Check a single matching record
-// against the selected task instead of downloading every take in the film.
-export async function takeForRun(reader:ProjectReader, run:RunRef, key:string) {
+// undefined preserves the old shot relation. A null result means there was
+// a specific take to verify, so falling back to another shot would be wrong.
+export async function takeForRun(reader:ProjectReader, run:RunRef, key?:string, signal?:AbortSignal) {
   const drama = reader.content?.ai_short_drama, project = reader.project
-  if (!drama || !project || !key.startsWith('take-') || !isDramaKey(key)) return
+  if (!drama || !project || run.service_id !== 'video') return key ? null : undefined
+  let recordID:string|undefined
+  if (key) {
+    if (!key.startsWith('take-') || !isDramaKey(key)) return null
+  } else {
+    const path = await takeRecordPath(run.run_id)
+    const records = project.manifest.files.filter(f=>f.path === path)
+    if (!records.length) return
+    if (records.length !== 1 || records[0].role !== 'record') return null
+    recordID = records[0].file_id
+  }
   const matches = drama.episodes.flatMap(ep => ep.scenes.flatMap(scene => scene.shots.flatMap(shot =>
-    shot.versions.filter(v=>v.key === key && v.purpose === 'shot_video').map(version=>({ep,scene,shot,version})))))
-  if (matches.length !== 1) return
+    shot.versions.filter(v=>v.purpose === 'shot_video' && (key ? v.key === key : v.change_record_file_id === recordID))
+      .map(version=>({ep,scene,shot,version})))))
+  if (matches.length !== 1 || signal?.aborted) return null
   const {ep,scene,shot,version} = matches[0]
   const position = {episode:ep.key,scene:scene.key,shot:shot.key}
   const verified = await takeRunLink(reader, version, position)
-  if (!verified || verified !== shotRunLink(project.project_id,project.manifest.run_refs || [],run,key)) return
+  if (!verified || verified !== shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)) return null
+  const label = runLabel(run)
   return {
-    location:ep.title+' · '+scene.title, title:shot.title+' · '+version.label,
-    selected:shot.selected_versions.some(v=>v.purpose==='shot_video' && v.version_key===key),
-    href:dramaHref({projectId:project.project_id,tab:'production',view:'quality',...position,query:{version:key}})
+    key:version.key,
+    location:label(ep.title,ep.key,'第 '+(drama.episodes.indexOf(ep)+1)+' 集')+' · '+
+      label(scene.title,scene.key,'第 '+(ep.scenes.indexOf(scene)+1)+' 场'),
+    title:label(shot.title,shot.key,'镜头 '+(scene.shots.indexOf(shot)+1))+' · '+version.label,
+    selected:shot.selected_versions.some(v=>v.purpose==='shot_video' && v.version_key===version.key),
+    href:dramaHref({projectId:project.project_id,tab:'production',view:'quality',...position,query:{version:version.key}})
   }
 }
 
@@ -78,6 +99,11 @@ export function serviceLabel(key:string) {
 
 export const runKey = (run:RunRef) => JSON.stringify([run.service_id,run.run_id])
 
+const runLabel = (run:RunRef) => (title:string, original:string, fallback:string) =>
+  title && title !== original && !(run.run_id.length > 5 && title.includes(run.run_id)) &&
+  !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(title)
+    ? title : fallback
+
 export function runShots(drama?: ProjectContent['ai_short_drama'],projectId?:string) {
   const groups = new Map<string, { location:string; title:string; selected:boolean; href?:string }[]>()
   if (!drama) return groups
@@ -90,10 +116,7 @@ export function runShots(drama?: ProjectContent['ai_short_drama'],projectId?:str
       for (const [i,shot] of scene.shots.entries()) {
         if (!shot.run_ref) continue
         const key = runKey(shot.run_ref)
-        const label = (title:string, original:string, fallback:string) =>
-          title && title !== original && !(shot.run_ref!.run_id.length > 5 && title.includes(shot.run_ref!.run_id)) &&
-          !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(title)
-            ? title : fallback
+        const label = runLabel(shot.run_ref)
         const location = label(episode.title,episode.key,'第 '+(e+1)+' 集') + ' · ' +
                          label(scene.title,scene.key,'第 '+(s+1)+' 场')
         const href = validProject && episodes.has(episode.key) && scenes.has(scene.key) && shots.has(shot.key)

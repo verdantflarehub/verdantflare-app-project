@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,7 +115,9 @@ func (s *Service) prepareDramaTake(ctx context.Context, tx pgx.Tx, p Principal, 
 		return preparePlan{}, err
 	}
 	note := string(record)
-	recordPath := "Candidates/" + v.VersionID + ".json"
+	// A run-only link can find its record in the current manifest without
+	// scanning every shot's attachments. The record still binds the fixed version.
+	recordPath := fmt.Sprintf("Candidates/video/%x.json", sha256.Sum256([]byte(run.RunID)))
 	// Reserve the document write during normal preparation so workbench
 	// protections and selection reconciliation see all three files. Fill
 	// in the document only after the server has assigned both new file IDs.

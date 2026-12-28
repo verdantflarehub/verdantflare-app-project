@@ -191,6 +191,9 @@ func TestDramaTakeMCP(t *testing.T) {
 	var record contentObject
 	for _, f := range opened.Manifest.Files {
 		if f.ID == version["change_record_file_id"] {
+			if f.Role != "record" || f.Path != fmt.Sprintf("Candidates/video/%x.json", sha256.Sum256([]byte(run))) {
+				t.Fatal("cannot locate the record by original task")
+			}
 			if err := json.Unmarshal(mem.bytes[f.Content], &record); err != nil {
 				t.Fatal(err)
 			}

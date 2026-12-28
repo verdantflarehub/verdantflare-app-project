@@ -22,7 +22,8 @@ const stage=computed(()=>{
   if(tab==='overview'||tab==='script')return tab
   if(tab==='music')return 'editing'
   if(tab==='continuity'||takeTask.value)return 'quality'
-  if(['files','runs','references','delivery'].includes(tab))return 'delivery'
+  if(tab==='runs')return 'overview'
+  if(['files','references','delivery'].includes(tab))return 'delivery'
   return 'materials'
 })
 const groups:Record<string,string[][]>={

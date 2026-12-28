@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { renderer } from './vue-render.ts'
 import { canonicalRoute } from '../src/platform/route-links.ts'
@@ -319,4 +320,49 @@ test('the player, take record and task change together without adopting or leaki
  await view.settle()
  assert.doesNotMatch(view.html(),/查看关联任务/)
  assert.equal(shot.selected_result_file_id,'first')
+})
+
+test('production progress resolves only this page of archived takes, including a restored run without a version', async t=>{
+ const first=refs[1],second=refs[6]
+ const records=[first,second].map((r,i)=>({file_id:'log'+i,role:'record',
+   path:'Candidates/video/'+createHash('sha256').update(r.run_id).digest('hex')+'.json'}))
+ const versions=records.map((r,i)=>({key:'take-v'+i,purpose:'shot_video',label:'原片 '+(i+1),basis_revision_id:projectID,
+   change_record_file_id:r.file_id,file_refs:[{file_id:'file'+i,purpose:'video',content_ref:{version_id:'v'+i}}]}))
+ const source=boundReader([{...namedShots[0],versions,run_ref:first,result_file_ids:['file0','file1'],
+   selected_result_file_id:'file1',selected_versions:[{purpose:'shot_video',version_key:'take-v1'}]}])
+ const reads:string[]=[]
+ const waiting=Promise.withResolvers<void>()
+ let mismatch=false
+ const reader={...source,project:{...source.project,manifest:{...source.project.manifest,files:records}},
+   file:(id:string)=>records.find(r=>r.file_id===id),
+   download:async(id:string)=>({version:{version_id:'v'+id.at(-1),mime:'video/mp4',sha256:'b'.repeat(64),size:41}}),
+   document:async(id:string)=>{
+     reads.push(id)
+     if (reads.length===1) await waiting.promise
+     const i=Number(id.at(-1))
+     return {mime:'application/json',text:JSON.stringify({run_ref:mismatch?first:[first,second][i],
+       version_id:'v'+i,episode_key:'ep',scene_key:'river',shot_key:'sh0',input_revision_id:projectID,sha256:'b'.repeat(64),size:41})}
+   }}
+ const ui=await renderer({request:async({body}:any)=>boundResponse(body.offset)})
+   .mount('components/ProjectShared.vue',{reader,tab:'runs'},base+'/runs')
+ t.after(ui.unmount)
+ assert.deepEqual(reads,['log0'])
+ assert.doesNotMatch(ui.html(),/推开窗/)
+ waiting.resolve()
+ await ui.settle()
+ assert.match(ui.html(),/推开窗 · 原片 1/)
+ await ui.click('next-runs')
+ assert.deepEqual(reads,['log0','log1'])
+ assert.match(ui.html(),/推开窗 · 原片 2/)
+ assert.match(ui.html(),/version=take-v1/)
+ await ui.navigate(detail)
+ assert.match(ui.html(),/quality\/ep\/river\/sh0\?version=take-v1/)
+ assert.match(ui.html(),/此版已选用/)
+ await ui.navigate(base+'/runs?run=video:native-task-1')
+ assert.match(ui.html(),/此版未选用/)
+ assert.doesNotMatch(ui.html(),/此版已选用|镜头已选用成果/)
+ mismatch=true
+ await ui.navigate(detail)
+ assert.doesNotMatch(ui.html(),/quality\/|推开窗|此版已选用/)
+ assert.match(ui.html(),/已完成/)
 })

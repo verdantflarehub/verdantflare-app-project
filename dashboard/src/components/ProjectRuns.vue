@@ -1,14 +1,26 @@
 <script setup lang="ts">
 import {onMounted,computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useHost} from '../platform/host'
-import {type takeForRun,runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
+import {takeForRun,runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
+import type {ProjectReader} from '../platform/project-reader'
 import type {ProjectOpen,RunRef,ProjectContent} from '../platform/project-content'
 import type {RouteLocationRaw} from 'vue-router'
 import { nativeRunTarget } from '../platform/route-links'
-const props=defineProps<{project:ProjectOpen;drama?:ProjectContent['ai_short_drama'];selected?:RunRef;take?:Awaited<ReturnType<typeof takeForRun>>|null;invalid?:boolean;to:(run:RunRef)=>RouteLocationRaw}>()
+const props=defineProps<{project:ProjectOpen;drama?:ProjectContent['ai_short_drama'];selected?:RunRef;reader?:ProjectReader;version?:string;invalid?:boolean;to:(run:RunRef,version?:string)=>RouteLocationRaw}>()
 const {appSDK}=useHost()
 const shots = computed(() => runShots(props.drama,props.project.project_id))
-const links = (run:RunRef) => props.take === undefined ? shots.value.get(runKey(run)) || [] : props.take ? [props.take] : []
+type Take = Awaited<ReturnType<typeof takeForRun>>
+const takes = ref(new Map<string,Take>())
+const take = (run:RunRef) => takes.value.get(runKey(run))
+const indexed = computed(()=>props.reader?.project?.manifest.files.some(f=>f.path?.startsWith('Candidates/video/')))
+function links(run:RunRef) {
+  // Don't display a shot-level selection while the task's own record is loading.
+  if (indexed.value && run.service_id==='video' && !takes.value.has(runKey(run))) return []
+  const item = take(run)
+  if (item) return [item]
+  if (item === null || props.version) return []
+  return shots.value.get(runKey(run)) || []
+}
 const selectedShots = computed(() => props.selected ? links(props.selected) : [])
 const denied = ref(false), offline = ref(typeof navigator !== 'undefined' && navigator.onLine === false)
 let hidden = false, disposed = false
@@ -46,6 +58,22 @@ async function openRun() {
   }
 }
 let controller:AbortController|undefined
+async function readTakes(signal:AbortSignal) {
+  const reader=props.reader
+  if (!reader?.content?.ai_short_drama || (!indexed.value && !props.version)) return
+  const targets=props.selected ? [props.selected] : page.value
+  const version=props.selected ? props.version : undefined
+  await Promise.all(targets.map(async run=>{
+    if(run.service_id!=='video')return
+    const id=runKey(run)
+    try {
+      const result=await takeForRun(reader,run,version,signal)
+      if (!signal.aborted) takes.value.set(id,result)
+    } catch {
+      if (!signal.aborted) takes.value.set(id,null)
+    }
+  }))
+}
 async function refresh(){
   controller?.abort()
   if (!visible()) { busy.value=false; return }
@@ -66,11 +94,12 @@ async function refresh(){
     if(response.status!==200)throw Error()
     states.value=runStates(response.data,project_id,revision_id,offset.value,refs.value)
     if (!serviceVerified.value) cancelNavigation()
+    await readTakes(op.signal)
   }catch{if(!op.signal.aborted){error.value=true;states.value=[];cancelNavigation()}}
   finally{if(!op.signal.aborted)busy.value=false}
 }
-function load(index:number){offset.value=index;states.value=[];void refresh()}
-watch([() => props.project.project_id, () => props.project.revision_id, selectedIndex, () => props.invalid], ([id,revision,index], previous) => {
+function load(index:number){offset.value=index;takes.value.clear();states.value=[];void refresh()}
+watch([() => props.project.project_id, () => props.project.revision_id, selectedIndex, () => props.invalid, () => props.version, () => props.reader], ([id,revision,index], previous) => {
   cancelNavigation()
   const backToList = previous?.[0] === id && previous[1] === revision && index === -1
   load(backToList ? offset.value : Math.floor(Math.max(0,index)/6)*6)
@@ -80,6 +109,7 @@ function pause() {
   cancelNavigation()
   controller?.abort()
   busy.value=false
+  takes.value.clear()
   states.value=[]
 }
 function resume() {
@@ -134,7 +164,7 @@ onBeforeUnmount(()=>{
  <p role="status" v-else-if="error">暂时无法核对任务状态，请刷新后重试。</p>
  <div class="rows">
    <template v-for="(r,i) in page" :key="r.service_id+':'+r.run_id">
-     <component v-if="!selected||i+offset===selectedIndex" :is="selected?'div':'RouterLink'" :to="selected?undefined:to(r)" class="line">
+     <component v-if="!selected||i+offset===selectedIndex" :is="selected?'div':'RouterLink'" :to="selected?undefined:to(r,take(r)?.key)" class="line">
        <span class="summary">
          <span>{{serviceLabel(r.service_id)}}<template v-if="!links(r).length"> · {{offset+i+1}}</template></span>
          <template v-if="links(r).length">
@@ -150,7 +180,7 @@ onBeforeUnmount(()=>{
    <li v-for="(shot,i) in selectedShots" :key="i">
      <RouterLink v-if="shot.href && verified" :to="shot.href">{{shot.location}} · {{shot.title}}</RouterLink>
      <span v-else>{{shot.location}} · {{shot.title}}</span>
-     <small>{{ props.take ? (shot.selected ? '此版已选用' : '此版未选用') : (shot.selected?'镜头已选用成果':'镜头未选用成果') }}</small>
+     <small>{{ selected && take(selected) ? (shot.selected ? '此版已选用' : '此版未选用') : (shot.selected?'镜头已选用成果':'镜头未选用成果') }}</small>
    </li>
  </ul>
  <footer v-if="selected && verified">
@@ -171,7 +201,7 @@ onBeforeUnmount(()=>{
 header,footer,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 h3{margin:0 auto 0 0;font-size:16px}
 header span,small,footer{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
-.rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin-top:16px}
+.rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(260px,calc((100% - 20px) / 3))),1fr));gap:10px;margin-top:16px}
 .line{padding:14px;border-radius:8px;background:var(--panel);color:inherit;text-decoration:none;justify-content:space-between}
 .summary{display:grid;gap:4px;min-width:0;flex:1;overflow-wrap:anywhere}
 .summary strong{font-weight:600;line-height:1.45}
