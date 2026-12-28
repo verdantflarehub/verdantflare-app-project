@@ -76,3 +76,20 @@ export function editNeighbours(group: ReturnType<typeof editingSources>[number],
     next: index + 1 < items.length ? clip(index + 1) : undefined,
   }
 }
+
+export function replacementOptions(episodes:DramaEpisode[], files:ProjectFile[], tasks:WorkItem[], revision:string,
+    part:import('./drama-cut-review.ts').CutChapter) {
+  if (!part.selection || part.keys.length<2) return []
+  const rows = currentWork(episodes,tasks,files,revision).filter(({row,target,file}) =>
+    target?.episode===part.episode && target.scene===part.scene && row.stage==='shooting' &&
+    row.phase==='selected' && row.selected_event_id && !row.timed_out && file && /\.mp4$/i.test(file.path))
+  const range = rows.find(({row})=>row.target_kind==='shot_range' && row.selection_event_id===part.selection &&
+    row.shot_keys?.length===part.keys.length && row.shot_keys.every((k,i)=>k===part.keys[i]))
+  if (!range) return []
+  return rows.flatMap(({row,file}) => {
+    if (row.target_kind!=='shot' || row.inputs_changed || !row.target_key || !part.keys.includes(row.target_key) ||
+        !row.selected_event_id || !file || file.file_id===range.file?.file_id) return []
+    return [{label:row.target_key+' · '+row.brief, task_id:row.task_id, candidate_event_id:row.selected_event_id,
+      file_id:file.file_id, version_id:file.content_ref.version_id}]
+  })
+}

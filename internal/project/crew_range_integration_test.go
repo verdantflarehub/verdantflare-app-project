@@ -3,10 +3,12 @@
 package project
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,6 +115,11 @@ func TestCrewRangeMCP(t *testing.T) {
 		r := CrewRequest{ProjectID: pid, TaskID: newID(), Action: "dispatch", Event: newID(), Assignment: &CrewAssignment{
 			Stage: "shooting", EpisodeKey: "E1", SceneKey: "S1", TargetKind: "shot_range", TargetKey: first, ShotKeys: []string{first, last},
 			Worker: worker.SubjectID, Collector: collector.SubjectID, LeaseSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(token))), Revision: head, Kind: "crew", Brief: "合拍", Inputs: inputs, Human: true, Budget: 600}}
+		if last == "" {
+			r.Assignment.TargetKind = "shot"
+			r.Assignment.ShotKeys = nil
+			r.Assignment.Brief = "补拍"
+		}
 		if first == "A" && last == "C" {
 			expect(p, r, ErrConflict)
 			return r
@@ -155,7 +162,9 @@ func TestCrewRangeMCP(t *testing.T) {
 		v := mem.versions[ref]
 		v.Source.RunID = newID()
 		mem.versions[ref] = v
-		expect(worker, r, ErrConflict)
+		if last != "" {
+			expect(worker, r, ErrConflict)
+		}
 		v.Source.RunID = run
 		mem.versions[ref] = v
 		candidate := sub(x)
@@ -163,7 +172,7 @@ func TestCrewRangeMCP(t *testing.T) {
 			t.Fatal("candidate before QC")
 		}
 		sub(CrewSubmission{Kind: "qc", Candidate: candidate, Note: "连续", Verdict: "pass"})
-		if item := list(r.TaskID); item.CandidateID != candidate || !slices.Equal(item.ShotKeys, []string{first, last}) {
+		if item := list(r.TaskID); item.CandidateID != candidate || last != "" && !slices.Equal(item.ShotKeys, []string{first, last}) {
 			t.Fatal("missing range")
 		}
 		return CrewRequest{ProjectID: pid, ExpectedRevision: head, TaskID: r.TaskID, Generation: r.Generation, Action: "select", Event: newID(), Submission: &CrewSubmission{Kind: "selection", Candidate: candidate}}
@@ -228,6 +237,123 @@ func TestCrewRangeMCP(t *testing.T) {
 			t.Fatal("range missing from timeline")
 		}
 	})
+	originalHead := head
+	var stale spliceRequest
+	if exported != nil {
+		t.Run("single_retake", func(t *testing.T) {
+			shot := deliver("B", "")
+			expect(human, shot, nil)
+			file := list(shot.TaskID).SelectedFile
+			if file == nil {
+				t.Fatal("missing selected retake")
+			}
+			r := spliceRequest{Project: pid, Expected: head, Commit: newID()}
+			op := shotSplice{Edit: exported.Operation, Selection: a.Event, Task: shot.TaskID, Candidate: shot.Submission.Candidate, File: file.FileID, Version: file.VersionID, In: 146, Out: 192}
+			r.Changes.Splice = &op
+			if _, e := s.dashboardSplice(ctx, p, r); !errors.Is(e, ErrForbidden) {
+				t.Fatal("agent edit", e)
+			}
+			for i, bad := range []shotSplice{op, op, op, op, op} {
+				invalid := r
+				invalid.Commit = newID()
+				switch i {
+				case 0:
+					bad.Selection = newID()
+				case 1:
+					bad.Version = newID()
+				case 2:
+					bad.Out++
+				case 3:
+					bad.In = 0
+				case 4:
+					bad.Candidate = newID()
+				}
+				invalid.Changes.Splice = &bad
+				if _, e := s.dashboardSplice(ctx, human, invalid); !errors.Is(e, ErrInvalid) && !errors.Is(e, ErrConflict) {
+					t.Fatal("unsafe edit", i, e)
+				}
+			}
+			if media.exports != 1 {
+				t.Fatal("exported invalid splice")
+			}
+			handler, e := s.HTTPHandler(entryToken)
+			if e != nil {
+				t.Fatal(e)
+			}
+			post := func(origin string, want int) Result {
+				t.Helper()
+				req := httptest.NewRequest("POST", "/internal/v1/project/edit", bytes.NewReader(publicationJSON(t, r)))
+				for k, v := range map[string]string{"Content-Type": "application/json", "Authorization": "Bearer " + entryToken, "X-Organization-Id": p.OrganizationID, "X-User-Id": p.SubjectID, "X-Request-Id": newID(), "X-Review-Origin": origin} {
+					req.Header.Set(k, v)
+				}
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != want {
+					t.Fatalf("edit: got %d want %d", w.Code, want)
+				}
+				var out Result
+				if want == 200 && json.Unmarshal(w.Body.Bytes(), &out) != nil {
+					t.Fatal("invalid edit receipt")
+				}
+				return out
+			}
+			post("agent", 403)
+			result := post("human_interactive", 200)
+			head = result.RevisionID
+			if replay, e := s.dashboardSplice(ctx, human, r); e != nil || replay.RevisionID != head || media.exports != 2 {
+				t.Fatal("duplicate export", e)
+			}
+			saved, e := s.Status(ctx, human, pid, r.Commit)
+			hash, _ := digest(r)
+			if e != nil || saved.State != "committed" || saved.RequestHash != hash {
+				t.Fatal("readback", e)
+			}
+			if list(a.TaskID).SelectionEvent != a.Event || list(shot.TaskID).SelectedFile == nil {
+				t.Fatal("selection changed")
+			}
+			var films int
+			for _, f := range result.Manifest.Files {
+				if !strings.HasSuffix(f.Path, "/film.mp4") {
+					continue
+				}
+				films++
+				if !strings.Contains(f.Path, r.Commit) {
+					continue
+				}
+				path := filepath.Join(t.TempDir(), "new.mp4")
+				if e := os.WriteFile(path, mem.bytes[f.Content], 0600); e != nil {
+					t.Fatal(e)
+				}
+				info, e := probeFilmMedia(ctx, path)
+				if e != nil || info.Frames != 288 || info.Samples != 576000 {
+					t.Fatal("duration", info, e)
+				}
+				pixels, e := exec.Command("ffmpeg", "-v", "error", "-i", path, "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-").Output()
+				if e != nil || len(pixels) != 288*3 {
+					t.Fatal("decode", e)
+				}
+				for i := range 288 {
+					rgb := pixels[3*i : 3*i+3]
+					color := 0
+					if i >= 192 {
+						color = 1
+					} else if i >= 146 {
+						color = 2
+					}
+					if rgb[color] < 100 || rgb[(color+1)%3] > 40 || rgb[(color+2)%3] > 40 {
+						t.Fatalf("wrong frame %d %v", i, rgb)
+					}
+				}
+			}
+			if films != 2 {
+				t.Fatal("original overwritten")
+			}
+			stale = r
+			stale.Commit = newID()
+			stale.Expected = head
+		})
+		a.ExpectedRevision, b.ExpectedRevision = head, head
+	}
 	restore := a
 	restore.Action, restore.Event = "restore_shots", newID()
 	restore.Submission = &CrewSubmission{Kind: "restore", Candidate: a.Submission.Candidate, Previous: newID()}
@@ -236,6 +362,11 @@ func TestCrewRangeMCP(t *testing.T) {
 	expect(p, restore, ErrForbidden)
 	expect(human, restore, nil)
 	expect(human, restore, nil)
+	if stale.Commit != "" {
+		if _, e := s.dashboardSplice(ctx, human, stale); !errors.Is(e, ErrConflict) {
+			t.Fatal("restored range", e)
+		}
+	}
 	if list(a.TaskID).CandidateID == "" {
 		t.Fatal("lost restored video")
 	}
@@ -243,7 +374,7 @@ func TestCrewRangeMCP(t *testing.T) {
 		var replay filmResult
 		p.RequestID = newID()
 		status, err := wire.call(p, "project.production_apply", *exported, true, &replay)
-		if err != nil || status != 200 || replay.Revision != head || media.exports != 1 {
+		if err != nil || status != 200 || replay.Revision != originalHead || media.exports != 2 {
 			t.Fatal("original cut after restore", status, err)
 		}
 		tx, err := s.db.Begin(ctx)

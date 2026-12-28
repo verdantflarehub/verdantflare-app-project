@@ -90,7 +90,7 @@ function changeEpisode(event: Event) {
   if (target) void router.replace(locate(target))
 }
 const reviewCut = ref<SavedCut>()
-watch([current, paused, denied], () => { reviewCut.value = undefined })
+watch([()=>props.q('episode'), ()=>props.q('scene'), ()=>props.q('shot'), paused, denied], () => { reviewCut.value = undefined })
 const edits = computed(() => {
   const {kinds,cuts} = importedOutputs(props.body.deliverables,files)
   const uploads = props.body.deliverables.filter(d => ['project','edit'].includes(kinds.get(d.key)||''))
@@ -153,7 +153,7 @@ const edits = computed(() => {
           <strong>{{cut.title}}</strong>
         </button>
       </div>
-      <DramaCutReview v-if="reviewCut" :key="reviewCut.key" :reader="reader" :cut="reviewCut"
+      <DramaCutReview v-if="reviewCut" :key="reviewCut.key" :reader="reader" :cut="reviewCut" :tasks="tasks" :writable="!!writable && !problem && !busy" @saved="emit('saved')"
         @close="reviewCut=undefined" @denied="deny" />
       <DeliveryImport v-if="writable && reader.content?.ai_short_drama && !problem && !busy && (group || !groups.length)" :reader="reader" editing
         :initial-episode="group?.episode.key" @saved="emit('saved')" />

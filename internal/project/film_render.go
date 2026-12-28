@@ -94,11 +94,16 @@ func filmFilters(clips []filmClip, inputs []filmMediaInfo, audio bool) string {
 }
 
 func renderFilmCut(ctx context.Context, clips []filmClip, load func(filmClip) ([]byte, error)) ([]byte, filmMediaInfo, error) {
-	var empty filmMediaInfo
 	frames, err := cutFrames(clips)
 	if err != nil {
-		return nil, empty, err
+		return nil, filmMediaInfo{}, err
 	}
+	return renderSegments(ctx, clips, frames, false, load)
+}
+
+// Only an existing, verified project cut may exceed the source shot limit.
+func renderSegments(ctx context.Context, clips []filmClip, frames int, splice bool, load func(filmClip) ([]byte, error)) ([]byte, filmMediaInfo, error) {
+	var empty filmMediaInfo
 	totalBytes := 0
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -127,7 +132,14 @@ func renderFilmCut(ctx context.Context, clips []filmClip, load func(filmClip) ([
 		if err != nil {
 			return nil, empty, err
 		}
-		if info.Frames > filmMaxSourceFrames || clip.Out > info.Frames || (i > 0 && (info.Width != inputs[0].Width || info.Height != inputs[0].Height)) {
+		if splice && clip.Take == "parent" {
+			if info.Frames != frames {
+				return nil, empty, ErrConflict
+			}
+		} else if info.Frames > filmMaxSourceFrames {
+			return nil, empty, ErrInvalid
+		}
+		if clip.Out > info.Frames || (i > 0 && (info.Width != inputs[0].Width || info.Height != inputs[0].Height)) {
 			return nil, empty, ErrInvalid
 		}
 		audio = audio || info.Audio

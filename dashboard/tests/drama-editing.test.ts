@@ -202,3 +202,50 @@ test('read-only playback loads one fixed cut on demand and returns to the origin
   assert.match(page.html(),/暂不能按镜定位/)
   assert.doesNotMatch(page.html(),/SH003–SH004 合拍/)
 })
+
+import { splicePreview, orderedSplice } from '../src/platform/drama-cut-review.ts'
+import { replacementOptions } from '../src/platform/drama-editing.ts'
+import { orderedEdit, editHash } from '../src/platform/project-edit.ts'
+test('only an adopted single on the same current range is eligible for replacement',()=>{
+  const {data}=archivedEdit()
+  const part=cutChapters({key:'old',episode:'E2'},JSON.stringify(data),10)[1]
+  const range={...task,task_id:'range',stage:'shooting',target_kind:'shot_range',shot_keys:['SH003','SH004'],
+    input_count:1,input_files:[{file_id:'a',version_id:'a1'}],selection_event_id:'event'}
+  const pick={...task,stage:'shooting',target_key:'SH004',selected_file:{file_id:'c',version_id:'c1'}}
+  const options=(p={},g={})=>replacementOptions(episodes,files,[{...range,...g},{...pick,...p}],'r',part)
+  assert.equal(options()[0].file_id,'c')
+  for (const patch of [{phase:'waiting_human'},{stage:'storyboard'},{target_key:'SH002'},{episode_key:'E1'},
+      {production_revision_id:'different'},{selected_file:range.selected_file},{selected_event_id:''},{timed_out:true},{inputs_changed:true}])
+    assert.equal(options(patch).length,0)
+  for(const patch of [{phase:'working'},{selection_event_id:'changed'},{shot_keys:['SH003','SH002']}])
+    assert.equal(options({},patch).length,0)
+})
+test('splice preview uses actual film frame coordinates and enough replacement footage',()=>{
+  const part={at:96,end:288}
+  assert.deepEqual(splicePreview(part,242,288,96,384),[
+    {replacement:false,from:194,to:242},{replacement:true,from:0,to:46},{replacement:false,from:288,to:336}])
+  for(const [a,b] of [[0,48],[95,121],[96,288],[193,290],[224,224],[193,192],[220.1,240],[110,210]])
+    assert.deepEqual(splicePreview(part,a,b,96,384),[])
+  assert.equal(splicePreview(part,242,288,46,288).length,2)
+})
+test('replace_shot uses the dashboard recovery order, with no other changes or extra fields',async()=>{
+  const id=n=>'01900000-0000-7000-8000-'+String(n).padStart(12,'0')
+  const op={edit_id:id(4),selection_event_id:id(5),task_id:id(6),candidate_event_id:id(7),file_id:id(8),version_id:id(9),in_frame:242,out_frame:288}
+  const req={project_id:id(1),expected_revision_id:id(2),commit_id:id(3),changes:{replace_shot:op}}
+  assert.equal(await editHash(req),await editHash({...req,changes:{replace_shot:Object.fromEntries(Object.entries(op).reverse())}}))
+  assert.throws(()=>orderedEdit({...req,changes:{...req.changes,set_metadata:{name:'other'}}}))
+  for(const patch of [{out_frame:242},{out_frame:2881},{file_id:'not a file'},{actor:id(1)}])
+    assert.throws(()=>orderedSplice({...op,...patch}))
+})
+
+test('a saved replacement names its exact chapter and frame interval, never another take',()=>{
+  const id=n=>'01900000-0000-7000-8000-'+String(n).padStart(12,'0')
+  const {data}=archivedEdit('new')
+  const op={edit_id:id(4),selection_event_id:id(5),task_id:id(6),candidate_event_id:id(7),file_id:id(8),version_id:id(9),in_frame:146,out_frame:192}
+  data.items[1].selection_event_id=op.selection_event_id
+  const parse=(patch={},shot_key='SH004')=>cutChapters({key:'new',episode:'E2'},JSON.stringify({...data,shot_key,replace_shot:{...op,...patch}}),10)
+  assert.deepEqual(parse().map(c=>c.replaced),[undefined,{shot:'SH004',start:146,end:192}])
+  assert.throws(()=>parse({},'SH002'))
+  for(const patch of [{selection_event_id:id(3)},{in_frame:47},{out_frame:241},{in_frame:48,out_frame:240}])
+    assert.throws(()=>parse(patch))
+})

@@ -34,6 +34,8 @@ export function cutChapters(cut: SavedCut, text: string, duration: number) {
   if (data?.edit_id !== cut.key || data.fps !== 24 || !Array.isArray(data.items) ||
       data.items.length < 2 || data.items.length > 12 || !Number.isFinite(duration)) invalid()
   let cursor = 0
+  const splice = data.replace_shot === undefined ? undefined : orderedSplice(data.replace_shot)
+  let matched = false
   const used = new Set<string>()
   const chapters = (data.items as Entry[]).map(item => {
     const source = item?.source
@@ -51,9 +53,43 @@ export function cutChapters(cut: SavedCut, text: string, duration: number) {
     }
     const at = cursor
     cursor += end-start
-    return { at, end: cursor, location: ep + ' · ' + scene,
+    let replaced: {shot:string; start:number; end:number} | undefined
+    if (splice && item.selection_event_id === splice.selection_event_id) {
+      if (matched || keys.length < 2 || !keys.includes(data.shot_key) || splice.in_frame < at ||
+          splice.out_frame > cursor || (splice.in_frame === at && splice.out_frame === cursor)) invalid()
+      matched = true
+      replaced = {shot:data.shot_key, start:splice.in_frame, end:splice.out_frame}
+    }
+    return { at, end: cursor, replaced, episode:ep, scene, keys, selection:item.selection_event_id, location: ep + ' · ' + scene,
       label: keys.length === 1 ? shot : shot + '–' + keys.at(-1) + ' 合拍' }
   })
-  if (cursor > 2880 || cursor !== data.target_frames || Math.round(duration*24) !== cursor) invalid()
+  if ((splice && !matched) || cursor > 2880 || cursor !== data.target_frames || Math.round(duration*24) !== cursor) invalid()
   return chapters
+}
+
+export type CutChapter = ReturnType<typeof cutChapters>[number]
+export type ShotSplice = {
+  edit_id:string; selection_event_id:string; task_id:string; candidate_event_id:string
+  file_id:string; version_id:string; in_frame:number; out_frame:number
+}
+export function orderedSplice(op: ShotSplice): ShotSplice {
+  const {edit_id, selection_event_id, task_id, candidate_event_id, file_id, version_id, in_frame, out_frame} = op || {}
+  if (!op || Object.keys(op).length!==8 ||
+      ![edit_id,selection_event_id,task_id,candidate_event_id,file_id,version_id].every(id =>
+        typeof id==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) ||
+      !Number.isInteger(in_frame) || !Number.isInteger(out_frame) || in_frame<0 || out_frame<=in_frame ||
+      out_frame>2880 || out_frame-in_frame>360) throw Error('请核对原剪辑、补拍片和替换区间。')
+  return {edit_id, selection_event_id, task_id, candidate_event_id, file_id, version_id, in_frame, out_frame}
+}
+
+// Coordinates are absolute frames in the stored render. Never infer a cut
+// from the script length of the individual shots.
+export function splicePreview(part: CutChapter, start:number, end:number, available:number, total:number) {
+  if (![start,end,available,total].every(Number.isInteger) || start<part.at || end>part.end || start>=end ||
+      (start===part.at && end===part.end) || end-start>available || total<part.end) return []
+  return [
+    {replacement:false, from:Math.max(0,start-48), to:start},
+    {replacement:true, from:0, to:end-start},
+    {replacement:false, from:end, to:Math.min(total,end+48)},
+  ].filter(x=>x.to>x.from)
 }

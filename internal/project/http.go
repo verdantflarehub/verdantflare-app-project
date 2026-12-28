@@ -441,6 +441,11 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				result, err = s.dashboardScoreSource(r.Context(), p, score)
 				break
 			}
+			var splice spliceRequest
+			if strictjson.Decode(bytes.NewReader(data), 1<<20, &splice) == nil && splice.Changes.Splice != nil {
+				result, err = s.dashboardSplice(r.Context(), p, splice)
+				break
+			}
 			var look shotLookRequest
 			if strictjson.Decode(bytes.NewReader(data), 1<<20, &look) == nil && look.Changes.Look != nil {
 				result, err = s.dashboardShotLook(r.Context(), p, look)

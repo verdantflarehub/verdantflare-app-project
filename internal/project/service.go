@@ -772,6 +772,17 @@ func (s *Service) publish(ctx context.Context, p Principal, c commitRecord) (Res
 		_ = tx.Rollback(ctx)
 		return s.terminal(ctx, p, c, "conflict", &ConflictError{CurrentRevisionID: head})
 	}
+	// Crew decisions hold a shared project lock. Recheck both picks while
+	// publishing under the exclusive head lock, including after recovery.
+	if splice := c.Plan.Splice; splice != nil {
+		if _, _, err := splice.selections(ctx, tx, p, c.ProjectID); err != nil {
+			_ = tx.Rollback(ctx)
+			if errors.Is(err, ErrConflict) {
+				return s.terminal(ctx, p, c, "conflict", err)
+			}
+			return Result{}, err
+		}
+	}
 	if e = c.Plan.lockMusicSource(ctx, tx, p); e != nil {
 		_ = tx.Rollback(ctx)
 		if errors.Is(e, ErrConflict) {

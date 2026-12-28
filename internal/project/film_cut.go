@@ -213,6 +213,9 @@ func finishFilmCut(plan *preparePlan, info filmMediaInfo, output ContentRef) err
 }
 
 func (s *Service) executeFilmCut(ctx context.Context, p Principal, c *commitRecord) error {
+	if c.Plan.Splice != nil {
+		return s.executeSplice(ctx, p, c)
+	}
 	st := c.Plan.Film
 	if st == nil || st.Cut == nil || st.Cut.Output != nil {
 		return nil
