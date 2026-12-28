@@ -286,7 +286,17 @@ const dramaSubtitle = computed(() => {
   if (dramaMaterial.value) return [dramaKindName.value, dramaState.value?.name, dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
   if (reviewShot.value || dramaParam('view')==='editing') return [dramaEpisode.value?.title,dramaScene.value?.title].filter(Boolean).join(' · ')
   if (dramaShot.value) return [dramaEpisode.value?.title, dramaScene.value?.title, dramaShot.value.duration_seconds != null ? `${dramaShot.value.duration_seconds} 秒` : '', dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
-  if (dramaDeliverable.value) return [dramaDeliverable.value.versions.find(v => v.key === dramaDeliverable.value?.selected_version_key)?.label || '当前选用未整理', dramaDeliverable.value.delivery_record_file_ids.length ? '有交付记录' : '尚未登记实际交付回执', dramaVersionLabel.value ? `版本 ${dramaVersionLabel.value}` : ''].filter(Boolean).join(' · ')
+  if (dramaDeliverable.value) {
+    const item = dramaDeliverable.value
+    const selected = item.versions.find(v => v.key === item.selected_version_key)
+    const key = dramaParam('version')
+    const shown = key ? item.versions.find(v => v.key === key) : item.selected_version_key ? selected : item.versions.at(-1)
+    if (!key && item.selected_version_key && !selected) return '当前修订缺少选用版'
+    if (key && !shown) return '当前修订没有此成果版本'
+    if (!shown) return item.delivery_record_file_ids.length ? '本项有交付记录' : '尚未登记实际交付回执'
+    if (shown === selected) return '项目选用 · ' + shown.label
+    return '正在查看 · ' + shown.label + (selected ? '　/　项目选用 · ' + selected.label : '　/　尚未选用')
+  }
   const scenes = drama.value.episodes.reduce((n, e) => n + e.scenes.length, 0)
   const shots = drama.value.episodes.reduce((n, e) => n + e.scenes.reduce((n, s) => n + s.shots.length, 0), 0)
   const section = (deskPage.value==='panorama'?'全景':deskPage.value?creationLabel.value:'') || (dramaLocation.value?.tab === 'music' ? '项目配乐' :
@@ -564,7 +574,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
       </nav>
       <ProjectLifecycleDialog v-if="!projectID || project?.manifest.category!=='ai_short_drama'" ref="lifecycleDialog" @changed="lifecycleChanged" />
       <header v-if="!childOwnsHeading" class="heading">
-        <div class="heading-left"><h1>{{ projectID ? (objectTitle || project?.manifest.name || '项目') : listCategory.label }}</h1><p v-if="drama" class="tabular-nums">{{ dramaSubtitle }}</p><p v-else-if="!projectID">{{ listCategory.description }}</p></div>
+        <div class="heading-left"><h1>{{ projectID ? (objectTitle || project?.manifest.name || '项目') : listCategory.label }}</h1><p v-if="drama" class="tabular-nums" :class="{ 'delivery-subtitle': dramaDeliverable }">{{ dramaSubtitle }}</p><p v-else-if="!projectID">{{ listCategory.description }}</p></div>
         <div v-if="character||!projectID" class="reference-row">
           <button v-if="character && projectID" class="btn" data-testid="project-refresh" :disabled="loading" @click="retry">刷新</button>
           <button v-if="character && projectID" class="btn primary" data-testid="assign-character-to-drama" @click="assigningToDrama = true">用于影视剧人物</button>
@@ -702,6 +712,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
 </template>
 
 <style scoped>
+.delivery-subtitle { text-wrap: balance; overflow-wrap: anywhere; }
 .family-stages a {display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .family-stages {flex-wrap:wrap}
 .work-tools:not(:empty){display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:8px 0 16px;font-size:14px}

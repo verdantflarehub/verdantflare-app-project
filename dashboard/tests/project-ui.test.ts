@@ -1137,3 +1137,86 @@ test('single films keep the original output page and never offer a second episod
   const html=await view.render('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery')
   assert.doesNotMatch(html,/分集交片|delivery\/episode\//)
 })
+
+test('delivery and package downloads follow the displayed version even with identical filenames', async t=>{
+  const reader=dramaReader(), body=reader.content.ai_short_drama!
+  const base='/ai_short_drama/'+reader.projectID+'/delivery/film'
+  const files=['first','next'].map((key,i)=>({...reader.project.manifest.files[i],path:key+'/正片.mp4'}))
+  const versions=files.map((file,i)=>({
+    key:i?'v2':'v1',label:i?'再剪版':'原剪辑',change_note:'剪辑',basis_revision_id:id(2),parent_version_key:null,
+    change_record_file_id:id(12),composition_file_id:id(12),generation_record_file_ids:[],
+    file_refs:[{file_id:file.file_id,content_ref:file.content_ref,purpose:'video'}],
+    review:{state:'unreviewed' as const,record_file_id:null}
+  }))
+  body.deliverables=[{...body.deliverables[0],key:'film',versions,selected_version_key:'v1',file_ids:[files[0].file_id],delivery_record_file_ids:[id(12)]}]
+  const clicks:string[]=[],requests:string[]=[]
+  const doc={addEventListener(){},removeEventListener(){},body:{appendChild(){}},createElement:()=>({href:'',click(){clicks.push(this.href)},remove(){}})}
+  for(const [k,value] of Object.entries({document:doc,location:{origin:'https://studio.test'}})){
+    const saved=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{value,configurable:true})
+    t.after(()=>{if(saved)Object.defineProperty(globalThis,k,saved);else Reflect.deleteProperty(globalThis,k)})
+  }
+  const deferred=Promise.withResolvers<void>()
+  const paths=['a','b'].map(c=>'/studio/media/'+'d'.repeat(64)+'/'+c.repeat(64)+'/original-v1')
+  Object.assign(reader,{file:(id:string)=>files.find(f=>f.file_id===id),downloadOriginal:async(id:string)=>{
+    requests.push(id)
+    if(requests.length===2)await deferred.promise
+    return {content_path:paths[files.findIndex(f=>f.file_id===id)]}
+  }})
+  const view=renderer()
+  const headline=async (path:string)=>{
+    const html=await view.render('pages/ProjectBrowser.vue',{testReader:reader as never},path)
+    return html.match(/class="heading-left"[^>]*>.*?<p[^>]*>([^<]*)<\/p>/s)?.[1]
+  }
+  assert.equal(await headline(base),'项目选用 · 原剪辑')
+  for(const path of [base,base+'/package']){
+    assert.match(await headline(path+'?version=v2') || '',/^正在查看 · 再剪版.*项目选用 · 原剪辑$/)
+    assert.equal(await headline(path+'?version=missing'),'当前修订没有此成果版本')
+  }
+  const page=await renderer().mount('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},base)
+  try{
+    assert.equal(requests.length,0)
+    await page.click('download-media')
+    assert.deepEqual(clicks,[paths[0]])
+    await page.click('download-media')
+    await page.navigate(base+'?version=v2')
+    deferred.resolve()
+    await page.settle()
+    assert.deepEqual(clicks,[paths[0]])
+    assert.match(page.html(),/交付记录 1/)
+    await page.click('download-media')
+    await page.navigate(base+'/package?version=v2')
+    await page.click('download-media')
+    assert.deepEqual(requests,[id(10),id(10),id(11),id(11)])
+    assert.deepEqual(clicks,[paths[0],paths[1],paths[1]])
+    for(const url of [base+'?version=missing',base+'/package?version=missing']){
+      await page.navigate(url)
+      assert.doesNotMatch(page.html(),/download-media|正片.mp4/)
+    }
+    assert.equal(body.deliverables[0].selected_version_key,'v1')
+  }finally{deferred.resolve();page.unmount()}
+})
+
+test('legacy delivery outputs are retrieved individually without duplicate actions on uploads or documents',async()=>{
+  const reader=dramaReader(), body=reader.content.ai_short_drama!
+  const files=reader.project.manifest.files
+  files[0].path='参考说明.md'
+  files[1].path='第一场.mp4'
+  files[2].path='封面.jpg'
+  const commit=id(52),key='upload_'+commit.replaceAll('-','')
+  const upload={...files[1],file_id:id(51),role:'deliverable',path:'deliverables/master/'+commit+'/第一场.mp4'}
+  files.push(upload)
+  const old={...body.deliverables[0],key:'preview',file_ids:files.slice(0,3).map(f=>f.file_id),versions:[],selected_version_key:null}
+  body.deliverables=[old,{...old,key,title:'第一场.mp4',file_ids:[upload.file_id]}]
+  Object.assign(reader,{file:(id:string)=>files.find(f=>f.file_id===id)})
+  const render=(path:string)=>renderer().render('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery/'+path)
+  for (const path of ['preview','preview/package']){
+    const html=await render(path)
+    assert.equal(html.match(/data-testid="download-media"/g)?.length,2)
+    assert.equal(html.match(/data-testid="download-file"/g)?.length,1)
+  }
+  assert.doesNotMatch(await render('preview/package?version=unknown'),/download-media|download-file/)
+  const html=await render(key)
+  assert.match(html,/download-original/)
+  assert.doesNotMatch(html,/download-media/)
+})

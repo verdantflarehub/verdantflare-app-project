@@ -60,7 +60,7 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
   <template v-else-if="q('deliverable') && q('version') && !q('package')">
     <template v-if="delivery && delivery.versions.some(v => v.key === q('version'))">
       <p class="muted">成果版本 · {{ delivery.title }}</p>
-      <DramaVersions fixed :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
+      <DramaVersions downloadable fixed :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
       <section class="panel">
         <h2>实际交付回执</h2>
         <p class="muted">下列记录属于此成果项；仅有回执明确指向本版本时，才表示该版本已经交付。</p>
@@ -74,7 +74,11 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
   <template v-else-if="q('package')">
     <section v-if="delivery && q('package') === delivery.key" class="panel">
       <p class="muted">固定成果版本与实际交付回执分别核对。</p>
-      <DramaVersions v-if="delivery.versions.length" :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
+      <DramaVersions downloadable v-if="delivery.versions.length" :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
+      <div v-else-if="!q('version') && delivery.file_ids.length" class="thumb-grid">
+        <DramaFile v-for="(id, i) in delivery.file_ids" :key="id" thumbnail downloadable :reader="reader" :file-id="id" :label="`成果文件 ${i + 1}`" />
+      </div>
+      <p v-else-if="q('version')" class="empty">当前修订没有此成果版本。</p>
       <h3>实际交付记录</h3>
       <DramaDocument v-for="(id, i) in delivery.delivery_record_file_ids" :key="id" :reader="reader" :file-id="id" :title="'交付记录 ' + (i + 1)" />
       <p v-if="!delivery.delivery_record_file_ids.length" class="empty">尚未登记实际交付回执。</p>
@@ -85,13 +89,13 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
   <template v-else-if="q('deliverable')">
     <template v-if="delivery">
       <div class="section-head">
-        <button v-if="source(delivery)" data-testid="download-original" class="btn primary" :disabled="downloading" @click="downloadOriginal(reader, delivery.file_ids[0])">{{downloading?'正在取回…':'下载原件'}}</button>
+        <button v-if="source(delivery) && !delivery.versions.length" data-testid="download-original" class="btn primary" :disabled="downloading" @click="downloadOriginal(reader, delivery.file_ids[0])">{{downloading?'正在取回…':'下载原件'}}</button>
         <RouterLink v-if="!source(delivery)||delivery.delivery_record_file_ids.length" class="btn" :to="link({ package: delivery.key })">查看交付包与回执</RouterLink>
       </div>
       <p v-if="downloadProblem" role="alert">{{downloadProblem}}</p>
       <p v-if="source(delivery)" class="muted">{{scope(delivery)}} · {{source(delivery)}} · 本地上传</p>
       <p class="prose">{{ delivery.description }}</p>
-      <DramaVersions v-if="delivery.versions.length" :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
+      <DramaVersions downloadable v-if="delivery.versions.length" :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
       <section v-if="!source(delivery)||delivery.delivery_record_file_ids.length" class="panel">
         <h2>实际交付记录</h2>
         <p v-if="!delivery.delivery_record_file_ids.length" class="muted">尚未登记实际交付。导出或下载不代表客户已收到。</p>
@@ -100,7 +104,7 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
       <section v-if="!delivery.versions.length && (!source(delivery)||/\.(mp4|webm|mov|jpg|jpeg|png|webp|gif|wav|aac|flac|mp3|m4a)$/i.test(delivery.title))" class="panel">
         <h2>已有文件</h2>
         <div class="thumb-grid">
-          <DramaFile v-for="(id, i) in delivery.file_ids" :key="id" thumbnail :reader="reader" :file-id="id" :label="`成果文件 ${i + 1}`" />
+          <DramaFile v-for="(id, i) in delivery.file_ids" :key="id" thumbnail :downloadable="!source(delivery)" :reader="reader" :file-id="id" :label="`成果文件 ${i + 1}`" />
         </div>
       </section>
       <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
@@ -149,9 +153,11 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
 .deliveries a:hover {color:var(--accent)}
 .deliveries span {color:var(--muted);font-size:14px;flex-shrink:0}
 
-.thumb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+.thumb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(320px, calc((100% - 32px) / 3))), 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 720px) { .thumb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .thumb-grid :deep(.drama-file) { min-width: 0; min-height: 0; }
+.thumb-grid :deep(.drama-file.movie) { order: -1; }
+@media (max-width: 720px) { .thumb-grid :deep(.drama-file.movie), .thumb-grid :deep(.drama-file.document) { grid-column: 1 / -1; } }
 .panel { background: var(--shell-panel); border: 1px solid var(--line); border-radius: 8px; padding: 20px; min-width: 0; }
 h2 { font-size: 18px; line-height: 1.35; margin: 0 0 10px; }
 .panel h2 { font-size: 15px; }

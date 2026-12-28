@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ProjectReader } from '../../platform/project-reader'
+import { useOriginalDownload } from '../../platform/original-download'
 import ProjectMedia, { type MediaGallery } from '../ProjectMedia.vue'
-const props = defineProps<{ reader: ProjectReader; fileId: string; label: string; hideLabel?: boolean; thumbnail?: boolean; gallery?: MediaGallery }>()
+const props = defineProps<{ reader: ProjectReader; fileId: string; label: string; hideLabel?: boolean; thumbnail?: boolean; downloadable?: boolean; gallery?: MediaGallery }>()
 const kind = ref<'image' | 'audio' | 'video' | 'file' | null>(null), error = ref('')
+const { downloading, downloadProblem, downloadOriginal, cancelDownload } = useOriginalDownload()
+watch([() => props.reader, () => props.fileId, () => props.downloadable], cancelDownload, { flush: 'sync' })
 const caption = computed(() => {
   try {
     const path = props.reader.file(props.fileId).path
@@ -33,7 +36,7 @@ async function inspect() {
 watch(() => [props.reader, props.fileId], inspect, { immediate: true })
 </script>
 <template>
-  <div class="drama-file" :class="{ tile: thumbnail }">
+  <div class="drama-file" :class="{ tile: thumbnail, output: downloadable, movie: kind === 'video', document: kind === 'file' }">
     <p v-if="!hideLabel && !thumbnail" class="muted">{{ label }}</p>
     <div v-if="thumbnail && kind" class="review-frame">
       <ProjectMedia :reader="reader" :file-id="fileId" :kind="kind" :label="caption" :thumbnail="kind === 'image' || kind === 'video'" contain :edge="640" :gallery="kind === 'image' ? gallery : undefined" />
@@ -41,7 +44,14 @@ watch(() => [props.reader, props.fileId], inspect, { immediate: true })
     <ProjectMedia v-else-if="kind" :reader="reader" :file-id="fileId" :kind="kind" :label="label" :gallery="kind === 'image' ? gallery : undefined" />
     <p v-else-if="error" role="alert">{{ error }} <button class="btn" @click="inspect">重试</button></p>
     <p v-else role="status">正在读取文件信息…</p>
-    <p v-if="thumbnail && kind" class="tile-caption" :title="caption">{{ caption }}</p>
+    <div v-if="thumbnail && kind && !(downloadable && kind === 'file')" class="file-row">
+      <p class="tile-caption" :title="caption">{{ caption }}</p>
+      <button v-if="downloadable && kind !== 'file'" type="button" class="original" data-testid="download-media"
+        :aria-label="'下载原件 · ' + caption" :disabled="downloading" @click="downloadOriginal(reader, fileId)">
+        {{ downloading ? '正在取回…' : '下载原件' }}
+      </button>
+    </div>
+    <p v-if="downloadProblem" role="alert">{{ downloadProblem }}</p>
   </div>
 </template>
 <style scoped>
@@ -57,5 +67,15 @@ watch(() => [props.reader, props.fileId], inspect, { immediate: true })
 .review-frame :deep(.project-media.image .media-state) { min-height: 0; height: 100%; aspect-ratio: auto; padding: 8px; }
 .review-frame :deep(img),
 .review-frame :deep(video) { width: 100%; height: 100%; max-height: 100%; object-fit: contain; object-position: center; }
+.output.movie .review-frame { aspect-ratio: 16 / 9; background: #101112; }
+.output.movie :deep(.video-open) { padding: 0; color: white; background: #101112; }
+.output.movie :deep(.video-open-badge) { position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; background: #000a; color: white; border-radius: 6px; }
+.output.document .review-frame { aspect-ratio: auto; }
+.output.document :deep(.project-media.file .media-state) { min-height: 56px; height: auto; justify-content: space-between; padding: 10px 14px; }
+.output.document :deep(.project-media.file .media-state span) { min-width: 0; flex: 1; }
+.file-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; min-width: 0; }
+.original { padding: 5px 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 13px; background: none; border: 0; }
+.original:hover { text-decoration: underline; }
+.original:disabled { color: var(--muted); cursor: wait; }
 .tile-caption { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
