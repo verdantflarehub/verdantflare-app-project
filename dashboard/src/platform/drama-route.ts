@@ -122,6 +122,9 @@ function parseProduction(projectId: string, parts: string[], query: DramaQuery):
 }
 
 function parseDelivery(projectId: string, parts: string[], query: DramaQuery): DramaView {
+  if (parts.length === 3 && parts[0] === 'episode' && parts[2] === 'master' && isDramaKey(parts[1])) {
+    return { projectId, tab: 'delivery', view: 'master', episode: parts[1], query }
+  }
   if (parts.some(part => part !== 'package' && !isDramaKey(part))) return { projectId, tab: 'delivery', query }
   return { projectId, tab: 'delivery', deliverable: parts[0], package: parts[1] === 'package' ? parts[0] : undefined, query }
 }
@@ -203,6 +206,8 @@ export function dramaPath(view: DramaView): string {
   const base = '/ai_short_drama/' + view.projectId
   if (shared.has(view.tab)) return `${base}/${view.tab}`
   if (view.tab === 'overview' || !view.tab) return base
+  if (view.tab === 'delivery' && view.view === 'master' && view.episode && isDramaKey(view.episode))
+    return `${base}/delivery/episode/${view.episode}/master`
   if (view.tab === 'delivery') return view.deliverable ? `${base}/delivery/${view.deliverable}${view.package ? '/package' : ''}` : `${base}/delivery`
   if (view.tab === 'production' && view.view === 'spaces') return `${base}/production/spaces`
   if (view.tab === 'production') {
@@ -338,6 +343,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
   }
   if (view.tab === 'delivery') {
     items.push({ label: '成果与交付', to: { projectId: view.projectId, tab: 'delivery', query: { revision: view.query.revision } } })
+    if (view.view === 'master') items.push({label: names.episode || '本集交片', to: view})
     if (names.deliverable) items.push({ label: names.deliverable, to: { ...view, package: undefined, query: { revision: view.query.revision } } })
     if (names.deliverable && names.version && !view.package) items.push({ label: names.version, to: view })
     if (view.package) items.push({ label: '交付包', to: view })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { ProjectReader, projectContentView } from '../../platform/project-reader'
 import { useOriginalDownload } from '../../platform/original-download'
@@ -10,6 +10,8 @@ import DramaTips from './DramaTips.vue'
 import DramaPublication from './DramaPublication.vue'
 
 import {importedOutputs} from '../../platform/production-board'
+import { singleFilm } from '../../platform/work-structure'
+import EpisodeMaster from './EpisodeMaster.vue'
 import DeliveryImport from './DeliveryImport.vue'
 import {outputKinds,type OutputKind} from '../../platform/delivery-import'
 import type {DramaDeliverable} from '../../platform/project-content'
@@ -26,6 +28,16 @@ const drama = computed(() => projectContentView(project.value, props.reader.cont
 const delivery = computed(() => drama.value.deliverables.find(d => d.key === props.q('deliverable')))
 const candidates = computed(() => drama.value.world_candidates.filter(c => delivery.value ? c.source.kind === 'deliverable' && c.source.key === delivery.value.key : true))
 const outputs=computed(()=>importedOutputs(drama.value.deliverables,project.value.manifest.files))
+const episodic = computed(()=>drama.value.episodes.length > 0 &&
+  !singleFilm(project.value.manifest.extensions?.['studio.production_format'],drama.value.episodes))
+const episode = computed(()=>drama.value.episodes.find(e=>e.key===props.q('episode')))
+const episodeUploads = computed(()=>drama.value.deliverables.filter(d=>
+  d.episode_key===episode.value?.key && outputs.value.kinds.get(d.key)==='master'))
+const hasFilm = (e: {key:string;output_file_id:string|null}) => !!e.output_file_id || outputs.value.films.has(e.key)
+const moreUploads = ref<HTMLDetailsElement>()
+const writable = computed(()=>!!project.value.can_write && project.value.revision_id===project.value.head_revision_id && !!props.reader.content?.ai_short_drama)
+const otherOutputs = computed(()=>drama.value.deliverables.filter(d=>!episodic.value || !d.episode_key ||
+  outputs.value.kinds.get(d.key)!=='master' || d.versions.length || d.delivery_record_file_ids.length))
 function source(d:DramaDeliverable){
  const kind=outputs.value.kinds.get(d.key)
  return kind?outputKinds[kind as OutputKind]:''
@@ -38,7 +50,14 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
 </script>
 
 <template>
-  <template v-if="q('deliverable') && q('version') && !q('package')">
+  <template v-if="q('view')==='master'">
+    <EpisodeMaster v-if="episode && episodic" :key="project.revision_id+episode.key" :reader="reader"
+      :episode="episode" :writable="writable"
+      :uploads="episodeUploads"
+      @saved="emit('saved')" />
+    <p v-else class="empty">当前修订没有这集，请返回分集清单重新选择。</p>
+  </template>
+  <template v-else-if="q('deliverable') && q('version') && !q('package')">
     <template v-if="delivery && delivery.versions.some(v => v.key === q('version'))">
       <p class="muted">成果版本 · {{ delivery.title }}</p>
       <DramaVersions fixed :reader="reader" :versions="delivery.versions" :selected-key="delivery.selected_version_key" />
@@ -90,10 +109,19 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
   </template>
 
   <template v-else>
-    <DeliveryImport v-if="project.can_write && project.revision_id===project.head_revision_id && reader.content?.ai_short_drama"
-       :key="project.project_id+project.revision_id" :reader="reader" @saved="emit('saved')" />
+    <section v-if="episodic" class="deliveries" aria-label="分集交片">
+      <header><h2>分集交片</h2><span>已有成片 {{ drama.episodes.filter(hasFilm).length }} / {{ drama.episodes.length }} 集</span></header>
+      <RouterLink v-for="e in drama.episodes" :key="e.key" :to="link({view:'master',episode:e.key,version:undefined})">
+        <strong>{{e.title}}</strong><span>{{hasFilm(e)?'查看成片':writable?'待上传成片':'暂无成片'}}　→</span>
+      </RouterLink>
+    </section>
+    <details v-if="writable && episodic" ref="moreUploads" class="more-uploads">
+      <summary>上传全剧成片、工程或其他文件</summary>
+      <DeliveryImport :key="project.revision_id" :reader="reader" @pending="moreUploads?.setAttribute('open','')" @saved="emit('saved')" />
+    </details>
+    <DeliveryImport v-else-if="writable" :key="project.revision_id" :reader="reader" @saved="emit('saved')" />
     <div class="material-grid">
-      <RouterLink v-for="d in drama.deliverables" :key="d.key" class="production-card" :to="link({ deliverable: d.key, version: undefined, compare: undefined })">
+      <RouterLink v-for="d in otherOutputs" :key="d.key" class="production-card" :to="link({ deliverable: d.key, version: undefined, compare: undefined })">
         <small v-if="source(d)" class="muted">{{scope(d)}} · {{source(d)}}</small>
         <h3>{{ d.title }}</h3>
         <p class="prose">{{ d.description }}</p>
@@ -101,18 +129,26 @@ watch([()=>props.reader,delivery,()=>props.q('version'),()=>props.q('package')],
         <p v-else class="muted">{{ d.versions.find(v => v.key === d.selected_version_key)?.label || '当前选用未整理' }} · {{ d.delivery_record_file_ids.length ? '有交付记录' : '尚无交付记录' }}</p>
       </RouterLink>
     </div>
-    <p v-if="!drama.deliverables.length" class="empty">尚未登记成果项。</p>
-    <section v-for="e in drama.episodes.filter(e => e.output_file_id || e.edit_file_id)" :key="e.key" class="panel">
+    <p v-if="!episodic && !drama.deliverables.length" class="empty">尚未登记成果项。</p>
+    <section v-for="e in drama.episodes.filter(e => (!episodic && e.output_file_id) || e.edit_file_id)" :key="e.key" class="panel">
       <h3>{{ e.title }} · 已有分集文件</h3>
-      <DramaFile v-if="e.output_file_id" :reader="reader" :file-id="e.output_file_id" label="成片" />
+      <DramaFile v-if="!episodic && e.output_file_id" :reader="reader" :file-id="e.output_file_id" label="成片" />
       <DramaFile v-if="e.edit_file_id" :reader="reader" :file-id="e.edit_file_id" label="编辑工程" />
     </section>
   </template>
 
-  <DramaPublication v-if="!(q('deliverable') && q('version') && !q('package'))" :reader="reader" :candidates="candidates" />
+  <DramaPublication v-if="candidates.length && q('view')!=='master' && !(q('deliverable') && q('version') && !q('package'))" :reader="reader" :candidates="candidates" />
 </template>
 
 <style scoped>
+.more-uploads summary {cursor:pointer;color:var(--muted);font-size:14px;margin-bottom:14px}
+.deliveries {margin:8px 0 26px}
+.deliveries header,.deliveries a {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:18px 0}
+.deliveries h2 {margin:0;font-size:19px}
+.deliveries a {border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;overflow-wrap:anywhere}
+.deliveries a:hover {color:var(--accent)}
+.deliveries span {color:var(--muted);font-size:14px;flex-shrink:0}
+
 .thumb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 720px) { .thumb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .thumb-grid :deep(.drama-file) { min-width: 0; min-height: 0; }

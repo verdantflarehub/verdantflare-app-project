@@ -1091,3 +1091,49 @@ test('drama score detail opens the exact fixed source, not the full reference li
   const html = await renderer().render('pages/ProjectBrowser.vue', { testReader: reader }, base + '/materials/music/theme')
   assert.ok(decodeURIComponent(html).includes(base + '/references?reference=project:music:theme'))
 })
+
+test('episode handoff keeps masters separate from whole-show files, edits and customer receipts',async()=>{
+  const reader=dramaReader(), body=reader.content.ai_short_drama!
+  const view=renderer(), base='/ai_short_drama/'+reader.projectID+'/delivery'
+  const render=(path='')=>view.render('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},base+path)
+  Object.assign(reader.project,{can_write:true,head_revision_id:reader.project.revision_id})
+  const ep=body.episodes[0]
+  body.episodes=['E01','E02','E03'].map((key,i)=>({...ep,key,title:'第'+(i+1)+'集',output_file_id:i===0?id(11):null}))
+  body.world_candidates=[]
+  body.deliverables=['master','master','master','project'].map((kind,i)=>{
+    const file_id=id(40+i), commit=id(70+i)
+    const title=i<2?'同名.mp4':i===2?'全集.mp4':'工程.xml'
+    reader.project.manifest.files.push({...reader.project.manifest.files[0],file_id,role:'deliverable',path:'deliverables/'+kind+'/'+commit+'/'+title})
+    return {key:'upload_'+commit.replaceAll('-',''),title,episode_key:['E02','E02',null,'E03'][i],file_ids:[file_id],
+      description:null,review:{state:'unreviewed',record_file_id:null},versions:[],selected_version_key:null,delivery_record_file_ids:[]}
+  })
+  const list=await render()
+  assert.match(list,/已有成片 2 \/ 3 集/)
+  assert.match(list,/delivery\/episode\/E02\/master/)
+  assert.match(list,/全集.mp4/)
+  assert.match(list,/工程.xml/)
+  assert.doesNotMatch(list,/已交付|尚无入库候选|同名.mp4/)
+  const page=await render('/episode/E02/master')
+  assert.match(page,/第 2 次上传 · 同名.mp4/)
+  assert.match(page,/第 1 次上传/)
+  assert.match(page,/上传成片/)
+  assert.doesNotMatch(page,/成果所属范围|成果用途|已交付|工程.xml|全集.mp4/)
+  assert.match(await render('/episode/E03/master'),/本集尚未上传成片/)
+  assert.match(await render('/episode/E01/master'),/原分集成片/)
+  assert.doesNotMatch(await render('/episode/missing/master'),/上传成片|下载原件|同名.mp4/)
+  Object.assign(reader.project,{can_write:false})
+  const readOnly=await render('/episode/E02/master')
+  assert.match(readOnly,/下载原件/)
+  assert.doesNotMatch(readOnly,/上传成片|type="file"/)
+  Object.assign(reader.project,{can_write:true,head_revision_id:id(99)})
+  assert.doesNotMatch(await render('/episode/E02/master'),/上传成片|type="file"/)
+})
+
+test('single films keep the original output page and never offer a second episode upload path',async()=>{
+  const reader=dramaReader()
+  reader.content.ai_short_drama!.episodes=reader.content.ai_short_drama!.episodes.slice(0,1)
+  Object.assign(reader.project.manifest,{extensions:{'studio.production_format':'short_film'}})
+  const view=renderer()
+  const html=await view.render('components/drama/ShortDramaProject.vue',{reader,tab:'delivery'},'/ai_short_drama/'+reader.projectID+'/delivery')
+  assert.doesNotMatch(html,/分集交片|delivery\/episode\//)
+})

@@ -12,6 +12,7 @@ import { useOriginalDownload } from '../../platform/original-download'
 import ShotPlayback from '../ShotPlayback.vue'
 import DramaCutReview from './DramaCutReview.vue'
 import type { SavedCut } from '../../platform/drama-cut-review'
+import { singleFilm } from '../../platform/work-structure'
 import DeliveryImport from './DeliveryImport.vue'
 
 const props = defineProps<{
@@ -145,7 +146,11 @@ const edits = computed(() => {
           </RouterLink>
         </details>
       </template>
-      <h2>剪辑表与后期工程</h2>
+      <div class="row">
+        <h2>剪辑表与后期工程</h2>
+        <RouterLink v-if="group && !singleFilm(project.manifest.extensions?.['studio.production_format'],body.episodes)"
+          :to="link({tab:'delivery',view:'master',episode:group.episode.key,scene:undefined,shot:undefined,version:undefined})">打开本集交片 →</RouterLink>
+      </div>
       <div v-if="edits.cuts.length" class="projects">
         <button v-for="(cut,i) in edits.cuts" :key="cut.key" class="edit-row" type="button"
           :data-testid="'cut-'+i" @click="reviewCut=cut">
