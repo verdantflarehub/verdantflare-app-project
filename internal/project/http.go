@@ -2,6 +2,7 @@ package project
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -32,7 +33,7 @@ func ReadHandler(read, health http.Handler) http.Handler {
 		if r.URL.RawPath == "" && r.URL.RawQuery == "" && !r.URL.ForceQuery {
 			switch {
 			case r.Method == http.MethodPost && (r.URL.Path == "/internal/v1/project/open" || r.URL.Path == "/internal/v1/project/budget_access"):
-				read.ServeHTTP(w, r)
+				read.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), readListenerKey{}, true)))
 				return
 			case r.Method == http.MethodGet && r.URL.Path == "/health":
 				health.ServeHTTP(w, r)
@@ -333,7 +334,7 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 			}
 			result = list
 		case "/internal/v1/project/budget_access":
-			var req OpenRequest
+			var req budgetAccessRequest
 			if !decode(&req) {
 				return
 			}
@@ -341,7 +342,15 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				err = ErrInvalid
 				break
 			}
-			err = s.checkProjectAccess(r.Context(), p, req)
+			if req.SpeechInputs != nil {
+				if !primaryOK || r.Context().Value(readListenerKey{}) != true {
+					err = ErrForbidden
+					break
+				}
+				result, err = s.speechAccess(r, p, req)
+				break
+			}
+			err = s.checkProjectAccess(r.Context(), p, req.OpenRequest)
 			if err == nil {
 				result = accessReceipt(req.RequireWrite)
 			}

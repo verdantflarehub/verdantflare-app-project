@@ -59,7 +59,14 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixed := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
-	manifest := Manifest{ProjectID: pid, Name: "PRIVATE", Files: []File{{Path: "PRIVATE", Content: fixed}, {Content: ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}}}}
+	voice := speechWorldVoice{AssetID: newID(), VersionID: newID()}
+	manifest := Manifest{AssetRefs: []AssetRef{{AssetID: voice.AssetID, VersionID: voice.VersionID}}, ProjectID: pid, Name: "PRIVATE", Files: []File{{Path: "PRIVATE", Content: fixed}, {Content: ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}}}}
+	// Equal references in multiple paths are unambiguous. Two different
+	// contents claiming the same version must never authorize speech.
+	conflict := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+	otherRef := conflict
+	otherRef.ArtifactID = newID()
+	manifest.Files = append(manifest.Files, File{Content: fixed}, File{Content: conflict}, File{Content: otherRef})
 	if _, err := db.Exec(ctx, "INSERT INTO studio.project_revisions(revision_id,organization_id,project_id,manifest_ref,manifest_json,created_by,commit_id) VALUES($1,$2,$3,$4,$5,$6,$7)", rev, org, pid, ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}, manifest, owner, commit); err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +135,62 @@ func TestProjectBudgetReadOnly(t *testing.T) {
 			}
 			if tc.want == 200 {
 				var q struct{ Basis map[string]any }
-				if json.Unmarshal(w.Body.Bytes(), &q) != nil || q.Basis["require_write"] != tc.write {
+				if json.Unmarshal(w.Body.Bytes(), &q) != nil || q.Basis["require_write"] != tc.write || len(q.Basis) != 3 {
 					t.Fatal("incorrect access basis")
 				}
 			}
 		}
 	}
+	probe := func(actor string, req budgetAccessRequest, want int, read bool) {
+		t.Helper()
+		raw, _ := json.Marshal(req)
+		handler, tok := restricted, readToken
+		if !read {
+			handler, tok = httpHandler, entryToken
+		}
+		r := httptest.NewRequest("POST", "/internal/v1/project/budget_access", bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("X-User-Id", actor)
+		r.Header.Set("X-Organization-Id", org)
+		r.Header.Set("X-Project-Id", pid)
+		r.Header.Set("X-Request-Id", newID())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), "PRIVATE") || strings.Contains(w.Body.String(), fixed.VersionID) || strings.Contains(w.Body.String(), voice.AssetID) {
+			t.Fatalf("speech status %d expected %d", w.Code, want)
+		}
+		if want == 200 {
+			var q struct{ Basis map[string]any }
+			if json.Unmarshal(w.Body.Bytes(), &q) != nil || q.Basis["speech_inputs_checked"] != true || len(q.Basis) != 4 {
+				t.Fatal("speech confirmation missing")
+			}
+		}
+	}
+	req := budgetAccessRequest{OpenRequest: OpenRequest{ProjectID: pid, RevisionID: rev, RequireWrite: true}, SpeechInputs: &speechInputs{VoiceProfile: fid, ScriptRef: fid, LexiconRef: fid, EmotionArtifactID: fid}}
+	probe(owner, req, 200, true)
+	probe(reader, req, 403, true)
+	probe(other, req, 403, true)
+	probe(owner, req, 403, false)
+	req.RequireWrite = false
+	probe(owner, req, 400, true)
+	req.RequireWrite = true
+	req.RevisionID = newID()
+	probe(owner, req, 404, true)
+	req.RevisionID = rev
+	req.SpeechInputs.WorldVoice = &voice
+	probe(owner, req, 400, true)
+	req.SpeechInputs.VoiceProfile = ""
+	probe(owner, req, 200, true)
+	req.SpeechInputs.EmotionArtifactID = "vfa1_" + newID()
+	probe(owner, req, 404, true)
+	req.SpeechInputs.EmotionArtifactID = "vfa1_" + conflict.VersionID
+	probe(owner, req, 404, true)
+	req.SpeechInputs.EmotionArtifactID = ""
+	req.SpeechInputs.WorldVoice = &speechWorldVoice{AssetID: voice.AssetID, VersionID: newID()}
+	probe(owner, req, 404, true)
+	req.SpeechInputs = &speechInputs{}
+	probe(owner, req, 400, true)
 	if !reflect.DeepEqual(snapshot(), before) {
 		t.Fatal("budget changed Project tables")
 	}
