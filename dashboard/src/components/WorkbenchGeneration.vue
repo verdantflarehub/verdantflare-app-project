@@ -56,6 +56,10 @@ const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
 const musicBounds = ref<{ min: number; max: number }>()
 const frame = computed(()=>props.medium==='image' && props.project.manifest.category==='ai_short_drama' && props.object.startsWith('frame/'))
+const imageCount = computed(() => frame.value && props.fields.guide?.value ? 2 : 1)
+function editing(m:Model) {
+  return frame.value && (m.edit?.max || 0) >= imageCount.value
+}
 const choices = computed(() =>
   models.value.filter(
     (m) =>
@@ -64,11 +68,13 @@ const choices = computed(() =>
         ? props.fields.reference?.value
           ? m.mode !== 'text_to_video' && m.referenceCount === 1
           : m.mode === 'text_to_video'
-        : (frame.value && m.edit?.max) || !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
+        : frame.value
+          ? editing(m) || (m.maxImages || 0) >= imageCount.value
+          : !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
   ),
 )
 function modelLabel(m: Model) {
-  const mode = frame.value ? (m.edit?'原图编辑':'参考生成') : video.value && videoModes.get(m.mode)
+  const mode = frame.value ? (editing(m)?'原图编辑':'参考生成') : video.value && videoModes.get(m.mode)
   return [mode, m.label, m.path].filter(Boolean).join(' · ')
 }
 const videoModes = new Map([
@@ -224,7 +230,7 @@ watch(option, (m) => {
   seconds.value = m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
 })
 watch(
-  () => props.fields.reference?.value,
+  [() => props.fields.reference?.value, imageCount],
   () => {
     selected.value = 0
   },
@@ -401,8 +407,8 @@ async function run(submit: boolean) {
             model: m.model,
             path: m.path,
             revision: m.revision,
-            ...(frame.value && m.edit ? {edit:true} : {}),
-            ...(frame.value && m.edit?.inheritAspect ? {} : {aspectRatio: aspect.value}),
+            ...(editing(m) ? {edit:true} : {}),
+            ...(editing(m) && m.edit?.inheritAspect ? {} : {aspectRatio: aspect.value}),
             ...(resolution.value && m.path !== 'midjourney' ? { resolution: resolution.value } : {}),
             ...(video.value
               ? {
@@ -503,7 +509,7 @@ async function run(submit: boolean) {
       <select v-else data-testid="generation-model" aria-label="生成模型" v-model="selected">
         <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
-      <span v-if="frame && option.edit?.inheritAspect">沿用原画幅</span>
+      <span v-if="editing(option) && option.edit?.inheritAspect">沿用原画幅</span>
       <span v-else-if="option.aspectRatios.length === 1">{{ aspect }}</span>
       <select v-else-if="option.aspectRatios.length > 1" data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
@@ -529,8 +535,9 @@ async function run(submit: boolean) {
           v-model.number="seconds"
       /></label>
     </template>
+    <small v-else-if="imageCount===2">当前没有支持两张图片的模型，请移除参考或直接替换分镜。</small>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
-    <small v-if="frame && option && !option.edit">按原图参考生成，画面其他部分也可能变化。</small>
+    <small v-if="frame && option && !editing(option)">按原图参考生成，画面其他部分也可能变化。</small>
     <small v-if="invalid && (!music || musicBounds)" role="status">{{ invalid }}</small>
     <button
       v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"

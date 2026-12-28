@@ -102,6 +102,7 @@ export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
   const keys = new Set<string>()
   return changes.map((c) => {
     const { object, field, action, base, value, suggestion, sha256, task_id } = c
+    const frameUpload = field === 'upload' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
     const key = object + ':' + field
     if (
       keys.has(key) ||
@@ -117,8 +118,8 @@ export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
           !uuid.test(value.slice(5)) ||
           !sha256 ||
           !/^[a-f0-9]{64}$/.test(sha256) ||
-          !['reference', 'selected', 'candidate'].includes(field) ||
-          (field !== 'reference') !== !!task_id ||
+          (!frameUpload && !['reference', 'selected', 'candidate'].includes(field)) ||
+          (field !== 'reference' && !frameUpload) !== !!task_id ||
           suggestion !== undefined
         : sha256 !== undefined || task_id !== undefined) ||
       (action === 'attach' || action === 'edit' || action === 'draft'

@@ -113,3 +113,31 @@ test('multi-select prepares and commits once, checks the exact revision and reop
   }
   assert.equal(Object.keys(work).length,2)
 })
+
+test('only a frame may attach its own upload without a generation task',()=>{
+  const op={object:'frame/e/s/b',action:'attach',field:'upload',value:'vfa1_'+id(4),sha256:'a'.repeat(64)}
+  assert.deepEqual(orderWorkbench([op]),[op])
+  for(const change of [{object:'main'},{object:'shot/e/s/b'},{object:'frame/s/b'},{task_id:'some-task'},{field:'candidate'},{sha256:'wrong'}])
+    assert.throws(()=>orderWorkbench([{...op,...change}]))
+})
+
+test('models must accept the original and the guide together and show which operation will run',async t=>{
+  const {project}=fixture()
+  project.manifest.files.push({file_id:id(3),path:'original.png',content_ref:{version_id:id(4)}})
+  const fields={prompt:{value:'只改灯罩'},reference:{value:id(3),file_version:id(4)},guide:{value:id(5)}}
+  for(const [edit,maxImages,expect] of [[1,1,'不支持'],[2,1,'原图编辑'],[1,2,'参考生成']]){
+    const ui=renderer({capability:async()=>[{
+      label:'分镜测试',path:'sample',model:'sample',mode:'generate',personalBlockers:[],
+      edit:{max:edit},maxImages,aspectRatios:['16:9'],resolutions:[],qualityProfiles:[]
+    }]})
+    const view=await ui.mount('components/WorkbenchGeneration.vue',{project,medium:'image',object:'frame/e/s/b',fields,disabled:false})
+    t.after(()=>view.unmount())
+    if(expect==='不支持'){
+      assert.match(view.html(),/没有支持两张图片的模型/)
+      assert.doesNotMatch(view.html(),/data-testid="generate"/)
+    }else{
+      assert.ok(view.html().includes(expect))
+      assert.equal(view.html().includes('其他部分也可能变化'),expect==='参考生成')
+    }
+  }
+})

@@ -3,6 +3,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useHost} from '../../platform/host'
 import {ProjectReader, readerError} from '../../platform/project-reader'
 import {type EditChanges,createProjectEditor,verifyEditReadback} from '../../platform/project-edit'
+import {deliveryUploader, type SavedUpload} from '../../platform/delivery-import'
 import {rangeChanges,type shotRange} from '../../platform/shot-range'
 import type {LookTarget} from '../../platform/shot-looks'
 import {previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
@@ -29,18 +30,26 @@ const docVersion=computed(()=>{
 })
 const canGenerate=computed(()=>original.value && /[.](png|jpe?g|webp)$/i.test(original.value.path) && !!docVersion.value)
 const prompt=ref(row.value.prompt?.value || '')
-const generating=ref(false)
+const generating=ref(false), uploading=ref(false)
+const guide=ref(row.value.guide?.value===frame?.original ? '' : row.value.guide?.value || '')
+const picker=ref<HTMLInputElement>()
+const transfer=ref<SavedUpload>()
+let uploader:ReturnType<typeof deliveryUploader>|undefined
 const preview=computed(()=>({
   ...row.value,
+  guide:{value:guide.value,version:row.value.guide?.version||'',human:true},
   prompt:{value:prompt.value,version:row.value.prompt?.version||'',human:true},
   reference:{value:frame?.original||'',file_version:original.value?.content_ref.version_id,
     version:row.value.reference?.version||'',human:true}
 }))
-const changed=computed(()=>row.value.prompt?.value!==prompt.value || row.value.source?.value!==docVersion.value ||
+const changed=computed(()=>(row.value.guide?.value||'')!==guide.value || row.value.prompt?.value!==prompt.value || row.value.source?.value!==docVersion.value ||
   row.value.reference?.value!==frame?.original || row.value.reference?.file_version!==original.value?.content_ref.version_id)
 const images=computed(()=>files.value.filter(f=>mediaKind(f.path)==='image' && f.file_id!==frame?.original &&
   !f.path.startsWith('workbench/candidate/')))
 const selected=computed(()=>files.value.find(f=>f.file_id===file.value))
+const canGuide=computed(()=>canGenerate.value && selected.value && selected.value.file_id!==guide.value &&
+  selected.value.content_ref.version_id!==original.value?.content_ref.version_id &&
+  !selected.value.path.startsWith('workbench/candidate/') && /[.](png|jpe?g|webp)$/i.test(selected.value.path))
 const candidate=computed(()=>{
   const saved=row.value.candidate
   if(!saved || !saved.file_version)return
@@ -53,6 +62,13 @@ watch(candidate,(id,prior)=>{
 },{immediate:true})
 const stale=computed(()=>!!file.value && file.value===candidate.value &&
   (changed.value || !previewSelectable(project.value,board.value,key,file.value)))
+function imageLabel(path:string,index:number) {
+  return path.startsWith('workbench/') ? '项目图片 '+(index+1) : path.split('/').pop()
+}
+function setGuide(id:string){
+  guide.value=id
+  file.value=candidate.value!==frame?.original ? candidate.value||'' : ''
+}
 const edits=computed(()=>range && requirement.value.trim() ? rangeChanges(board.value,range,requirement.value) : [])
 const ready=computed(()=>range ? edits.value.length>0 : !!selected.value && !stale.value && selected.value.file_id!==frame?.original)
 const busy=ref(false), pending=ref(false), retry=ref(false), failed=ref(false), message=ref(''), blocked=ref(false)
@@ -61,6 +77,11 @@ onMounted(()=>{
   try{
     editor=createProjectEditor(appSDK,window.localStorage,project.value.project_id)
     const prior=editor.pending()?.request.changes
+    if(frame){
+      uploader=deliveryUploader(appSDK,window.localStorage,project.value.project_id,fetch,key)
+      transfer.value=uploader.pending()
+      if(!prior && transfer.value?.artifact_id && transfer.value.artifact_id==='vfa1_'+row.value.upload?.file_version)finishUpload()
+    }
     if(!prior)return
     if(prior.workbench?.some(c=>c.object===(range?.object || key)) || (frame && prior.set_shot_frame?.object===key)){
       pending.value=true
@@ -68,9 +89,58 @@ onMounted(()=>{
     }else{blocked.value=true;message.value='请先回原页面核对上次保存。'}
   }catch{blocked.value=true;message.value='无法核对本地保存记录。'}
 })
+// Only clear a transfer after reading the exact attached version. Never
+// repeat the binary upload to recover a missing project edit response.
+function finishUpload(){
+  const saved=row.value.upload
+  if(!saved?.file_version)return
+  if(saved.value!==frame?.original)file.value=saved.value
+  else message.value='上传的是本镜原图。'
+  const receipt=transfer.value
+  if(receipt && receipt.artifact_id==='vfa1_'+saved.file_version){
+    uploader?.clear(receipt)
+    transfer.value=undefined
+  }
+}
+function stopUpload(){
+  if(!transfer.value || !uploader || busy.value || uploading.value || pending.value || generating.value)return
+  if(!window.confirm('停止恢复这次上传？已保存的项目图片和当前分镜都会保留。'))return
+  try{
+    uploader.clear(transfer.value)
+    transfer.value=undefined
+    message.value=''
+  }catch{message.value='上传记录已变化，请重开本镜。'}
+}
+async function upload(event?:Event){
+  if(!uploader || busy.value || generating.value || uploading.value || pending.value || blocked.value)return
+  const input=event?.target as HTMLInputElement|undefined
+  const picked=input?.files?.[0]
+  if(input)input.value=''
+  if(input && !picked)return
+  uploading.value=true
+  message.value=''
+  try{
+    const prior=uploader.pending()
+    if(picked && !['image/png','image/jpeg','image/webp'].includes(picked.type))throw Error('请上传 JPG、PNG 或 WebP 图片。')
+    const receipt=picked ? await uploader.transfer(picked,prior?.expected_revision_id||project.value.revision_id,'other','') : prior
+    if(!alive || !receipt?.artifact_id)return
+    transfer.value=receipt
+    if(receipt.expected_revision_id!==project.value.revision_id &&
+      !window.confirm('项目已更新，仍要把此前上传的图片加入本镜对照吗？'))return
+    await persist({workbench:[{object:key,field:'upload',action:'attach',base:row.value.upload?.version,
+      value:receipt.artifact_id,sha256:receipt.sha256}]})
+  }catch(e){
+    if(alive)message.value=e instanceof Error?e.message:'上传未完成，请重选原件。'
+  }finally{
+    if(alive){
+      uploading.value=false
+      try{transfer.value=uploader.pending()}catch{message.value='无法核对上传记录，请重开本镜。'}
+    }
+  }
+}
 async function prepare(){
   if(!canGenerate.value || !docVersion.value || !frame?.original || !prompt.value.trim())return false
-  const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original}
+  const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original,...(guide.value || row.value.guide ? {guide:guide.value} : {})}
   return persist({workbench:Object.entries(inputs).map(([field,value])=>({
     object:key,field,value,action:'edit',base:row.value[field]?.version,
   }))})
@@ -138,6 +208,7 @@ async function persist(payload?:EditChanges):Promise<boolean>{
         emit('updated',verify)
         await nextTick()
         if(req.changes.workbench.some(c=>c.field==='candidate'))file.value=candidate.value||''
+        if(alive && req.changes.workbench.some(c=>c.field==='upload'))finishUpload()
         return alive && project.value.revision_id===result.revision
       }
       emit('saved')
@@ -172,16 +243,21 @@ async function copy(){
     message.value='已复制 VF 委托，尚未派发。'
   }catch{message.value='未能核对或复制，请重试。'}finally{busy.value=false;latest.dispose()}
 }
-onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.setDirty(false)})
+onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.value)dashboardHost.setDirty(false)})
 </script>
 <template>
   <div class="prepare">
     <div v-if="frame && canGenerate && !blocked" :hidden="pending && !busy">
       <label>仅改 {{frame.shot}} · 修改要求
-        <textarea v-model="prompt" data-testid="frame-prompt" rows="3" placeholder="例如，把风灯移到画面右侧" :disabled="busy || generating || pending"/>
+        <textarea v-model="prompt" data-testid="frame-prompt" rows="3" placeholder="例如，把风灯移到画面右侧" :disabled="busy || uploading || generating || pending"/>
       </label>
+      <div v-if="guide" class="guide">
+        <ProjectMedia :key="guide" :reader="reader" :file-id="guide" kind="image" label="本次参考图" thumbnail contain/>
+        <small>参考图 · 保留本镜原图</small>
+        <button type="button" class="btn" data-testid="remove-guide" :disabled="busy || uploading || generating || pending" @click="setGuide('')">移除参考</button>
+      </div>
       <WorkbenchGeneration :project="project" :object="key" medium="image" :fields="preview"
-        :disabled="busy || pending" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
+        :disabled="busy || uploading || pending" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
     </div>
     <template v-if="!pending">
       <template v-if="range">
@@ -189,14 +265,20 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
         <small>只保存合拍要求，保留原分镜和选用。正式拍摄暂只支持单镜。</small>
       </template>
       <template v-else-if="frame">
-        <label v-if="images.length">选择项目内的替代图
-          <select v-model="file" data-testid="frame-file" :disabled="busy || generating">
-            <option value="">请选择图片</option>
+        <div v-if="!blocked" class="sources">
+          <input ref="picker" type="file" hidden accept="image/png,image/jpeg,image/webp" data-testid="frame-upload" @change="upload"/>
+          <button type="button" class="btn" :disabled="busy || uploading || generating" data-testid="pick-frame"
+            @click="transfer?.artifact_id ? upload() : picker?.click()">{{uploading?'正在上传…':transfer?.artifact_id?'继续加入对照':transfer?'重选原件':'上传替代图'}}</button>
+          <select v-if="images.length" v-model="file" aria-label="选择项目图片" data-testid="frame-file" :disabled="busy || uploading || generating">
+            <option value="">从项目选图</option>
             <option v-if="candidate && candidate!==frame.original" :value="candidate">本镜生成的候选</option>
-            <option v-for="image in images" :key="image.file_id" :value="image.file_id">{{image.path}}</option>
+            <option v-for="(image,index) in images" :key="image.file_id" :value="image.file_id">{{row.upload?.value===image.file_id?'本镜上传的图片':imageLabel(image.path,index)}}</option>
           </select>
-        </label>
-        <small v-else-if="!canGenerate && !file">项目还没有可替换的图片。</small>
+        </div>
+        <div v-if="transfer && !uploading" class="sources">
+          <small>上次上传 · {{transfer.filename}}</small>
+          <button class="btn" :disabled="busy || generating" data-testid="stop-transfer" @click="stopUpload">放弃恢复</button>
+        </div>
         <small v-if="stale">要求或原图已变化，此候选只供对照。</small>
         <div v-if="file" class="comparison">
           <figure v-for="(id,i) in [frame.original,file]" :key="i">
@@ -207,15 +289,26 @@ onBeforeUnmount(()=>{alive=false;editor?.dispose();if(busy.value)dashboardHost.s
         </div>
       </template>
     </template>
-    <button v-if="!blocked && (pending||ready)" class="btn primary" :disabled="busy || generating" data-testid="save-preparation" @click="save">
-      {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':range?'保存合拍要求':'用这张分镜图'}}
-    </button>
+    <div v-if="!blocked && (pending||ready)" class="actions">
+      <button v-if="canGuide && !pending" class="btn" data-testid="use-guide" :disabled="busy || uploading || generating" @click="setGuide(file)">{{guide?'更换参考图':'用作参考图'}}</button>
+      <button class="btn primary" :disabled="busy || uploading || generating" data-testid="save-preparation" @click="save">
+        {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':range?'保存合拍要求':'用这张分镜图'}}
+      </button>
+    </div>
     <button v-if="range && !pending && !blocked && !ready && requirement.trim()" class="btn" :disabled="busy" @click="copy">复制 VF 委托</button>
     <small v-if="message" role="status">{{message}}</small>
   </div>
 </template>
 <style scoped>
 .prepare {display:grid;gap:10px;min-width:0}
+.actions {display:flex;gap:8px}
+.actions button {flex:1}
+.sources small {overflow-wrap:anywhere}
+.sources,.guide {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.sources select {flex:1;min-width:120px;margin:0}
+.guide {margin-bottom:12px}
+.guide > :first-child {width:78px}
+.guide small {flex:1}
 textarea {margin-bottom:12px}
 textarea,select {display:block;box-sizing:border-box;width:100%;padding:9px;margin-top:6px;border-radius:8px;border:1px solid var(--line);background:var(--shell-panel);color:inherit;font:inherit}
 .comparison {display:grid;grid-template-columns:1fr 1fr;gap:8px}

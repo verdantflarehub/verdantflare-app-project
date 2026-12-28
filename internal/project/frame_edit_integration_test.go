@@ -149,3 +149,102 @@ func TestFrameCandidate(t *testing.T) {
 		})
 	}
 }
+
+func TestFrameUploadAndGuide(t *testing.T) {
+	ctx := t.Context()
+	f, content, _, start := setupPublicationSource(t, frameFixture(t))
+	s := start()
+	p := f.principal
+	p.ReviewOrigin = "human_interactive"
+	project, head := f.source.ProjectID, f.source.RevisionID
+	object := "frame/E2/S1/SH003"
+	original := str(frameShot(objectOf(f.root["ai_short_drama"]), object)["image_file_id"])
+	ref := ContentRef{newID(), newID(), newID()}
+	media := "vfa1_" + ref.VersionID
+	v := ContentVersion{ContentRef: ref, SchemaVersion: 2, Size: 7, MIME: "image/webp", SHA256: strings.Repeat("b", 64), CreatedBy: p.SubjectID, OrganizationID: p.OrganizationID, Source: Source{ProjectID: project, Kind: "user_import"}}
+	content.versions[ref] = v
+	content.bytes[ref] = []byte("webp...")
+	request := func(ops ...WorkbenchChange) CommitRequest {
+		return CommitRequest{ProjectID: project, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{Workbench: &ops}}
+	}
+	save := func(r CommitRequest) map[string]workField {
+		t.Helper()
+		result, err := s.DashboardEdit(ctx, p, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head = result.RevisionID
+		w, err := readWorkbench(result.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w[object]
+	}
+	op := WorkbenchChange{Object: object, Field: "upload", Action: "attach", Value: &media, SHA256: v.SHA256}
+	for _, patch := range []func(*WorkbenchChange){
+		func(c *WorkbenchChange) { c.Object = "frame/E2/S1/missing" },
+		func(c *WorkbenchChange) { c.Object = "main" },
+		func(c *WorkbenchChange) { c.SHA256 = strings.Repeat("c", 64) },
+		func(c *WorkbenchChange) { c.TaskID = "imgtask-1234567890abcdef" },
+		func(c *WorkbenchChange) { c.Field = "reference" },
+	} {
+		bad := op
+		patch(&bad)
+		if _, e := s.DashboardEdit(ctx, p, request(bad)); e == nil {
+			t.Fatal("bad upload", bad)
+		}
+	}
+	v.MIME = "video/mp4"
+	content.versions[ref] = v
+	if _, e := s.DashboardEdit(ctx, p, request(op)); e == nil {
+		t.Fatal("accepted video")
+	}
+	v.MIME = "image/webp"
+	content.versions[ref] = v
+	attach := request(op)
+	uploaded := save(attach)["upload"]
+	if uploaded.FileVersion != ref.VersionID || !uploaded.Human {
+		t.Fatal("wrong original")
+	}
+	if got, e := start().DashboardEdit(ctx, p, attach); e != nil || got.RevisionID != head {
+		t.Fatal("duplicate upload", e)
+	}
+	doc := f.source.Manifest.Files[0].Content.VersionID
+	input := func(guide, base string) []WorkbenchChange {
+		fields := []WorkbenchChange{}
+		for key, value := range map[string]string{"source": doc, "reference": original, "prompt": "风灯换成参考图的颜色", "guide": guide} {
+			fields = append(fields, WorkbenchChange{Object: object, Field: key, Action: "edit", Value: &value, Base: base})
+		}
+		return fields
+	}
+	if _, e := s.DashboardEdit(ctx, p, request(input(original, "")...)); e == nil {
+		t.Fatal("duplicate source")
+	}
+	r := request(input(uploaded.Value, "")...)
+	guided := save(r)
+	if guided["reference"].Value != original || guided["guide"].FileVersion != ref.VersionID {
+		t.Fatal("guide replaced source")
+	}
+	clear := save(request(input("", r.CommitID)...))
+	if clear["guide"].Value != "" || generationInputs("ai_short_drama", guided) == generationInputs("ai_short_drama", clear) {
+		t.Fatal("stale inputs")
+	}
+	before, e := s.Open(ctx, p, project, head)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d, e := s.readDramaRevision(ctx, p, before.Manifest, head)
+	if e != nil || frameShot(d, object)["image_file_id"] != original {
+		t.Fatal("upload applied automatically", e)
+	}
+	choice := frameRequest{Project: project, Expected: head, Commit: newID()}
+	choice.Changes.Frame = &frameChoice{object, uploaded.Value, ref.VersionID}
+	after, e := s.dashboardFrame(ctx, p, choice)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d, e = s.readDramaRevision(ctx, p, after.Manifest, after.RevisionID)
+	if e != nil || frameShot(d, object)["image_file_id"] != uploaded.Value || frameShot(d, "frame/E1/S1/SH003")["image_file_id"] != original {
+		t.Fatal("adopted wrong image", e)
+	}
+}

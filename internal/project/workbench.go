@@ -156,10 +156,11 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 		}
 	}
 	for object, row := range data {
-		if adopted := row["adopted"]; frameObject(object) && adopted.Human && (adopted.FileVersion == "" || files[adopted.Value] != adopted.FileVersion) {
-			return ErrConflict
+		keys := []string{"reference", "selected", "candidate"}
+		if frameObject(object) {
+			keys = append(keys, "adopted", "upload", "guide")
 		}
-		for _, key := range []string{"reference", "selected", "candidate"} {
+		for _, key := range keys {
 			current := row[key]
 			if current.Value != "" && (current.FileVersion == "" || files[current.Value] != current.FileVersion) {
 				return ErrConflict
@@ -212,7 +213,11 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 		if c.Value == nil || c.Suggestion != "" {
 			return ErrInvalid
 		}
-		v, err := pinnedValue(m, c.Field, *c.Value)
+		field := c.Field
+		if frameObject(c.Object) && (field == "upload" || field == "guide") {
+			field = "reference"
+		}
+		v, err := pinnedValue(m, field, *c.Value)
 		if err != nil {
 			return err
 		}
@@ -454,7 +459,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		if len(ops) != 1 || ops[0].Action != "attach" {
 			return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) { return s.prepareFrame(ctx, p, m, req) })
 		}
-		if ops[0].Field != "candidate" {
+		if ops[0].Field != "candidate" && ops[0].Field != "upload" {
 			return Result{}, ErrForbidden
 		}
 	}
@@ -465,8 +470,9 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		return s.commitWithPreparation(ctx, p, r, false, prepareWorkbench(true))
 	}
 	op := ops[0]
+	frameUpload := frameObject(op.Object) && op.Field == "upload"
 	if op.Value == nil || !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) || !strings.HasPrefix(*op.Value, "vfa1_") || !ValidID(strings.TrimPrefix(*op.Value, "vfa1_")) ||
-		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" {
+		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" && !frameUpload {
 		return Result{}, ErrInvalid
 	}
 	if err := writable(ctx, s.db, p, r.ProjectID); err != nil {
@@ -490,7 +496,10 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		return Result{}, ErrInvalid
 	}
 	var inputs string
-	generated := op.Field != "reference"
+	if frameUpload && (!strings.HasPrefix(v.MIME, "image/") || v.Size > 64<<20) {
+		return Result{}, ErrInvalid
+	}
+	generated := op.Field != "reference" && !frameUpload
 	if generated {
 		if op.TaskID == "" || v.Source.Kind != "task_output" || v.Source.RunID == "" || (v.Source.RunID != op.TaskID && v.Source.TaskID != op.TaskID && !imageOrder.MatchString(v.Source.RunID) && !videoOrder.MatchString(v.Source.RunID)) {
 			return Result{}, ErrForbidden
@@ -503,6 +512,19 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		return Result{}, ErrForbidden
 	}
 	return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) {
+		if frameUpload {
+			if m.Category != "ai_short_drama" {
+				return preparePlan{}, ErrForbidden
+			}
+			d, err := s.readDramaRevision(ctx, p, m, req.ExpectedRevisionID)
+			if err != nil {
+				return preparePlan{}, err
+			}
+			shot := frameShot(d, op.Object)
+			if shot == nil || !editableFrame(shot) {
+				return preparePlan{}, ErrConflict
+			}
+		}
 		if generated {
 			provider := map[string]string{"music": "music", "image": "image", "creative_video": "video", "ai_short_drama": "video", "video": "video"}[m.Category]
 			if m.Category == "ai_short_drama" && frameObject(op.Object) {

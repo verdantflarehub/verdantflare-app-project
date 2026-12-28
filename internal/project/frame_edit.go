@@ -50,13 +50,22 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 		}
 		return prepareWorkbench(true)(m, r)
 	}
-	if len(ops) != 3 {
+	// All four fields are saved together when adding, changing or removing
+	// a guide. Older clients can still submit three fields without a guide.
+	hasGuide := false
+	if len(ops) != 3 && len(ops) != 4 {
 		return preparePlan{}, ErrInvalid
 	}
 	for _, op := range ops {
-		if op.Object != object || op.Action != "edit" || (op.Field != "prompt" && op.Field != "reference" && op.Field != "source") {
+		if op.Field == "guide" {
+			hasGuide = true
+		}
+		if op.Object != object || op.Action != "edit" || (op.Field != "prompt" && op.Field != "reference" && op.Field != "source" && op.Field != "guide") {
 			return preparePlan{}, ErrInvalid
 		}
+	}
+	if hasGuide != (len(ops) == 4) {
+		return preparePlan{}, ErrInvalid
 	}
 	plan, err := prepareWorkbench(true)(m, r)
 	if err != nil {
@@ -67,6 +76,11 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 		return preparePlan{}, err
 	}
 	row := w[object]
+	if guide := row["guide"]; guide.Value != "" {
+		if !hasGuide || guide.FileVersion == row["reference"].FileVersion || !frameGuide(m, guide) {
+			return preparePlan{}, ErrConflict
+		}
+	}
 	doc, ok := crewDocument(m)
 	if !ok || !doc.Valid() || doc.VersionID != row["source"].Value || strings.TrimSpace(row["prompt"].Value) == "" {
 		return preparePlan{}, ErrConflict
@@ -81,6 +95,17 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 	}
 	return plan, nil
 }
+
+func frameGuide(m Manifest, guide workField) bool {
+	for _, f := range m.Files {
+		if f.ID == guide.Value && f.Content.VersionID == guide.FileVersion {
+			return guideImage.MatchString(f.Path) && !strings.HasPrefix(f.Path, "workbench/candidate/")
+		}
+	}
+	return false
+}
+
+var guideImage = regexp.MustCompile("(?i)[.](png|jpe?g|webp)$")
 
 type frameRequest struct {
 	Project  string `json:"project_id"`
