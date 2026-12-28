@@ -150,7 +150,9 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         await settle()
       }
       async function navigate(to: string) { await router.push(to); await settle() }
-      return { html: () => serialize(root), settle, click, mediaMetadata, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
+      // v-model updates the live value property, not the HTML attribute.
+      const inputValue = (testid:string) => (find(testid) as (Node & {value:string}) | undefined)?.value
+      return { html: () => serialize(root), inputValue, settle, click, mediaMetadata, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
     },
     /** The client-mode instance of a source module, e.g. to throw the same MCPRequestError class the page checks. */
     module(path: string) { return load(resolve(frontend, 'src', path), false) },

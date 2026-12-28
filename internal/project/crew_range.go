@@ -53,7 +53,7 @@ func (a CrewAssignment) rangeOrder(root contentObject) bool {
 	return true
 }
 
-func (check *crewInputCheck) rangeCurrent(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, m Manifest) (bool, error) {
+func (check *crewInputCheck) rangeCurrent(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, m Manifest, selectedTake bool) (bool, error) {
 	if !a.validRange() || m.Category != "ai_short_drama" {
 		return false, nil
 	}
@@ -84,7 +84,7 @@ func (check *crewInputCheck) rangeCurrent(s *Service, ctx context.Context, q que
 	one.TargetKind, one.ShotKeys = "shot", nil
 	for _, k := range a.ShotKeys {
 		one.TargetKey = k
-		if ok, e := check.current(s, ctx, q, p, one, head, m); !ok || e != nil {
+		if ok, e := check.matches(s, ctx, q, p, one, head, m, selectedTake); !ok || e != nil {
 			return false, e
 		}
 	}

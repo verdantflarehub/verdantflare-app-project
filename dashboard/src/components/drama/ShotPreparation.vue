@@ -5,6 +5,7 @@ import {ProjectReader, readerError} from '../../platform/project-reader'
 import {type EditChanges,createProjectEditor,verifyEditReadback} from '../../platform/project-edit'
 import {deliveryUploader, type SavedUpload} from '../../platform/delivery-import'
 import {rangeChanges,type shotRange} from '../../platform/shot-range'
+import {frameIdentity,shotFrames} from '../../platform/shot-work'
 import type {LookTarget,LookEdit} from '../../platform/shot-looks'
 import {dramaDocumentVersion,previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
 import WorkbenchGeneration from '../WorkbenchGeneration.vue'
@@ -121,6 +122,10 @@ onMounted(()=>{
     }
     if(!prior)return
     if(prior.workbench?.some(c=>c.object===(range?.object || key)) || (frame && (prior.set_shot_frame?.object===key || prior.set_shot_look?.image?.object===key))){
+      if(range){
+        const saved=prior.workbench?.find(c=>c.object===range.object && c.field==='requirement' && c.action==='edit')
+        if(saved?.value!==undefined)requirement.value=saved.value
+      }
       pending.value=true
       message.value='上次保存尚未核对，请先查原提交。'
     }else{blocked.value=true;message.value='请先回原页面核对上次保存。'}
@@ -269,22 +274,57 @@ async function persist(payload?:EditChanges):Promise<boolean>{
   }finally{if(alive){busy.value=false;dashboardHost.setDirty(false)}}
 }
 async function copy(){
-  if(!range || busy.value || pending.value || ready.value || !requirement.value.trim())return
+  if(!range?.object || !range.rows || busy.value || blocked.value || pending.value || ready.value || !requirement.value.trim())return
+  const {project_id,revision_id}=project.value
+  const [,episode,scene]=range.object.split('/')
+  const note=requirement.value
   busy.value=true
-  const latest=new ProjectReader(project.value.project_id)
+  const latest=new ProjectReader(project_id)
   try{
     await latest.load()
     if(!alive)return
-    if(!latest.project?.can_write || latest.project.head_revision_id!==project.value.revision_id || latest.project.revision_id!==project.value.revision_id){
+    const head=latest.project
+    if(!head?.can_write || head.production_phase || head.head_revision_id!==revision_id || head.revision_id!==revision_id ||
+       project.value.project_id!==project_id || project.value.revision_id!==revision_id || requirement.value!==note || ready.value){
       message.value='项目已变化，请重读后再委托。';return
     }
+    const work=workbench(head)
+    const saved=work[range.object]
+    if(!saved?.order?.human || !saved.requirement?.human || saved.order.value!==range.order || saved.requirement.value!==note){
+      message.value='请重新核对已保存的合拍范围和共同要求。';return
+    }
+    // Pin the frames shown for each original shot, never the search preview.
+    // Project accepts a shared file once, with all of its uses in the purpose.
+    const byID=new Map(files.value.map(f=>[f.file_id,f]))
+    const current=new Map(head.manifest.files.map(f=>[f.file_id,f]))
+    const uses=new Map<string,string[]>(), missing:string[]=[]
+    for(const {shot} of range.rows){
+      const key=['frame',episode,scene,shot.key].join('/')
+      const frames=shotFrames(shot,byID,board.value[key]?.adopted)
+      const checked=shotFrames(shot,current,work[key]?.adopted)
+      if(frames.length!==checked.length || frames.some(({file},i)=>
+        frameIdentity(byID.get(file))!==frameIdentity(current.get(checked[i].file)))){
+        message.value='现用画面已变化，请重读后再委托。';return
+      }
+      if(!frames.length)missing.push(shot.key)
+      for(const {file} of frames){
+        const keys=uses.get(file) ?? []
+        keys.push(shot.key)
+        uses.set(file,keys)
+      }
+    }
+    if(uses.size>128){message.value='现用画面超过委托上限，请调整合拍范围。';return}
+    const inputs=[...uses].map(([file_id,keys])=>({
+      file_id,version_id:latest.file(file_id).content_ref.version_id,purpose:keys.join('、')+' 现用画面'
+    }))
     await navigator.clipboard.writeText([
-      '请核对合拍准备。项目 '+project.value.project_id+' 修订 '+project.value.revision_id+' 范围 '+range.object,
-      '按 '+range.order+' 的剧情顺序。共同要求：'+requirement.value,
-      ...(range.rows || []).flatMap(r=>r.look ? [r.shot.key+' 当前出场与造型\n'+r.look] : []),
+      '请核对合拍准备。项目 '+project_id+' 修订 '+revision_id+' 范围 '+range.object,
+      '按 '+range.order+' 的剧情顺序。共同要求：'+note,
+      ...range.rows.flatMap(r=>r.look ? [r.shot.key+' 当前出场与造型\n'+r.look] : []),
+      ...(missing.length?['缺少现用画面：'+missing.join('、')+'。请先核对，不代选候选或投送。']:[]),
       '合拍范围 '+JSON.stringify({kind:'crew',stage:'shooting',target_kind:'shot_range',
-        episode_key:range.object?.split('/')[1],scene_key:range.object?.split('/')[2],
-        target_key:range.rows?.[0].shot.key,shot_keys:range.rows?.map(r=>r.shot.key),human_required:true}),
+        episode_key:episode,scene_key:scene,input_revision_id:revision_id,inputs,
+        target_key:range.rows[0].shot.key,shot_keys:range.rows.map(r=>r.shot.key),human_required:true}),
       '接手前重读最新项目。逐镜核对动作、对白、人物、造型、参考和人工指定，范围或内容有变化请先指出。仅交回合拍建议，不生成、不拆单、不改选用。'
     ].join('\n'))
     message.value='已复制 VF 委托，尚未派发。'
@@ -311,10 +351,10 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
         :selecting="selecting" :selection-valid="validRegion && !!canSelect" @inpaint="inpaint=$event"
         :disabled="busy || uploading || pending || (!!props.look && !props.look.default && !props.look.shots.length)" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
     </div>
-    <template v-if="!pending">
+    <template v-if="range || !pending">
       <template v-if="range">
-        <label>共同要求<textarea v-model="requirement" data-testid="range-note" :disabled="busy" rows="4"/></label>
-        <small>只保存合拍要求，保留原分镜和选用。正式拍摄暂只支持单镜。</small>
+        <label>共同要求<textarea v-model="requirement" data-testid="range-note" :readonly="pending" :disabled="busy" rows="4"/></label>
+        <small v-if="!pending">只保存合拍要求，保留原分镜和选用。正式拍摄暂只支持单镜。</small>
       </template>
       <template v-else-if="frame">
         <div v-if="!blocked" class="sources">
@@ -352,7 +392,7 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
         {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':actionLabel}}
       </button>
     </div>
-    <button v-if="range && !pending && !blocked && !ready && requirement.trim()" class="btn" :disabled="busy" @click="copy">复制 VF 委托</button>
+    <button v-if="range && !pending && !blocked && !ready && requirement.trim()" class="btn" data-testid="copy-range" :disabled="busy" @click="copy">复制 VF 委托</button>
     <small v-if="message" role="status">{{message}}</small>
   </div>
 </template>

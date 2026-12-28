@@ -285,3 +285,84 @@ test('opening shooting shows the saved board while a deep link still opens the s
   work['frame/e/s/b'].adopted.file_version=id(99)
   assert.match(await show(),/本镜分镜图不可用/)
 })
+
+test('combined handoff pins current frames in story order, flags absent choices and refuses a locked project', async t=>{
+  const {project,work,drama,shots}=fixture()
+  const previous=globalThis.window, clipboard=Object.getOwnPropertyDescriptor(navigator,'clipboard')
+  const copied:string[]=[]
+  globalThis.window={localStorage:{getItem:()=>null}}
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>copied.push(text)}})
+  t.after(()=>{
+    globalThis.window=previous
+    if(clipboard)Object.defineProperty(navigator,'clipboard',clipboard)
+    else Reflect.deleteProperty(navigator,'clipboard')
+  })
+  const files=['chosen','unselected'].map((name,i)=>({file_id:id(20+i),path:name+'.png',
+    content_ref:{version_id:id(30+i),store_id:id(31+i),artifact_id:id(41+i)}}))
+  project.manifest.files=files
+  shots[0].image_file_id=shots[1].image_file_id=files[0].file_id
+  work['frame/e/s/b']={adopted:{value:id(20),human:true,version:id(8),file_version:id(30)}}
+  shots[2].versions=[{key:'draft',purpose:'storyboard',label:'未选用',file_refs:[
+    {purpose:'image',file_id:id(21),content_ref:files[1].content_ref}]}]
+  work['range/e/s/x/a']={order:{value:'["x","b","a"]',version:id(9),human:true},requirement:{value:'风灯最后灭',version:id(9),human:true}}
+  let head=project
+  const ui=renderer({read:async(name,args)=>{
+    assert.equal(name,'project.open')
+    assert.deepEqual(args,{project_id:id(1)})
+    return head
+  }})
+  const range=shotRange(drama,'e',choose('a','b','x'),work)
+  const view=await ui.mount('components/drama/ShotPreparation.vue',{reader:{project,content:{ai_short_drama:drama}},range})
+  t.after(view.unmount)
+  await view.click('copy-range')
+  assert.equal(copied.length,1)
+  const scope=JSON.parse(copied[0].split('合拍范围 ')[1].split('\n')[0])
+  assert.deepEqual(scope.shot_keys,['x','b','a'])
+  assert.equal(scope.input_revision_id,id(2))
+  assert.deepEqual(scope.inputs,[{file_id:id(20),version_id:id(30),purpose:'x、b 现用画面'}])
+  assert.match(copied[0],/缺少现用画面：a/)
+  assert.doesNotMatch(copied[0],new RegExp(id(31)))
+  head=structuredClone(project)
+  head.manifest.files[0].content_ref.version_id=id(99)
+  await view.click('copy-range')
+  assert.equal(copied.length,1)
+  head={...project,production_phase:'locked'}
+  await view.click('copy-range')
+  assert.equal(copied.length,1)
+  head={...project,head_revision_id:id(99)}
+  await view.click('copy-range')
+  assert.equal(copied.length,1)
+})
+
+test('reopening an interrupted combined edit shows the original request before retry',async t=>{
+  const old=globalThis.window, doc=globalThis.document, data=new Map()
+  globalThis.document={activeElement:null}
+  globalThis.window={localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}}
+  t.after(()=>{globalThis.window=old;globalThis.document=doc})
+  const {project,drama,work}=fixture()
+  const requests=[]
+  const ui=renderer({request:async ({path,body})=>{
+    requests.push([path,body.commit_id])
+    return path.endsWith('/commit_status')?{status:404,data:{code:'NOT_FOUND'}}:{status:503,data:{}}
+  }})
+  const show=()=>ui.mount('components/drama/ShotPreparation.vue',{
+    reader:{project},range:shotRange(drama,'e',choose('b','a'),work),
+  })
+  const first=await show()
+  await first.fill('range-note','灯灭后再松绳')
+  await first.click('save-preparation')
+  first.unmount()
+  const reopened=await show()
+  t.after(reopened.unmount)
+  assert.match(reopened.html(),/查询保存结果/)
+  assert.match(reopened.html(),/data-testid="range-note" readonly="true"/)
+  assert.equal(reopened.inputValue('range-note'),'灯灭后再松绳')
+  assert.doesNotMatch(reopened.html(),/复制 VF 委托/)
+  await reopened.click('save-preparation')
+  assert.match(reopened.html(),/重试原单/)
+  assert.equal(reopened.inputValue('range-note'),'灯灭后再松绳')
+  assert.deepEqual(requests.map(r=>r[0]),['/api/v1/project/edit','/api/v1/project/commit_status'])
+  await reopened.click('save-preparation')
+  assert.equal(requests.length,3)
+  assert.equal(new Set(requests.map(r=>r[1])).size,1)
+})

@@ -690,6 +690,30 @@ func TestCrewRangeMCP(t *testing.T) {
 		t.Fatal("replacement was not atomic")
 	}
 	b = replacement
+	t.Run("retake_keeps_selected_range", func(t *testing.T) {
+		before := list(b.TaskID)
+		waiting := dispatch("B", "C")
+		pending := deliver("B", "C")
+		edit(field("shot/E1/S1/B", "retake", "只补接绳的手部动作"))
+		// Requests for the next take cannot invalidate the existing decision.
+		// Reopen from persisted state, without relying on the original reader.
+		original := wire
+		defer func() { wire = original }()
+		wire = newEntryWire(t, start())
+		got := list(b.TaskID)
+		if got.InputsChanged || got.SelectionEvent != b.Event || got.SelectedID != before.SelectedID ||
+			got.SelectedFile == nil || before.SelectedFile == nil || *got.SelectedFile != *before.SelectedFile ||
+			got.ProductionRevision != head || len(got.InputFiles) != len(inputs) {
+			t.Error("retake text invalidated the selected range")
+		}
+		expect(worker, waiting, ErrConflict)
+		pending.ExpectedRevision = head
+		pending.Submission.Previous = b.Event
+		expect(human, pending, ErrConflict)
+		if row := list(pending.TaskID); row.CandidateFile != nil || row.ProductionRevision != "" {
+			t.Error("unselected range survived a new retake request")
+		}
+	})
 	claim := dispatch("B", "C")
 	edit(field("shot/E1/S1/C", "board", "先转身"))
 	expect(worker, claim, ErrConflict)

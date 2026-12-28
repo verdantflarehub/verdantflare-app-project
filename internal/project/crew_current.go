@@ -202,13 +202,13 @@ func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer,
 // Only read back an existing decision here. Dispatch, submission and selection
 // always use current(), which checks the complete brief.
 func (check *crewInputCheck) selectedTake(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest) (bool, error) {
-	selected := current.Category == "ai_short_drama" && a.Kind == "crew" && a.Stage == "shooting" && a.TargetKind == "shot"
+	selected := current.Category == "ai_short_drama" && a.Kind == "crew" && a.Stage == "shooting" && a.shotJob()
 	return check.matches(s, ctx, q, p, a, head, current, selected)
 }
 
 func (check *crewInputCheck) matches(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest, selectedTake bool) (bool, error) {
 	if a.TargetKind == "shot_range" {
-		return check.rangeCurrent(s, ctx, q, p, a, head, current)
+		return check.rangeCurrent(s, ctx, q, p, a, head, current, selectedTake)
 	}
 	if a.TargetKind != "shot" || a.Revision == head {
 		return true, nil
