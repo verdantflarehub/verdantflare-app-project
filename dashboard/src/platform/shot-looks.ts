@@ -3,7 +3,7 @@ import type { DramaBody } from './drama-edit.ts'
 
 export type LookTarget = { episode:string; scene:string; shot:string }
 export type LookImage = {object:string;file_id:string;version_id:string}
-export type LookEdit = { image?:LookImage; material:string; state:string; version?:string; shots:LookTarget[] }
+export type LookEdit = { image?:LookImage; material:string; replaces?:string; origin?:LookTarget; state:string; version?:string; shots:LookTarget[] }
 export const appearance = (g: DramaGlobal) => g.kind === 'character' || g.kind === 'wardrobe'
 export const sceneId = (t:LookTarget) => t.episode+'/'+t.scene
 export const shotId = (t:LookTarget) => sceneId(t)+'/'+t.shot
@@ -11,14 +11,21 @@ export const shotId = (t:LookTarget) => sceneId(t)+'/'+t.shot
 export function orderedLook(op: LookEdit): LookEdit {
   const key = (s:unknown) => typeof s === 'string' && /^[a-zA-Z0-9_-]+$/.test(s)
   if (!op || !key(op.material) || !key(op.state) || ('version' in op && !key(op.version)) ||
-      Object.keys(op).some(k=>!['image','material','state','version','shots'].includes(k)) ||
+      Object.keys(op).some(k=>!['image','material','replaces','origin','state','version','shots'].includes(k)) ||
       !Array.isArray(op.shots) || !op.shots.length || op.shots.length > 10000) throw Error('请核对造型与使用范围。')
+  if (('replaces' in op && (!key(op.replaces) || op.material===op.replaces || op.image)) ||
+      ('origin' in op && (!op.origin || op.image))) throw Error('请核对出场人物和发起镜头。')
   const seen = new Set<string>()
-  const shots = op.shots.map(t=>{
-    if (!t || !key(t.episode) || !key(t.scene) || !key(t.shot) || Object.keys(t).length !== 3 || seen.has(shotId(t)))
+  const target = (t:LookTarget)=>{
+    if (!t || !key(t.episode) || !key(t.scene) || !key(t.shot) || Object.keys(t).length !== 3)
       throw Error('集、场、镜不完整或重复。')
-    seen.add(shotId(t))
     return { episode:t.episode, scene:t.scene, shot:t.shot }
+  }
+  const shots = op.shots.map(t=>{
+    const shot = target(t)
+    if (seen.has(shotId(shot))) throw Error('集、场、镜不完整或重复。')
+    seen.add(shotId(shot))
+    return shot
   })
   const image=op.image
   if('image' in op){
@@ -27,7 +34,9 @@ export function orderedLook(op: LookEdit): LookEdit {
       !/^look(\/[a-zA-Z0-9_-]{1,128}){4}$/.test(image.object) || image.object.split('/')[4]!==op.material ||
       !id.test(image.file_id) || !id.test(image.version_id))throw Error('请核对造型图片和版本。')
   }
-  return { ...(image?{image:{object:image.object,file_id:image.file_id,version_id:image.version_id}}:{}), material:op.material, state:op.state, ...(op.version ? {version:op.version}:{}), shots }
+  return { ...(image?{image:{object:image.object,file_id:image.file_id,version_id:image.version_id}}:{}), material:op.material,
+    ...(op.replaces ? {replaces:op.replaces}:{}), ...(op.origin ? {origin:target(op.origin)}:{}),
+    state:op.state, ...(op.version ? {version:op.version}:{}), shots }
 }
 
 export function atShot(u: DramaUsage,t:LookTarget) {
@@ -38,19 +47,22 @@ export function atShot(u: DramaUsage,t:LookTarget) {
 // Retain independent segment and setup records. Only resolve inherited appearances.
 export function shotUses(d:DramaBody, t:LookTarget) {
   const rows = d.usages.filter(u=>atShot(u,t))
+  const hidden = new Set(rows.map(u=>u.replaces_global_key))
   const looks = new Set(d.globals.filter(appearance).map(g=>g.key))
   const level = (u:DramaUsage)=> u.target.shot_key ? 3 : u.target.scene_key ? 2 : 1
   const most = new Map<string,number>()
   for (const u of rows) if (!u.segment && looks.has(u.global_key))
     most.set(u.global_key,Math.max(most.get(u.global_key)||0, level(u)))
-  return rows.filter(u=>u.segment || !most.has(u.global_key) || level(u)===most.get(u.global_key))
+  return rows.filter(u=>!hidden.has(u.global_key) && (u.segment || !most.has(u.global_key) || level(u)===most.get(u.global_key)))
 }
 
 export function appearances(d:DramaBody, material:string) {
   const scopes=new Map<string,DramaUsage[]>()
+  const replacedBy=new Map<string,string>()
   for (const u of d.usages) {
-    if (u.global_key!==material) continue
+    if (u.global_key!==material && u.replaces_global_key!==material) continue
     const t=u.target, k=[t.episode_key,t.scene_key,t.shot_key].filter(Boolean).join('/')
+    if (u.replaces_global_key===material) { replacedBy.set(k,u.global_key); continue }
     const rows=scopes.get(k)||[]
     rows.push(u)
     scopes.set(k,rows)
@@ -59,8 +71,9 @@ export function appearances(d:DramaBody, material:string) {
     const target={episode:e.key,scene:s.key,shot:sh.key}
     const specific=scopes.get(shotId(target))
     const inherited=scopes.get(sceneId(target)) || scopes.get(e.key) || []
-    const rows=!specific ? inherited : specific.every(u=>u.segment) ? [...inherited,...specific] : specific
-    return { target, rows, scene:e.title+' · '+s.title, title:sh.key+' '+sh.title,
+    const replacement=replacedBy.get(shotId(target))
+    const rows=replacement ? [] : !specific ? inherited : specific.every(u=>u.segment) ? [...inherited,...specific] : specific
+    return { target, rows, replacement, inherited, scene:e.title+' · '+s.title, title:sh.key+' '+sh.title,
       hasPicture:!!(sh.result_file_ids.length || sh.image_file_id || sh.versions.length) }
   })))
 }
@@ -85,9 +98,9 @@ export function lookPreview(entries:Entry[],current:LookTarget,scenes:string[]|n
   const update:Entry[]=[], kept:{entry:Entry;reason:string}[]=[]
   const selected = new Set(scenes)
   for(const e of entries){
-    if (scenes ? !selected.has(sceneId(e.target)) || !e.rows.length : e!==origin) continue
+    if (scenes ? !selected.has(sceneId(e.target)) || (!e.rows.length && !e.replacement) : e!==origin) continue
     const u=e.rows[0]
-    const reason = e.rows.some(v=>v.segment) ? '分段使用' : e.rows.length>1 ? '多条记录' :
+    const reason = e.replacement ? '已人工换人' : e.rows.some(v=>v.segment) ? '分段使用' : e.rows.length>1 ? '多条记录' :
       scenes && u.human ? '人工指定' :
       scenes && (!base || origin.rows.length!==1 || base.segment || u.state_key!==base.state_key || u.version_key!==base.version_key) ? '其他造型或版本' :
       !newImage && u?.state_key===state && (u.version_key||'')===version ? '已在使用' : ''
@@ -95,6 +108,18 @@ export function lookPreview(entries:Entry[],current:LookTarget,scenes:string[]|n
     else update.push(e)
   }
   return {update,kept}
+}
+
+export function replacementConflicts(entries: Entry[], destination: Entry[], source: string) {
+  const byShot = new Map(destination.map(e=>[shotId(e.target),e]))
+  return entries.flatMap(entry=>{
+    const other=byShot.get(shotId(entry.target))
+    const reason = !other || !entry.rows.length ? '原出场已变化' :
+      other.rows.length ? '新人物已出场' :
+      other.replacement && other.replacement!==source ? '新人物已在本镜被替换' :
+      entry.rows[0].replaces_global_key && entry.inherited.length ? '原人物另有出场' : ''
+    return reason ? [{entry,reason}] : []
+  })
 }
 
 // Reuse a fixed image only for the requested age or wardrobe state.
@@ -122,10 +147,12 @@ export function verifyLook(body:DramaBody,op:LookEdit,commit?:string) {
        v.file_refs.length!==1 || v.file_refs[0].file_id!==image.file_id || v.file_refs[0].content_ref.version_id!==image.version_id)
       throw Error('新造型图片回读不一致。')
   }
+  const previous=op.replaces ? new Map(appearances(body,op.replaces).map(e=>[shotId(e.target),e.rows])) : undefined
   const matched=new Map(body.usages.filter(u=>u.global_key===op.material && u.human).map(u=>
     [[u.target.episode_key,u.target.scene_key,u.target.shot_key].join('/'),u]))
   for(const t of op.shots){
     const u=matched.get(shotId(t))
+    if (previous && previous.get(shotId(t))?.length!==0) throw Error('换人后原人物仍在本镜出场。')
     if (!u || u.state_key!==op.state || (u.version_key||'')!==(version||'')) throw Error('本镜造型或版本回读不一致。')
   }
 }

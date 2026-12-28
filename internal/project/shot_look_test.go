@@ -132,3 +132,99 @@ func TestShotLookKeepsCharacterAppearanceCover(t *testing.T) {
 		t.Fatal("ignored explicit global selection")
 	}
 }
+
+func actorForLook(key, name string) contentObject {
+	return contentObject{"key": key, "name": name, "kind": "character", "states": []any{
+		contentObject{"key": "day", "name": "常服", "marks": []any{}, "definition_refs": []any{}},
+		contentObject{"key": "dark", "name": "夜行装", "marks": []any{}, "definition_refs": []any{}},
+	}}
+}
+
+func TestRecastInheritedAndLocalLooks(t *testing.T) {
+	for _, episode := range []string{"E1", "E2"} {
+		t.Run(episode, func(t *testing.T) {
+			f := lookFixture(t)
+			d := objectOf(f.root["ai_short_drama"])
+			d["globals"] = append(listOf(d["globals"]), actorForLook("guest", "旅客"), actorForLook("mate", "水手"))
+			here := lookShot{episode, "S1", "SH003"}
+			other := lookShot{episode, "S1", "SH004"}
+			op := shotLook{Material: "guest", Replaces: "hero", State: "day", Shots: []lookShot{here}}
+			apply := func(edit shotLook) {
+				t.Helper()
+				if err := edit.apply(d, newID()); err != nil {
+					t.Fatal(err)
+				}
+				if err := ValidateDramaContent(publicationJSON(t, f.root), f.source.Manifest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inputs := func(shot lookShot) contentObject {
+				return crewDramaInputs(f.root, CrewAssignment{EpisodeKey: shot.Episode, SceneKey: shot.Scene, TargetKey: shot.Shot})
+			}
+			before := inputs(other)
+			apply(op)
+			row := objectOf(listOf(d["usages"])[2])
+			key := str(row["key"])
+			if row["replaces_global_key"] != "hero" || !contentEqual(before, inputs(other)) || inputs(here)["usage/"+key] == nil || inputs(here)["usage/shared"] != nil || inputs(here)["usage/old"] != nil {
+				t.Fatal("wrong cast or adjacent shot changed")
+			}
+			for _, bad := range []shotLook{
+				op,
+				{Material: "hero", State: "dark", Shots: op.Shots},
+				{Material: "mate", Replaces: "hero", State: "day", Shots: op.Shots},
+				{Material: "guest", Replaces: "guest", State: "day", Shots: op.Shots},
+				{Material: "guest", Replaces: "hall", State: "day", Shots: op.Shots},
+				{Material: "mate", Replaces: "guest", State: "day", Shots: op.Shots, Origin: &here},
+			} {
+				if bad.apply(d, newID()) == nil {
+					t.Fatalf("accepted %#v", bad)
+				}
+			}
+			apply(shotLook{Material: "guest", State: "dark", Shots: op.Shots})
+			if uniqueDramaObject(d["usages"], key)["replaces_global_key"] != "hero" {
+				t.Fatal("look edit lost recast")
+			}
+			apply(shotLook{Material: "mate", State: "dark", Replaces: "guest", Shots: op.Shots})
+			if uniqueDramaObject(d["usages"], key)["replaces_global_key"] != "hero" {
+				t.Fatal("replacement chain")
+			}
+			rows := listOf(d["usages"])
+			d["usages"] = append(rows, contentObject{"key": "bypass", "global_key": "hero", "target": row["target"]})
+			if ValidateDramaContent(publicationJSON(t, f.root), f.source.Manifest) == nil {
+				t.Fatal("reintroduced hidden actor")
+			}
+			d["usages"] = rows
+			apply(shotLook{Material: "hero", State: "dark", Replaces: "mate", Shots: op.Shots})
+			final := uniqueDramaObject(d["usages"], key)
+			if final["replaces_global_key"] != nil || final["global_key"] != "hero" || final["human"] != true || len(listOf(d["usages"])) != 3 {
+				t.Fatal("restore", final)
+			}
+		})
+	}
+}
+
+func TestRecastRangeRejectsConflictsBeforeWriting(t *testing.T) {
+	f := lookFixture(t)
+	d := objectOf(f.root["ai_short_drama"])
+	d["globals"] = append(listOf(d["globals"]), actorForLook("guest", "旅客"))
+	here := lookShot{"E2", "S1", "SH003"}
+	last := lookShot{"E2", "S1", "SH004"}
+	op := shotLook{Material: "guest", Replaces: "hero", State: "day", Origin: &here, Shots: []lookShot{here, last}}
+	rows := listOf(d["usages"])
+	for _, conflict := range []contentObject{
+		{"global_key": "guest", "target": contentObject{"episode_key": "E2", "scene_key": "S1", "shot_key": "SH004"}},
+		{"global_key": "guest", "target": contentObject{"episode_key": "E2"}},
+		{"global_key": "hero", "target": contentObject{"episode_key": "E2", "scene_key": "S1", "shot_key": "SH004"}, "state_key": "day", "human": true},
+		{"global_key": "hero", "target": contentObject{"episode_key": "E2", "scene_key": "S1", "shot_key": "SH004"}, "state_key": "dark"},
+	} {
+		d["usages"] = append(rows, conflict)
+		before := string(publicationJSON(t, d))
+		if !errors.Is(op.apply(d, newID()), ErrConflict) || before != string(publicationJSON(t, d)) {
+			t.Fatal("partial recast")
+		}
+	}
+	d["usages"] = rows
+	if err := op.apply(d, newID()); err != nil || len(listOf(d["usages"])) != 4 {
+		t.Fatal("range recast", err)
+	}
+}

@@ -82,7 +82,7 @@ export interface DramaGlobal {
   asset_id: string | null; asset_version_id: string | null
   definition_refs: DefinitionRef[]; definition_review: DramaReview; input_global_keys: string[]; generation_record_file_ids: string[]
 }
-export interface DramaUsage { human?: true; state_key: string | null; version_key: string | null; segment: DramaSegment | null; setup_key: string | null; camera_key: string | null; key: string; global_key: string; target: { episode_key: string; scene_key?: string; shot_key?: string }; description: string | null }
+export interface DramaUsage { human?: true; replaces_global_key?: string; state_key: string | null; version_key: string | null; segment: DramaSegment | null; setup_key: string | null; camera_key: string | null; key: string; global_key: string; target: { episode_key: string; scene_key?: string; shot_key?: string }; description: string | null }
 export interface DramaDeliverable { versions: DramaVersion[]; selected_version_key: string | null; delivery_record_file_ids: string[]; key: string; title: string; episode_key: string | null; description: string | null; file_ids: string[]; review: DramaReview }
 export interface WorldRegistration {
   commit_id: string; source_project_id: string; source_revision_id: string; file_ids: string[]
@@ -609,8 +609,21 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
       }
       if (u.human !== undefined && (u.human !== true || !target.shot_key || !state_key || segment || setup_key || camera_key ||
           !['character','wardrobe'].includes(global.kind))) invalid()
-      return { ...(u.human === true ? {human:true as const} : {}), state_key, version_key, segment, setup_key, camera_key, key: key(u.key), global_key, target, description: text(u.description) }
+      const old = u.replaces_global_key === undefined ? undefined : key(u.replaces_global_key)
+      if (old && (!u.human || global.kind !== 'character' || old === global_key || globalByKey.get(old)?.kind !== 'character')) invalid()
+      return { ...(old ? {replaces_global_key:old} : {}), ...(u.human === true ? {human:true as const} : {}), state_key, version_key, segment, setup_key, camera_key, key: key(u.key), global_key, target, description: text(u.description) }
     }, 10000))
+    const occupied = new Set<string>(), pinned = new Set<string>()
+    for (const u of usages) {
+      if (!u.target.shot_key) continue
+      for (const material of [u.global_key, u.replaces_global_key]) {
+        if (!material) continue
+        const loc = [u.target.episode_key,u.target.scene_key,u.target.shot_key,material].join('/')
+        if (pinned.has(loc) || (u.human && occupied.has(loc))) invalid()
+        occupied.add(loc)
+        if (u.human) pinned.add(loc)
+      }
+    }
     const deliverables: DramaDeliverable[] = unique(collection(body.deliverables, item => {
       const d = object(item), episode_key = d.episode_key == null ? null : key(d.episode_key), file_ids = references(d.file_ids), review = reviewOf(d.review)
       if ((episode_key && !episodeByKey.has(episode_key)) || (review.state === 'approved' && !file_ids.length)) invalid()

@@ -140,6 +140,8 @@ func TestCrewLookInputsMCP(t *testing.T) {
 	}
 	note, picture := add("costume/day.md"), add("costume/blue.png")
 	d := objectOf(fixture.root["ai_short_drama"])
+	d["globals"] = append(listOf(d["globals"]), actorForLook("boatman", "船工"), actorForLook("passenger", "旅客"))
+	d["usages"] = append(listOf(d["usages"]), contentObject{"key": "aboard", "global_key": "boatman", "state_key": "day", "target": contentObject{"episode_key": "E2"}})
 	coat := uniqueDramaObject(d["globals"], "hero")
 	coat["kind"] = "wardrobe"
 	uniqueDramaObject(coat["states"], "day")["definition_refs"] = []any{contentObject{"file_id": note.ID}}
@@ -287,6 +289,40 @@ func TestCrewLookInputsMCP(t *testing.T) {
 			if row.ProductionRevision != "" || len(row.InputFiles) != 0 {
 				t.Error("stale input still executable")
 			}
+		}
+	}
+
+	// The inherited boatman is replaced only in the tail. Previously valid
+	// range work must stop even though the frame and coat have not changed.
+	nextFirst := send(first.Shot, frame)
+	oldTail := send(last.Shot, frame, picture)
+	choice.ExpectedRevisionID, choice.CommitID = current.RevisionID, newID()
+	choice.Changes.Look = &shotLook{Material: "passenger", Replaces: "boatman", State: "day", Shots: []lookShot{last}}
+	current, err = s.dashboardShotLook(ctx, human, choice)
+	if err != nil {
+		t.Fatal("recast", err)
+	}
+	expectStale(oldTail)
+	fresh.Action, fresh.Event, fresh.Submission = "submit", newID(), &CrewSubmission{Kind: "progress", Note: "原人物"}
+	expectStale(fresh)
+	call(worker, "project.crew_task", nextFirst, &crewReceipt{})
+	recast := send("", frame, picture)
+	call(worker, "project.crew_task", recast, &crewReceipt{})
+	for _, actor := range []Principal{worker, collector} {
+		var opened OpenResult
+		call(actor, "project.open", OpenRequest{ProjectID: pid}, &opened)
+		doc, e := s.readDramaRevision(ctx, actor, opened.Manifest, opened.RevisionID)
+		if e != nil || opened.RevisionID != current.RevisionID {
+			t.Fatal("read recast", e)
+		}
+		inputs := func(shot lookShot) contentObject {
+			return crewDramaInputs(contentObject{"ai_short_drama": doc}, CrewAssignment{EpisodeKey: shot.Episode, SceneKey: shot.Scene, TargetKey: shot.Shot})
+		}
+		key := "usage/look_" + strings.ReplaceAll(choice.CommitID, "-", "") + "_0"
+		tail, head := inputs(last), inputs(first)
+		use := listOf(tail[key])
+		if len(use) != 2 || objectOf(use[1])["key"] != "passenger" || tail["usage/aboard"] != nil || head["usage/aboard"] == nil || head[key] != nil {
+			t.Fatal("incorrect cast after re-read")
 		}
 	}
 }

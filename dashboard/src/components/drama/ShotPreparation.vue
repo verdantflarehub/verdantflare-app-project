@@ -268,6 +268,7 @@ async function copy(){
     await navigator.clipboard.writeText([
       '请核对合拍准备。项目 '+project.value.project_id+' 修订 '+project.value.revision_id+' 范围 '+range.object,
       '按 '+range.order+' 的剧情顺序。共同要求：'+requirement.value,
+      ...(range.rows || []).flatMap(r=>r.look ? [r.shot.key+' 当前出场与造型\n'+r.look] : []),
       '合拍范围 '+JSON.stringify({kind:'crew',stage:'shooting',target_kind:'shot_range',
         episode_key:range.object?.split('/')[1],scene_key:range.object?.split('/')[2],
         target_key:range.rows?.[0].shot.key,shot_keys:range.rows?.map(r=>r.shot.key),human_required:true}),

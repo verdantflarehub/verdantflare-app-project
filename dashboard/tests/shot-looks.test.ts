@@ -1,7 +1,7 @@
 import {materialPreview} from '../src/platform/drama-presentation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lookOriginal, appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
+import { replacementConflicts, lookOriginal, appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
 import { orderedEdit } from '../src/platform/project-edit.ts'
 import type { DramaBody } from '../src/platform/drama-edit.ts'
 
@@ -113,4 +113,41 @@ test('a local costume never replaces the default preview on other shots',()=>{
   assert.equal(materialPreview(g).fileId,'original')
   assert.equal(lookOriginal(g,'work','',()=> 'photo.jpg'),'original')
   assert.equal(lookOriginal(g,'work',g.versions[0].key,()=> 'photo.jpg'),'new')
+})
+
+test('recast is local to this episode and hides inherited cast in links, preview and handoff',()=>{
+  const body=drama()
+  Object.assign(body.globals[0],{name:'船工',states:[{key:'day',name:'常服'}],versions:[]})
+  body.globals.push({...body.globals[0],key:'guest',name:'旅客'})
+  const base=body.usages[1]
+  const replacement={...base,key:'new',human:true as const,global_key:'guest',replaces_global_key:'hero',target:{...base.target,shot_key:'SH003'}}
+  body.usages.push(replacement)
+  const choice=orderedLook({material:'guest',replaces:'hero',state:'day',shots:[pos]})
+  assert.deepEqual(shotUses(body,pos),[replacement])
+  assert.equal(shotUses(body,{...pos,episode:'E1'})[0].global_key,'hero')
+  assert.match(shotLookSummary(body,pos),/旅客/)
+  assert.doesNotMatch(shotLookSummary(body,pos),/船工/)
+  assert.ok(!appearanceUses(body,body.globals[0]).some(u=>u.target.episode_key==='E2'&&u.target.scene_key==='S1'&&u.target.shot_key==='SH003'))
+  assert.equal(appearanceUses(body,body.globals[1]).length,1)
+  const old=appearances(body,'hero'),now=appearances(body,'guest')
+  assert.equal(lookPreview(old,pos,null,'day','').kept[0].reason,'已人工换人')
+  assert.deepEqual(replacementConflicts(now.filter(e=>e.rows.length),old,'guest'),[])
+  verifyLook(body,choice)
+  delete (replacement as {replaces_global_key?:string}).replaces_global_key
+  assert.throws(()=>verifyLook(body,choice))
+})
+
+test('switching people checks the new cast on selected shots even when both use the same state key',()=>{
+  const d=drama()
+  d.globals.push({...d.globals[0],key:'guest'})
+  d.usages.push({...d.usages[1],key:'other',global_key:'guest',target:{episode_key:'E2',scene_key:'S2',shot_key:'SH004'}})
+  const scope=lookPreview(appearances(d,'hero'),pos,['E2/S1','E2/S2'],'day','',true)
+  assert.equal(scope.update.length,5)
+  const conflicts=replacementConflicts(scope.update,appearances(d,'guest'),'hero')
+  assert.deepEqual(conflicts.map(c=>shotId(c.entry.target)),['E2/S2/SH004'])
+  assert.equal(conflicts[0].reason,'新人物已出场')
+  const choice={material:'guest',replaces:'hero',origin:pos,state:'day',shots:[pos]}
+  assert.equal(JSON.stringify(orderedLook(choice)),JSON.stringify(choice))
+  assert.throws(()=>orderedLook({...choice,replaces:'guest'}))
+  assert.throws(()=>orderedLook({...choice,origin:{...pos,scene:''}}))
 })

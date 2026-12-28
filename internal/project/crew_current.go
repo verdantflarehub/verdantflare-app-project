@@ -122,11 +122,15 @@ func crewDramaInputs(root contentObject, a CrewAssignment) contentObject {
 	}
 	var rows []usage
 	most := map[string]int{}
+	hidden := map[string]bool{}
 	for _, item := range listOf(d["usages"]) {
 		u := objectOf(item)
 		loc := lookLocation(u)
 		if loc.episode != a.EpisodeKey || loc.scene != "" && loc.scene != a.SceneKey || loc.shot != "" && loc.shot != a.TargetKey {
 			continue
+		}
+		if old := str(u["replaces_global_key"]); old != "" {
+			hidden[old] = true
 		}
 		if _, exists := refs[loc.material]; !exists {
 			refs[loc.material] = uniqueDramaObject(d["globals"], loc.material)
@@ -146,7 +150,7 @@ func crewDramaInputs(root contentObject, a CrewAssignment) contentObject {
 		rows = append(rows, usage{u, loc.material, level})
 	}
 	for _, r := range rows {
-		if r.level == 0 || r.level == most[r.material] {
+		if !hidden[r.material] && (r.level == 0 || r.level == most[r.material]) {
 			out["usage/"+str(r.row["key"])] = []any{r.row, crewMaterial(objectOf(refs[r.material]), r.row)}
 		}
 	}

@@ -1154,6 +1154,10 @@
             "const": true,
             "description": "用户在拍摄单明确选择的本镜人物或服装状态，不代表审核通过。"
           },
+          "replaces_global_key": {
+            "$ref": "#/$defs/key",
+            "description": "人工换人时仅在本镜屏蔽该人物的集场出场，换回原人时移除。"
+          },
           "target": {
             "$ref": "#/$defs/usageTarget"
           },

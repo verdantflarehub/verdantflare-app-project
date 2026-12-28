@@ -17,7 +17,15 @@ func lookLocation(u contentObject) lookScope {
 func checkLookScopes(usages, globals map[string]contentObject) error {
 	counts := map[lookScope]int{}
 	for _, u := range usages {
-		counts[lookLocation(u)]++
+		loc := lookLocation(u)
+		counts[loc]++
+		if old := str(u["replaces_global_key"]); old != "" {
+			if u["human"] != true || old == loc.material || globals[old]["kind"] != "character" || globals[loc.material]["kind"] != "character" {
+				return contentError("usages/"+str(u["key"]), "expected a manual character replacement")
+			}
+			loc.material = old
+			counts[loc]++
+		}
 	}
 	for _, u := range usages {
 		if u["human"] != true {
@@ -26,7 +34,8 @@ func checkLookScopes(usages, globals map[string]contentObject) error {
 		loc := lookLocation(u)
 		kind := str(globals[loc.material]["kind"])
 		if (kind != "character" && kind != "wardrobe") || loc.scene == "" || loc.shot == "" || str(u["state_key"]) == "" ||
-			u["segment"] != nil || u["setup_key"] != nil || u["camera_key"] != nil || counts[loc] != 1 {
+			u["segment"] != nil || u["setup_key"] != nil || u["camera_key"] != nil || counts[loc] != 1 ||
+			(str(u["replaces_global_key"]) != "" && counts[lookScope{str(u["replaces_global_key"]), loc.episode, loc.scene, loc.shot}] != 1) {
 			return contentError("usages/"+str(u["key"]), "expected one unambiguous shot appearance")
 		}
 	}
@@ -78,6 +87,8 @@ type lookShot struct {
 type shotLook struct {
 	Image    *frameChoice `json:"image,omitempty"`
 	Material string       `json:"material"`
+	Replaces string       `json:"replaces,omitempty"`
+	Origin   *lookShot    `json:"origin,omitempty"`
 	State    string       `json:"state"`
 	Version  string       `json:"version,omitempty"`
 	Shots    []lookShot   `json:"shots"`
@@ -139,57 +150,76 @@ func (edit shotLook) apply(d contentObject, commit string) error {
 		}
 	}
 	uses := listOf(d["usages"])
-	existing := map[lookShot][]int{}
-	for i, row := range uses {
-		scope := lookLocation(objectOf(row))
-		if scope.material == edit.Material {
-			k := lookShot{scope.episode, scope.scene, scope.shot}
-			existing[k] = append(existing[k], i)
-		}
-	}
-	// Keep the original array and objects untouched until all targets have passed.
-	next := append([]any(nil), uses...)
-	resolve := func(shot lookShot) []int {
-		rows := existing[shot]
-		if len(rows) == 0 {
-			rows = existing[lookShot{shot.Episode, shot.Scene, ""}]
-		}
-		if len(rows) == 0 {
-			rows = existing[lookShot{Episode: shot.Episode}]
-		}
-
-		return rows
-	}
-	// Filtering out exceptions may leave just one other shot. Require that
-	// it still matches the originating appearance, even for a single target.
-	bulk := len(edit.Shots) > 1
-	var baseline [2]string
-	if edit.Image != nil {
-		k := strings.Split(edit.Image.Object, "/")
-		if !lookObject(edit.Image.Object) {
+	source := edit.Material
+	if edit.Replaces != "" {
+		if edit.Image != nil || edit.Replaces == edit.Material || g["kind"] != "character" || uniqueDramaObject(d["globals"], edit.Replaces)["kind"] != "character" {
 			return ErrInvalid
 		}
+		source = edit.Replaces
+	}
+	existing := map[lookScope][]int{}
+	hidden := map[lookScope]string{}
+	for i, row := range uses {
+		u := objectOf(row)
+		loc := lookLocation(u)
+		existing[loc] = append(existing[loc], i)
+		if old := str(u["replaces_global_key"]); old != "" {
+			hidden[lookScope{old, loc.episode, loc.scene, loc.shot}] = loc.material
+		}
+	}
+	// Resolve without modifying shared episode or scene appearances.
+	resolve := func(loc lookScope) []int {
+		if hidden[loc] != "" {
+			return nil
+		}
+		if rows := existing[loc]; len(rows) > 0 {
+			return rows
+		}
+		loc.shot = ""
+		if rows := existing[loc]; len(rows) > 0 {
+			return rows
+		}
+		loc.scene = ""
+		return existing[loc]
+	}
+	next := append([]any(nil), uses...)
+	bulk := len(edit.Shots) > 1 || edit.Origin != nil
+	origin := edit.Origin
+	var baseline [2]string
+	if edit.Image != nil {
+		if !lookObject(edit.Image.Object) || origin != nil {
+			return ErrInvalid
+		}
+		k := strings.Split(edit.Image.Object, "/")
 		here := lookShot{k[1], k[2], k[3]}
 		bulk = bulk || edit.Shots[0] != here
-		if bulk {
-			rows := resolve(here)
-			if len(rows) != 1 {
-				return ErrConflict
-			}
-			u := objectOf(uses[rows[0]])
-			if u["segment"] != nil {
-				return ErrConflict
-			}
-			baseline = [2]string{str(u["state_key"]), str(u["version_key"])}
+		origin = &here
+	}
+	if bulk && origin != nil {
+		if !available[*origin] {
+			return ErrInvalid
 		}
+		rows := resolve(lookScope{source, origin.Episode, origin.Scene, origin.Shot})
+		if len(rows) != 1 {
+			return ErrConflict
+		}
+		u := objectOf(uses[rows[0]])
+		if u["segment"] != nil {
+			return ErrConflict
+		}
+		baseline = [2]string{str(u["state_key"]), str(u["version_key"])}
 	}
 	for i, shot := range edit.Shots {
 		if !available[shot] {
 			return ErrInvalid
 		}
 		delete(available, shot)
-		exact := existing[shot]
-		rows := resolve(shot)
+		loc := lookScope{source, shot.Episode, shot.Scene, shot.Shot}
+		if hidden[loc] != "" {
+			return ErrConflict
+		}
+		exact := existing[loc]
+		rows := resolve(loc)
 		if len(rows) > 1 {
 			return ErrConflict
 		}
@@ -197,12 +227,25 @@ func (edit shotLook) apply(d contentObject, commit string) error {
 		if len(rows) == 1 {
 			prior = objectOf(uses[rows[0]])
 		}
+		original := str(prior["replaces_global_key"])
+		if edit.Replaces != "" {
+			target := lookScope{edit.Material, shot.Episode, shot.Scene, shot.Shot}
+			if prior == nil || len(resolve(target)) != 0 || (hidden[target] != "" && hidden[target] != source) {
+				return ErrConflict
+			}
+			if original == "" {
+				original = source
+			} else if len(resolve(lookScope{source, shot.Episode, shot.Scene, ""})) > 0 {
+				// A new scene appearance for the stand-in would resurface.
+				return ErrConflict
+			}
+		}
 		if prior["segment"] != nil || prior["setup_key"] != nil || prior["camera_key"] != nil {
 			return ErrConflict
 		}
 		if bulk {
 			old := [2]string{str(prior["state_key"]), str(prior["version_key"])}
-			if prior == nil || prior["human"] == true || ((i > 0 || edit.Image != nil) && old != baseline) {
+			if prior == nil || prior["human"] == true || ((i > 0 || origin != nil) && old != baseline) {
 				return ErrConflict
 			}
 			baseline = old
@@ -211,9 +254,12 @@ func (edit shotLook) apply(d contentObject, commit string) error {
 		if edit.Version != "" {
 			row["version_key"] = edit.Version
 		}
+		if original != "" && original != edit.Material {
+			row["replaces_global_key"] = original
+		}
 		if len(exact) == 1 {
 			row["key"] = prior["key"]
-			if v, ok := prior["description"]; ok {
+			if v, ok := prior["description"]; ok && edit.Replaces == "" {
 				row["description"] = v
 			}
 			next[exact[0]] = row

@@ -13,6 +13,7 @@ import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, ty
 import { dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotOrder from '../ShotOrder.vue'
 import ShotLook from './ShotLook.vue'
+import { duplicateNames } from '../../platform/shot-looks'
 import DramaProse from './DramaProse.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 
@@ -72,11 +73,28 @@ const board = computed(() => props.q('view') === 'boards')
 const work = computed(() => board.value ? workbench(project.value) : {})
 const notes = computed(() => new Map(scopedScenes.value.flatMap(s => s.shots.map(sh =>
   [sh, work.value[['shot', episode.value?.key, s.key, sh.key].join('/')]] as const))))
+// Index once per episode. Keep the original board text separate from the live cast.
+const recasts = computed(()=>{
+  const labels=new Map<DramaShot,string>()
+  if(!episode.value)return labels
+  const byKey=new Map(episode.value.scenes.flatMap(s=>s.shots.map(sh=>[s.key+'/'+sh.key,sh] as const)))
+  const cast=new Map(drama.value.globals.filter(g=>g.kind==='character').map(g=>[g.key,g]))
+  const duplicates=duplicateNames(cast.values())
+  for(const u of drama.value.usages || []){
+    if(!u.replaces_global_key || u.target.episode_key!==episode.value.key)continue
+    const shot=byKey.get(u.target.scene_key+'/'+u.target.shot_key), g=cast.get(u.global_key)
+    if(!shot || !g)continue
+    const name=duplicates.has(g.name)?g.name+'（'+g.key+'）':g.name
+    const state=g.states.find(s=>s.key===u.state_key)?.name
+    labels.set(shot,[labels.get(shot),[name,state].filter(Boolean).join(' · ')].filter(Boolean).join('、'))
+  }
+  return labels
+})
 function shotMatches(sh: DramaShot) {
   const preview = previewOf(sh)
   const status = props.q('status') || 'all'
   const row = board.value ? notes.value.get(sh) : undefined
-  const textMatch = matches(`${row?.board?.value || ''} ${row?.camera?.value || ''} ${sh.key} ${sh.title} ${human(sh.overview)} ${shotSummary(sh.overview, drama.value)}`)
+  const textMatch = matches(`${recasts.value.get(sh) || ''} ${row?.board?.value || ''} ${row?.camera?.value || ''} ${sh.key} ${sh.title} ${human(sh.overview)} ${shotSummary(sh.overview, drama.value)}`)
   if (!textMatch) return false
   if (['boards','quality'].includes(props.q('view'))) {
     if(status==='ready')return preview.tier==='ready'
@@ -376,7 +394,8 @@ function onGridKeydown(e: KeyboardEvent) {
                 <h3>{{ sh.title }}</h3>
                 <span v-if="sh.segments.length" class="shot-segment-count tabular-nums">{{ sh.segments.length }} 个分镜</span>
               </div>
-              <p class="shot-summary"><template v-if="board && notes.get(sh)?.camera?.value">{{ notes.get(sh)?.camera?.value }} · </template>{{ (board ? notes.get(sh)?.board?.value : undefined) ?? shotSummary(sh.overview, drama) }}</p>
+              <p v-if="recasts.has(sh)" class="cast-change">现用 {{recasts.get(sh)}}{{previewOf(sh).tier==='missing'?'':' · 请核对画面'}}</p>
+              <p class="shot-summary"><template v-if="recasts.has(sh)">{{board && notes.get(sh)?.board?.value?'动作':'原稿'}} · </template><template v-if="board && notes.get(sh)?.camera?.value">{{ notes.get(sh)?.camera?.value }} · </template>{{ (board ? notes.get(sh)?.board?.value : undefined) ?? shotSummary(sh.overview, drama) }}</p>
             </RouterLink>
           </article>
         </div>
@@ -798,6 +817,7 @@ function onGridKeydown(e: KeyboardEvent) {
   color: var(--muted);
 }
 
+.cast-change { margin:0; color:var(--accent); font-size:13px; overflow-wrap:anywhere }
 .shot-summary {
   margin: 0;
   font-size: 12.5px;
