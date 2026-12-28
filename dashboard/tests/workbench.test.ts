@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   generationPrompt,
   inputVersions,
+  previewInputsFor,
+  previewSelectable,
   replaceSelection,
   shotContext,
   orderWorkbench,
@@ -451,6 +453,70 @@ test('the workbench resumes the selected formal shot without opening a different
   await view.click('object-shot/ep2/s1/SH004')
   assert.ok(view.html().includes('/production/shots/ep2/s1/SH004'), view.html().slice(-860))
   assert.doesNotMatch(view.html(), /生成视频|生成模型/)
+})
+
+test('a saved choice keeps siblings selectable only on the same verified receipt and unchanged picture', async (t) => {
+  const prev = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prev })
+  const files = ['one.png', 'two.png'].map((name, i) => ({
+    file_id: id(i + 4), path: 'workbench/candidate/' + name, content_ref: { version_id: id(i + 6) },
+  }))
+  const field = (value, n) => ({ value, version: id(n), human: true })
+  const row: any = { prompt: field('灯下', 8), composition: field('近景', 9) }
+  const versions = inputVersions('image', row)
+  const outputs = files.map(f => ({ artifactId: 'vfa1_' + f.content_ref.version_id, sha256: 'a'.repeat(64) }))
+  const result = { taskId: 'imgtask-1234567890123456', revision: id(3), versions, status: 'completed', intentId: id(13), model: 'test', outputs }
+  row.generation = { ...field(JSON.stringify(result), 10), candidate_inputs: { [id(6)]: versions, [id(7)]: versions },
+    verified_outputs: [id(6), id(7)] }
+  row.selected = { ...field(id(4), 11), file_version: id(6) }
+  row.candidate = { ...field(id(5), 12), file_version: id(7) }
+  const board = { main: row, 'draft/another': {} }
+  const project: any = { project_id: id(1), revision_id: id(2), head_revision_id: id(2), can_write: true,
+    manifest: { category: 'image', domain_documents: [], files, extensions: { 'studio.workbench': board } } }
+  const ui = renderer({ capability: async () => [] })
+  async function check(stale) {
+    const view = await ui.mount('components/ProjectWorkbench.vue',
+      { reader: { project }, page: 'desk', focus: 'main', link: () => '/projects' }, '/projects', { routerView: true })
+    try {
+      await view.fill('preview-version', id(5))
+      const html = view.html()
+      assert.match(html, /已选用 · workbench\/candidate\/one.png/)
+      assert.match(html, /查看候选 2/)
+      assert.equal(html.includes('选用当前版本'), !stale)
+      assert.equal(html.includes('此版本仅供对照'), stale)
+      assert.equal(html.includes('当前稿与生成时不同'), stale)
+    } finally { view.unmount() }
+  }
+  await check(false)
+  row.composition = field('全景', 14)
+  await check(true)
+  row.composition = field('近景', 9)
+  assert.equal(previewSelectable(project, board, 'draft/another', id(5)), false)
+  for (const ids of [undefined, [id(6)], [id(7)]]) {
+    row.generation.verified_outputs = ids
+    assert.equal(previewSelectable(project, board, 'main', id(5)), false)
+  }
+  row.generation.verified_outputs = [id(6), id(7)]
+  row.selected = field('', 15)
+  assert.equal(previewSelectable(project, board, 'main', id(5)), false)
+})
+
+test('switching between sibling previews still checks the lyrics and the fixed MV mix', () => {
+  for (const category of ['music', 'creative_video']) {
+    const source = { revision_id: id(4) }
+    const project: any = { manifest: { category, extensions: { 'studio.source_work': source },
+      files: [6, 7].map(n => ({ file_id: id(n), content_ref: { version_id: id(n+2) } })) } }
+    const row: any = { prompt: { version: id(1) }, lyrics: { version: id(2) } }
+    const inputs = previewInputsFor(project, row)
+    row.generation = { human: true, verified_outputs: [id(8), id(9)], candidate_inputs: { [id(8)]: inputs, [id(9)]: inputs } }
+    row.selected = { value: id(6), version: id(10), human: true, file_version: id(8) }
+    const allowed = () => previewSelectable(project, { main: row }, 'main', id(7))
+    assert.ok(allowed())
+    if (category === 'music') row.lyrics.version = id(11)
+    else source.revision_id = id(11)
+    assert.equal(allowed(), false)
+  }
 })
 
 test('SH003 keeps the current take but cannot adopt or directly select an obsolete preview', async (t) => {

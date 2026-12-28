@@ -125,6 +125,8 @@ type workSuggestion struct {
 type workField struct {
 	// Only populated on generation by the server when a result is archived.
 	CandidateInputs map[string]string `json:"candidate_inputs,omitempty"`
+	// Unlike CandidateInputs, these verified originals belong only to the current receipt.
+	VerifiedOutputs []string `json:"verified_outputs,omitempty"`
 	workValue
 	Version     string           `json:"version"`
 	Human       bool             `json:"human"`
@@ -434,9 +436,34 @@ func previewSelectable(m Manifest, w workbench, object string, choice workField)
 	if version == "" {
 		return choice.Value == ""
 	}
-	if inputs, ok := w[object]["generation"].CandidateInputs[version]; ok {
+	row := w[object]
+	generation := row["generation"]
+	if inputs, ok := generation.CandidateInputs[version]; ok {
 		// The first switch pins every legacy stamp to the original mix.
-		return inputs != "" && (inputs == previewInputsFor(m, w[object]) || inputs == generationInputs(m.Category, w[object]))
+		current := previewInputsFor(m, row)
+		if inputs == "" {
+			return false
+		}
+		if inputs == current || inputs == generationInputs(m.Category, row) {
+			return true
+		}
+		// A manual pick changes the selected stamp. Only siblings verified against
+		// this receipt can reuse the original stamp, never a new task or a clear.
+		selected := row["selected"]
+		if dramaImage(object) || !generation.Human || !selected.Human || selected.FileVersion == "" ||
+			!slices.Contains(generation.VerifiedOutputs, version) || !slices.Contains(generation.VerifiedOutputs, selected.FileVersion) ||
+			generation.CandidateInputs[selected.FileVersion] != inputs {
+			return false
+		}
+		if pinned, err := pinnedValue(m, "selected", selected.Value); err != nil || pinned != selected.workValue {
+			return false
+		}
+		original := strings.Split(inputs, "|")
+		if len(original) < 3 {
+			return false
+		}
+		original[2] = selected.Version
+		return strings.Join(original, "|") == current
 	}
 	for _, row := range w {
 		if _, ok := row["generation"].CandidateInputs[version]; ok {
@@ -549,6 +576,9 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 				return preparePlan{}, ErrConflict
 			}
 			field.CandidateInputs[v.VersionID] = inputs
+			if !dramaImage(op.Object) && !slices.Contains(field.VerifiedOutputs, v.VersionID) {
+				field.VerifiedOutputs = append(field.VerifiedOutputs, v.VersionID)
+			}
 			w[op.Object]["generation"] = field
 			m.Extensions[workbenchKey], err = json.Marshal(w)
 			if err != nil {
@@ -643,6 +673,9 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 			field := w[op.Object][op.Field]
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
+			}
+			if op.Field == "generation" && field.Value != w[op.Object][op.Field].Value {
+				field.VerifiedOutputs = nil
 			}
 			if op.Field == "first" && op.Action != "keep" {
 				if scope := firstShotScope(m.Category, op.Object); scope != "" {

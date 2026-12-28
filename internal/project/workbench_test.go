@@ -365,6 +365,43 @@ func TestWorkbenchPreviewSelectionFollowsOriginalShotInputs(t *testing.T) {
 	}
 }
 
+func TestPreviewSwitchRequiresVerifiedSiblings(t *testing.T) {
+	a, b := newID(), newID()
+	files := []File{{ID: newID(), Content: ContentRef{newID(), newID(), a}}, {ID: newID(), Content: ContentRef{newID(), newID(), b}}}
+	m := Manifest{Category: "image", Files: files}
+	row := map[string]workField{"prompt": {Version: newID()}, "reference": {Version: newID()}}
+	board := workbench{"main": row}
+	stamp := previewInputsFor(m, row)
+	selected := workField{Version: newID(), Human: true, workValue: workValue{Value: files[0].ID, FileVersion: a}}
+	row["selected"] = selected
+	g := workField{Human: true, Version: newID(), CandidateInputs: map[string]string{a: stamp, b: stamp}, VerifiedOutputs: []string{a, b}}
+	choice := workField{workValue: workValue{Value: files[1].ID, FileVersion: b}}
+	check := func(want bool) {
+		t.Helper()
+		row["generation"] = g
+		if previewSelectable(m, board, "main", choice) != want {
+			t.Fatalf("selectable should be %t", want)
+		}
+	}
+	check(true)
+	for _, ids := range [][]string{nil, {a}, {b}} {
+		g.VerifiedOutputs = ids
+		check(false)
+	}
+	g.VerifiedOutputs = []string{a, b}
+	g.CandidateInputs[a] = "other"
+	check(false)
+	g.CandidateInputs[a] = stamp
+	row["selected"] = workField{Human: true, Version: newID()}
+	check(false)
+	row["selected"] = selected
+	files[0].Content.VersionID = newID()
+	check(false)
+	files[0].Content.VersionID = a
+	row["reference"] = workField{Version: newID()}
+	check(false)
+}
+
 func TestPreviewReceiptReadsFixedInputs(t *testing.T) {
 	parent, rev, version := newID(), newID(), newID()
 	media := "vfa1_" + newID()

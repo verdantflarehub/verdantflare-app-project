@@ -45,6 +45,7 @@ export type WorkField = {
   file_version?: string
   suggestions?: Proposal[]
   candidate_inputs?: Record<string, string>
+  verified_outputs?: string[]
 }
 export type Workbench = Record<string, Record<string, WorkField>>
 
@@ -315,6 +316,21 @@ export function previewInputsFor(project: ProjectOpen, fields: Record<string, Wo
   const source = extensions?.['studio.source_work'] as { revision_id?: string } | undefined
   return inputVersions(category, fields) + (category === 'creative_video' && source?.revision_id ? '|' + source.revision_id : '')
 }
+// Only the chosen file may have changed since this receipt. The server
+// verifies each output on archive and clears this list on a new receipt.
+export function samePreviewBatch(project: ProjectOpen, row: Record<string, WorkField>, inputs: string, target?: string) {
+  const { generation, selected } = row
+  const chosen = selected?.file_version
+  const verified = generation?.verified_outputs
+  if (!generation?.human || !selected?.human || !chosen || !verified?.includes(chosen) ||
+      (target !== undefined && !verified.includes(target)) || generation.candidate_inputs?.[chosen] !== inputs)
+    return false
+  if (!project.manifest.files.some(f => f.file_id === selected.value && f.content_ref.version_id === chosen))
+    return false
+  const original = inputs.split('|')
+  original[2] = selected.version
+  return original.join('|') === previewInputsFor(project, row)
+}
 export function previewSelectable(project: ProjectOpen, board: Workbench, object: string, fileID: string) {
   if (!fileID) return true
   const file = project.manifest.files.find((f) => f.file_id === fileID)
@@ -322,7 +338,9 @@ export function previewSelectable(project: ProjectOpen, board: Workbench, object
   const row = board[object], version = file.content_ref.version_id
   const inputs = row?.generation?.candidate_inputs?.[version]
   // The server stamps legacy candidates with the old mix on the first switch.
-  if (inputs !== undefined) return inputs === previewInputsFor(project, row) || inputs === inputVersions(project.manifest.category, row)
+  if (inputs !== undefined)
+    return inputs === previewInputsFor(project, row) || inputs === inputVersions(project.manifest.category, row) ||
+      (!/^(frame|look)\//.test(object) && samePreviewBatch(project, row, inputs, version))
   if (Object.values(board).some((r) => r.generation?.candidate_inputs?.[version] !== undefined)) return false
   return !/^workbench\/(candidate|selected)\//.test(file.path)
 }

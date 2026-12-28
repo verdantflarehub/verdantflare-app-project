@@ -89,9 +89,15 @@ func checkWorkbenchMedia(t *testing.T, order string) {
 		v.Source.RunID = order
 		content.versions[ref] = v
 	}
+	second := v
+	second.ContentRef = ContentRef{newID(), newID(), newID()}
+	second.SHA256 = strings.Repeat("b", 64)
+	secondMedia := "vfa1_" + second.VersionID
+	content.versions[second.ContentRef] = second
+	task := op[0].TaskID
 	receipt, _ := json.Marshal(map[string]any{
 		"orderId": order, "revision": basis.RevisionID, "versions": generationInputs("image", b["main"]),
-		"status": "completed", "taskId": op[0].TaskID, "outputs": []map[string]string{{"artifactId": media, "sha256": v.SHA256}},
+		"status": "completed", "taskId": op[0].TaskID, "outputs": []map[string]string{{"artifactId": media, "sha256": v.SHA256}, {"artifactId": secondMedia, "sha256": second.SHA256}},
 	})
 	recorded := edit(basis, "main", "generation", string(receipt), "")
 	otherObject := edit(recorded, "draft/another", "prompt", "其他画面", "")
@@ -128,13 +134,62 @@ func checkWorkbenchMedia(t *testing.T, order string) {
 	if len(adopted.Manifest.Files) != 3 || len(adopted.Manifest.RunRefs) != 1 || w["main"]["selected"].FileVersion != ref.VersionID {
 		t.Fatal("lost task or selected file")
 	}
-	revised := edit(adopted, "main", "prompt", "修改构图", b["main"]["prompt"].Version)
+	// Looking at the sibling archives it without replacing the human choice.
+	op[0] = WorkbenchChange{Object: "main", Field: "candidate", Action: "attach", Base: candidate.Version, Value: &secondMedia, SHA256: second.SHA256, TaskID: task}
+	r.ExpectedRevisionID, r.CommitID = adopted.RevisionID, newID()
+	both, err := restart().DashboardEdit(ctx, p, r)
+	if err != nil {
+		t.Fatal("second archive", err)
+	}
+	current, _ := readWorkbench(both.Manifest)
+	otherCandidate := current["main"]["candidate"]
+	if otherCandidate.FileVersion != second.VersionID || current["main"]["selected"].FileVersion != ref.VersionID {
+		t.Fatal("view changed selection")
+	}
+	op[0] = WorkbenchChange{Object: "main", Field: "selected", Action: "edit", Base: w["main"]["selected"].Version, Value: &otherCandidate.Value}
+	r.ExpectedRevisionID, r.CommitID = both.RevisionID, newID()
+	p.RequestID = newID()
+	if status, e := wire.call(p, "project.commit", r, true, nil); status != 403 || e != nil {
+		t.Fatal("machine selected sibling", status, e)
+	}
+	r.CommitID = newID()
+	switched, err := restart().DashboardEdit(ctx, p, r)
+	if err != nil {
+		t.Fatal("switch to second", err)
+	}
+	reopen := func(rev, want string) map[string]workField {
+		t.Helper()
+		var opened OpenResult
+		p.RequestID = newID()
+		if status, e := wire.call(p, "project.open", OpenRequest{ProjectID: project.ProjectID, RevisionID: rev}, true, &opened); status != 200 || e != nil {
+			t.Fatal("reopen", status, e)
+		}
+		data, e := readWorkbench(opened.Manifest)
+		row := data["main"]
+		if e != nil || row["selected"].FileVersion != want || len(row["generation"].CandidateInputs) != 2 || len(opened.Manifest.Files) != 4 || len(opened.Manifest.RunRefs) != 1 {
+			t.Fatal("lost selection or originals", e)
+		}
+		return row
+	}
+	after := reopen("", second.VersionID)
+	reopen(both.RevisionID, ref.VersionID)
+	restored := edit(switched, "main", "selected", candidate.Value, after["selected"].Version)
+	reopen("", ref.VersionID)
+	w, _ = readWorkbench(restored.Manifest)
+	revised := edit(restored, "main", "prompt", "修改构图", b["main"]["prompt"].Version)
 	op[0].Base = w["main"]["selected"].Version
 	r.ExpectedRevisionID = revised.RevisionID
 	r.CommitID = newID()
 	if _, e := s.DashboardEdit(ctx, p, r); !errors.Is(e, ErrConflict) {
 		t.Fatal("obsolete result selected", e)
 	}
+	// A new receipt cannot claim the same two versions merely by listing them.
+	replacement := strings.Replace(string(receipt), task, "imgtask-0000000000000000", 1)
+	next := edit(revised, "main", "generation", replacement, w["main"]["generation"].Version)
+	if len(reopen(next.RevisionID, ref.VersionID)["generation"].VerifiedOutputs) != 0 {
+		t.Fatal("inherited verification from previous receipt")
+	}
+
 }
 
 func TestWorkbenchScriptPreviewMCP(t *testing.T) {

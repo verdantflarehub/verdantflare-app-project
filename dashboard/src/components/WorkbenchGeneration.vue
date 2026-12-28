@@ -4,7 +4,7 @@ import { useHost } from '../platform/host'
 import { commitID } from '../platform/asset-import'
 import type { Json } from '../platform/types'
 import type { ProjectOpen } from '../platform/project-content'
-import { creationAccessHint, previewInputsFor, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
+import { creationAccessHint, previewInputsFor, samePreviewBatch, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
 
 type Model = {
   promptLimit?: number
@@ -103,7 +103,6 @@ onBeforeUnmount(() => {
 const category = computed(() => props.project.manifest.category)
 const prompt = computed(() => generationPrompt(category.value, (k) => props.fields[k]?.value || ''))
 const versions = computed(() => previewInputsFor(props.project, props.fields))
-const stale = computed(() => result.value && result.value.versions !== versions.value)
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const invalid = computed(() => {
   if (selecting.value) {
@@ -170,6 +169,8 @@ const ready = computed(
 // supersede that exact receipt, never a later task written by another editor.
 let baseVersion: string | undefined
 const recorded = computed(() => !!result.value && props.fields.generation?.value === JSON.stringify(result.value))
+const stale = computed(() => result.value && result.value.versions !== versions.value &&
+  !(recorded.value && samePreviewBatch(props.project, props.fields, result.value.versions)))
 function finished(r: Receipt) {
   return ['busy', 'failed', 'canceled', 'cancelled'].includes(r.status) ||
     (['completed', 'succeeded'].includes(r.status) && !!r.outputs?.length)
