@@ -10,6 +10,7 @@ test('scroll sentinel appends a directory batch, stops outside view, and resets 
  const code=ts.transpileModule(compileScript(descriptor,{id:'pagination'}).content,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText
  const nearEnd=ref(false),module={exports:{} as any}
  const dependencies:Record<string,any>={vue:require('vue'),'../../platform/visible':{useVisible:()=>nearEnd},'vue-router':{useRoute:()=>({query:{}}),useRouter:()=>({push(){}})},'../../platform/project-reader':{ProjectReader:class{}},'./DramaProse.vue':{},'./DramaDocument.vue':{},'./DramaFile.vue':{}}
+ dependencies['../../platform/drama-presentation']=await import('../src/platform/drama-presentation.ts')
  new Function('require','module','exports',code)((name:string)=>{assert(name in dependencies,name);return dependencies[name]},module,module.exports)
  const previous=Object.getOwnPropertyDescriptor(globalThis,'window')
  Object.defineProperty(globalThis,'window',{configurable:true,value:{innerHeight:800}})

@@ -51,3 +51,17 @@ test('small material versions retain all previews without a load-more control', 
   assert.equal((html.match(/class="drama-file tile"/g) || []).length, 4)
   assert.doesNotMatch(html, /加载更多文件|file-pagination/)
 })
+
+test('a storyboard detail opens the main image first and still lists its other files', async () => {
+  const {reader,versions} = fixture([3])
+  const v=versions[0]
+  v.purpose='storyboard'
+  v.file_refs[0].purpose='portrait'
+  v.file_refs[2].purpose='storyboard'
+  const before=JSON.stringify(versions)
+  const html=await render.render('components/drama/DramaVersions.vue',{reader,versions},'/projects?version=v1')
+  const captions=[...html.matchAll(/class="tile-caption"[^>]*>([^<]*)</g)].map(m=>m[1])
+  assert.equal(captions.length,3)
+  assert.equal(captions[0],id(1002)+'.png')
+  assert.equal(JSON.stringify(versions),before)
+})

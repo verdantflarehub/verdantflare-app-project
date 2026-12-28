@@ -1,4 +1,5 @@
 import type { ProjectContent, ProjectOpen } from './project-content.ts'
+import { shotDisplayFiles } from './drama-presentation.ts'
 import { framePin, shotAt } from './shot-work.ts'
 import { mediaKind, type WorkObject, type Workbench } from './workbench.ts'
 
@@ -20,7 +21,7 @@ export function shotPreviewOptions(
   for (const v of shot.versions || []) {
     const selected = !!shot.selected_versions?.some(s => s.version_key === v.key &&
       s.purpose === v.purpose && (s.segment_key ?? null) === (v.segment_key ?? null))
-    for (const r of v.file_refs) {
+    for (const r of shotDisplayFiles(v)) {
       const file = files.get(r.file_id), fixed = r.content_ref
       if (!file || !fixed?.version_id || file.content_ref.version_id !== fixed.version_id ||
           file.content_ref.artifact_id !== fixed.artifact_id || file.content_ref.store_id !== fixed.store_id ||

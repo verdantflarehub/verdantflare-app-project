@@ -374,3 +374,37 @@ test('verified take progress follows the player and ignores late responses and s
    assert.deepEqual(offsets,[0,6])
  } finally {panel.unmount()}
 })
+
+test('a shot opens its main output before previews and references without losing attachments', async () => {
+  const {shotPreview, stagePreview} = await import('../src/platform/drama-presentation.ts')
+  const current = {key:'shot/e1/room/door',position:{episode:'e1',scene:'room',shot:'door'}}
+  for (const [purpose, main] of [['storyboard','storyboard'],['keyframe','image'],['shot_video','video']]) {
+    const outputs = files.map((f,i) => ({...f, path:i===2 && main==='video' ? 'take.mp4' : f.path}))
+    const refs = outputs.map(({file_id,content_ref},i) => ({file_id,content_ref,purpose:['portrait','preview',main][i]}))
+    const version = {...versions[0],purpose,file_refs:refs}
+    const item = {...shot,versions:[version],image_file_id:null,reference_file_ids:[],selected_versions:[{purpose,version_key:version.key}]}
+    const owner = {...project,manifest:{...project.manifest,category:'ai_short_drama',files:outputs}}
+    const content = {ai_short_drama:{episodes:[{key:'e1',scenes:[{key:'room',shots:[item]}]}]}}
+    const path = (key:string) => outputs.find(f=>f.file_id===key)?.path
+    const check = (expected:string) => {
+      const before=JSON.stringify(item)
+      const options=[...shotPreviewOptions(owner,content,current,{})!.values()]
+      assert.equal(options[0].file,expected)
+      assert.equal(options.length,refs.length)
+      assert.equal(shotPreview(item,path).fileId,expected)
+      assert.equal(stagePreview(item,main==='video'?'quality':'boards',path).fileId,expected)
+      assert.equal(JSON.stringify(item),before)
+    }
+    check(id(5))
+    refs[0].purpose = purpose==='storyboard' ? 'image' : purpose==='shot_video' ? 'shot_video' : 'portrait'
+    check(id(5))
+    refs[0].purpose='portrait'
+    refs.reverse()
+    check(id(5))
+    if(main!=='video') {
+      refs.shift()
+      refs.reverse()
+      check(id(4))
+    }
+  }
+})

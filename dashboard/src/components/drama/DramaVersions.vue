@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useVisible } from '../../platform/visible'
+import { shotDisplayFiles } from '../../platform/drama-presentation'
 import { useRoute, useRouter } from 'vue-router'
 import { ProjectReader, type DramaVersion, type DramaSelection } from '../../platform/project-reader'
 import DramaProse from './DramaProse.vue'
@@ -31,7 +32,7 @@ const sentinel = ref<HTMLElement | null>(null), nearEnd = useVisible(sentinel, '
 watch([() => props.reader, version], () => { visibleCount.value = fileBatchSize })
 // The main review player already displays this file. Keep supporting
 // files and the full history, without a second player or take selector.
-const files = computed(() => version.value?.file_refs.filter(f=>f.file_id !== props.playingFile) || [])
+const files = computed(() => version.value ? shotDisplayFiles(version.value).filter(f=>f.file_id !== props.playingFile) : [])
 const visibleFiles = computed(() => files.value.slice(0, visibleCount.value))
 const galleryItems = computed(() => files.value.map(f => ({ fileId: f.file_id, label: `${version.value!.label} · ${purposeName[f.purpose] || '成果文件'}` })) || [])
 watch([nearEnd, visibleCount], async () => {

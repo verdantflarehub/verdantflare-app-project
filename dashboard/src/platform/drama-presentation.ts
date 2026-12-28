@@ -31,6 +31,21 @@ function resolveVisualKind(fileId: string, purpose?: string | null, filePath?: (
   return fallback || null
 }
 
+// Attachment order is not a creative decision. Keep the source list intact
+// and preserve authored order among files with the same role.
+export function shotDisplayFiles(version: DramaVersion) {
+  const { purpose, file_refs: files } = version
+  if (!files || files.length < 2) return files || []
+  const still = purpose === 'storyboard' || purpose === 'keyframe'
+  if (!still && purpose !== 'shot_video' && purpose !== 'segment_video') return files
+  function rank(role: string) {
+    if (role === (still ? purpose : 'video')) return 0
+    if (role === (still ? 'image' : purpose)) return 1
+    return role === 'preview' ? 2 : 3
+  }
+  return files.slice().sort((a,b) => rank(a.purpose) - rank(b.purpose))
+}
+
 /** 4-tier visual resolution for the storyboard wall:
  * 1. Selected or latest visual version (video/image)
  * 2. Direct shot result_file_ids or image_file_id
@@ -41,7 +56,7 @@ export function shotPreview(shot: DramaShot, filePath?: (fileId: string) => stri
   const versions = shot.versions || []
   const selections = shot.selected_versions || []
   const versionVisual = (v: DramaVersion) => {
-    for (const ref of v.file_refs || []) {
+    for (const ref of shotDisplayFiles(v)) {
       const kind = resolveVisualKind(ref.file_id, ref.purpose || v.purpose, filePath)
       if (kind) return { fileId: ref.file_id, kind }
     }
@@ -216,7 +231,7 @@ export function stagePreview(shot:DramaShot, stage:string, path:(file:string)=>s
   const candidates = boards ? boardCandidates(versions) : versions.slice().reverse()
   if (boards) selected.sort((a,b)=>Number(b.purpose==='storyboard')-Number(a.purpose==='storyboard'))
   for (const version of [...selected,...candidates]) {
-    const ref=version.file_refs.find(f=>path(f.file_id) && (boards || f.purpose==='video') &&
+    const ref=shotDisplayFiles(version).find(f=>path(f.file_id) && (boards || f.purpose==='video') &&
       resolveVisualKind(f.file_id,f.purpose,path)===(boards?'image':'video'))
     if (ref) return {tier:'ready',kind:boards?'image':'video',fileId:ref.file_id,version,
       selected:selected.includes(version),badge:boards?(selected.includes(version)?'已选用':versions.length>1?'候选 · '+versions.length+' 版':version.purpose==='storyboard'?'分镜图':'关键帧'):

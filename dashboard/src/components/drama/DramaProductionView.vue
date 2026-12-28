@@ -684,6 +684,7 @@ function onGridKeydown(e: KeyboardEvent) {
 .storyboard.one-result .shot-stage {max-height:55vh}
 .pick-shot {width:100%;font:inherit;text-align:left;cursor:pointer;background:transparent;color:inherit;border:0}
 .pick-shot[aria-pressed=true] {color:var(--accent)}
+.pick-shot:disabled[aria-pressed=true] {opacity:1;cursor:default}
 .board-notes select {max-width:100%;padding:6px;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:6px}
 .shot-card.picked {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .board-notes {position:sticky;top:12px;max-height:calc(100vh - 36px);overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;
