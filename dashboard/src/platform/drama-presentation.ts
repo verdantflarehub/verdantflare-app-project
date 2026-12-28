@@ -1,3 +1,4 @@
+import {isShotLook,appearance} from './shot-looks.ts'
 import type { DramaGlobal, DramaScene, DramaShot, DramaVersion, ProjectContent } from './project-content'
 
 export interface ShotPreview {
@@ -130,8 +131,10 @@ export function materialPreview(material: DramaGlobal, path?: (id: string) => st
   const picture = (id: string) => !path || resolveVisualKind(id, null, path) === 'image'
   const image = (v: DramaVersion) => v.file_refs.find(f => ['image', 'preview', 'portrait'].includes(f.purpose) && picture(f.file_id))
   const selected = material.versions.find(v => material.selected_versions.some(s => s.version_key === v.key) && image(v))
-  const version = selected || [...material.versions].reverse().find(v => image(v))
-  return { version, fileId: version ? image(version)!.file_id : (!material.versions.length && !['sound', 'music'].includes(material.kind) ? material.file_ids.find(picture) : undefined), selected: !!selected }
+  // Shot-specific choices are available in the version list, not a new shared cover.
+  const shared = appearance(material) ? material.versions.filter(v=>!isShotLook(v.key)) : material.versions
+  const version = selected || [...shared].reverse().find(v => image(v))
+  return { version, fileId: version ? image(version)!.file_id : (!shared.length && !['sound', 'music'].includes(material.kind) ? material.file_ids.find(picture) : undefined), selected: !!selected }
 }
 
 /** Display aliases only; the stored text, keys and fixed references stay intact. */

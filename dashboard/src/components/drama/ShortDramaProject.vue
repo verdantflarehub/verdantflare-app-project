@@ -352,7 +352,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         :target="target"
       />
 
-      <DramaShotDetail
+      <DramaShotDetail @updated="emit('updated',$event)"
         :combined-selected="dialogPanel?.combinedSelected"
         v-else-if="q('shot') && !board && q('view') !== 'editing'"
         :reader="reader"

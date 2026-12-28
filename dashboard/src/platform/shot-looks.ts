@@ -2,7 +2,8 @@ import type { DramaGlobal, DramaUsage } from './project-content.ts'
 import type { DramaBody } from './drama-edit.ts'
 
 export type LookTarget = { episode:string; scene:string; shot:string }
-export type LookEdit = { material:string; state:string; version?:string; shots:LookTarget[] }
+export type LookImage = {object:string;file_id:string;version_id:string}
+export type LookEdit = { image?:LookImage; material:string; state:string; version?:string; shots:LookTarget[] }
 export const appearance = (g: DramaGlobal) => g.kind === 'character' || g.kind === 'wardrobe'
 export const sceneId = (t:LookTarget) => t.episode+'/'+t.scene
 export const shotId = (t:LookTarget) => sceneId(t)+'/'+t.shot
@@ -10,7 +11,7 @@ export const shotId = (t:LookTarget) => sceneId(t)+'/'+t.shot
 export function orderedLook(op: LookEdit): LookEdit {
   const key = (s:unknown) => typeof s === 'string' && /^[a-zA-Z0-9_-]+$/.test(s)
   if (!op || !key(op.material) || !key(op.state) || ('version' in op && !key(op.version)) ||
-      Object.keys(op).some(k=>!['material','state','version','shots'].includes(k)) ||
+      Object.keys(op).some(k=>!['image','material','state','version','shots'].includes(k)) ||
       !Array.isArray(op.shots) || !op.shots.length || op.shots.length > 10000) throw Error('请核对造型与使用范围。')
   const seen = new Set<string>()
   const shots = op.shots.map(t=>{
@@ -19,7 +20,14 @@ export function orderedLook(op: LookEdit): LookEdit {
     seen.add(shotId(t))
     return { episode:t.episode, scene:t.scene, shot:t.shot }
   })
-  return { material:op.material, state:op.state, ...(op.version ? {version:op.version}:{}), shots }
+  const image=op.image
+  if('image' in op){
+    const id=/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+    if(!image || Object.keys(image).sort().join()!=='file_id,object,version_id' ||
+      !/^look(\/[a-zA-Z0-9_-]{1,128}){4}$/.test(image.object) || image.object.split('/')[4]!==op.material ||
+      !id.test(image.file_id) || !id.test(image.version_id))throw Error('请核对造型图片和版本。')
+  }
+  return { ...(image?{image:{object:image.object,file_id:image.file_id,version_id:image.version_id}}:{}), material:op.material, state:op.state, ...(op.version ? {version:op.version}:{}), shots }
 }
 
 export function atShot(u: DramaUsage,t:LookTarget) {
@@ -70,7 +78,7 @@ export function appearanceUses(d:DramaBody,g:DramaGlobal) {
 }
 
 type Entry = ReturnType<typeof appearances>[number]
-export function lookPreview(entries:Entry[],current:LookTarget,scenes:string[]|null,state:string,version:string) {
+export function lookPreview(entries:Entry[],current:LookTarget,scenes:string[]|null,state:string,version:string,newImage=false) {
   const origin=entries.find(e=>shotId(e.target)===shotId(current))
   if(!origin) throw Error('本镜已变化，请重读项目。')
   const base=origin.rows[0]
@@ -82,19 +90,43 @@ export function lookPreview(entries:Entry[],current:LookTarget,scenes:string[]|n
     const reason = e.rows.some(v=>v.segment) ? '分段使用' : e.rows.length>1 ? '多条记录' :
       scenes && u.human ? '人工指定' :
       scenes && (!base || origin.rows.length!==1 || base.segment || u.state_key!==base.state_key || u.version_key!==base.version_key) ? '其他造型或版本' :
-      u?.state_key===state && (u.version_key||'')===version ? '已在使用' : ''
+      !newImage && u?.state_key===state && (u.version_key||'')===version ? '已在使用' : ''
     if (reason) kept.push({entry:e,reason})
     else update.push(e)
   }
   return {update,kept}
 }
 
-export function verifyLook(body:DramaBody,op:LookEdit) {
+// Reuse a fixed image only for the requested age or wardrobe state.
+// In particular, never substitute an unselected candidate or another age.
+export const isShotLook=(key:string)=>/^look_[a-f0-9]{32}$/.test(key)
+
+export function lookOriginal(g:DramaGlobal,state:string,version:string,path:(id:string)=>string|undefined) {
+  const picture=(id:string)=>{const p=path(id);return p && !p.startsWith('workbench/mask/') && /[.](png|jpe?g|webp)$/i.test(p)}
+  const selected=new Set(g.selected_versions.filter(s=>s.state_key===state).map(s=>s.version_key))
+  for(const v of g.versions){
+    if(v.state_key!==state||v.review.state==='rejected'||(version?v.key!==version:!selected.has(v.key)))continue
+    const match=v.file_refs.find(f=>picture(f.file_id))
+    if(match)return match.file_id
+  }
+  if(!version && g.versions.every(v=>isShotLook(v.key)) && g.states.length===1)return [...g.file_ids,...g.reference_file_ids].find(picture)
+}
+
+export function verifyLook(body:DramaBody,op:LookEdit,commit?:string) {
+  let version=op.version
+  if(op.image){
+    const image=op.image
+    version='look_'+commit?.replaceAll('-','')
+    const v=body.globals.find(g=>g.key===op.material)?.versions.find(v=>v.key===version)
+    if(!commit||!v||v.state_key!==op.state||v.review.state!=='unreviewed'||(v.parent_version_key||'')!==(op.version||'')||
+       v.file_refs.length!==1 || v.file_refs[0].file_id!==image.file_id || v.file_refs[0].content_ref.version_id!==image.version_id)
+      throw Error('新造型图片回读不一致。')
+  }
   const matched=new Map(body.usages.filter(u=>u.global_key===op.material && u.human).map(u=>
     [[u.target.episode_key,u.target.scene_key,u.target.shot_key].join('/'),u]))
   for(const t of op.shots){
     const u=matched.get(shotId(t))
-    if (!u || u.state_key!==op.state || (u.version_key||'')!==(op.version||'')) throw Error('本镜造型或版本回读不一致。')
+    if (!u || u.state_key!==op.state || (u.version_key||'')!==(version||'')) throw Error('本镜造型或版本回读不一致。')
   }
 }
 

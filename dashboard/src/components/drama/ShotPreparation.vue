@@ -5,35 +5,34 @@ import {ProjectReader, readerError} from '../../platform/project-reader'
 import {type EditChanges,createProjectEditor,verifyEditReadback} from '../../platform/project-edit'
 import {deliveryUploader, type SavedUpload} from '../../platform/delivery-import'
 import {rangeChanges,type shotRange} from '../../platform/shot-range'
-import type {LookTarget} from '../../platform/shot-looks'
-import {previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
+import type {LookTarget,LookEdit} from '../../platform/shot-looks'
+import {dramaDocumentVersion,previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
 import WorkbenchGeneration from '../WorkbenchGeneration.vue'
 import FrameRegion from './FrameRegion.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 
 // Keyed by revision and shot coordinates. A pending write is always checked by
 // its original commit id, even after the page has been reopened.
-const props=defineProps<{reader:ProjectReader; draft?:string; range?:ReturnType<typeof shotRange>; frame?:LookTarget & {original:string|null}}>()
-const emit=defineEmits<{saved:[];updated:[reader:ProjectReader];draft:[key:string,value:string]}>()
+const props=defineProps<{reader:ProjectReader; draft?:string; look?:LookEdit & {label:string;description:string}; range?:ReturnType<typeof shotRange>; frame?:LookTarget & {original:string|null}}>()
+const emit=defineEmits<{saved:[];locked:[value:boolean];updated:[reader:ProjectReader];draft:[key:string,value:string]}>()
 const {appSDK,dashboardHost}=useHost()
 const project=computed(()=>props.reader.project!)
 const board=computed(()=>workbench(project.value))
 const range=props.range, frame=props.frame
 const requirement=ref(props.draft ?? range?.requirement ?? ''), file=ref('')
 watch(requirement,value=>{if(range?.object)emit('draft',range.object,value)})
-const key=frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
+const look=props.look
+const key=frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') : frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
 const row=computed(()=>board.value[key] || {})
 const files=computed(()=>project.value.manifest.files)
 const original=computed(()=>files.value.find(f=>f.file_id===frame?.original))
-const docVersion=computed(()=>{
-  const doc=project.value.manifest.domain_documents.find(d=>d.document_type==='project-content')
-  return files.value.find(f=>f.file_id===doc?.file_id)?.content_ref.version_id
-})
-const canGenerate=computed(()=>original.value && /[.](png|jpe?g|webp)$/i.test(original.value.path) && !!docVersion.value)
-const prompt=ref(row.value.prompt?.value || '')
+const docVersion=computed(()=>dramaDocumentVersion(project.value))
+const canGenerate=computed(()=>!!docVersion.value && ((look && !frame?.original) || (original.value && /[.](png|jpe?g|webp)$/i.test(original.value.path))))
+const sameLook=computed(()=>!look || (row.value.look_state?.value===look.state && row.value.look_version?.value===(look.version||'')))
+const prompt=ref((sameLook.value && row.value.prompt?.value) || look?.description || '')
 const generating=ref(false), uploading=ref(false)
-const guide=ref(row.value.guide?.value===frame?.original ? '' : row.value.guide?.value || '')
-const region=ref(row.value.reference?.value===frame?.original ? row.value.region?.value||'' : '')
+const guide=ref(!sameLook.value || !frame?.original || row.value.guide?.value===frame?.original ? '' : row.value.guide?.value || '')
+const region=ref(sameLook.value && row.value.reference?.value===frame?.original ? row.value.region?.value||'' : '')
 const selecting=ref(!!region.value),validRegion=ref(false),inpaint=ref(false)
 const canSelect=computed(()=>inpaint.value && original.value && /[.](png|jpe?g)$/i.test(original.value.path))
 function toggleRegion(){
@@ -52,16 +51,17 @@ const preview=computed(()=>({
   reference:{value:frame?.original||'',file_version:original.value?.content_ref.version_id,
     version:row.value.reference?.version||'',human:true}
 }))
-const changed=computed(()=>(selecting.value && !region.value) || (row.value.region?.value||'')!==region.value ||
+const changed=computed(()=>!sameLook.value || (selecting.value && !region.value) || (row.value.region?.value||'')!==region.value ||
   (row.value.guide?.value||'')!==guide.value || row.value.prompt?.value!==prompt.value || row.value.source?.value!==docVersion.value ||
-  row.value.reference?.value!==frame?.original || row.value.reference?.file_version!==original.value?.content_ref.version_id)
-const images=computed(()=>files.value.filter(f=>mediaKind(f.path)==='image' && f.file_id!==frame?.original &&
+  row.value.reference?.value!==(frame?.original||'') || row.value.reference?.file_version!==original.value?.content_ref.version_id)
+const images=computed(()=>files.value.filter(f=>(!look || /[.](png|jpe?g|webp)$/i.test(f.path)) && mediaKind(f.path)==='image' && f.file_id!==frame?.original &&
   !f.path.startsWith('workbench/candidate/')))
 const selected=computed(()=>files.value.find(f=>f.file_id===file.value))
-const canGuide=computed(()=>canGenerate.value && selected.value && selected.value.file_id!==guide.value &&
+const canGuide=computed(()=>canGenerate.value && !!original.value && selected.value && selected.value.file_id!==guide.value &&
   selected.value.content_ref.version_id!==original.value?.content_ref.version_id &&
   !selected.value.path.startsWith('workbench/candidate/') && /[.](png|jpe?g|webp)$/i.test(selected.value.path))
 const candidate=computed(()=>{
+  if(!sameLook.value)return
   const saved=row.value.candidate
   if(!saved || !saved.file_version)return
   const receipt=frameResult(row.value.generation?.value)
@@ -73,6 +73,12 @@ watch(candidate,(id,prior)=>{
 },{immediate:true})
 const stale=computed(()=>!!file.value && file.value===candidate.value &&
   (changed.value || !previewSelectable(project.value,board.value,key,file.value)))
+const candidateCaption=computed(()=>{
+  if(!look || !candidate.value || file.value!==candidate.value)return '待选新图'
+  const outputs=frameResult(row.value.generation?.value)?.outputs || []
+  const index=outputs.findIndex(o=>o.artifactId==='vfa1_'+row.value.candidate?.file_version)
+  return outputs.length>1 && index>=0 ? '候选 '+(index+1)+' / '+outputs.length : '待选新图'
+})
 function imageLabel(path:string,index:number) {
   return path.startsWith('workbench/') ? '项目图片 '+(index+1) : path.split('/').pop()
 }
@@ -81,8 +87,16 @@ function setGuide(id:string){
   file.value=candidate.value!==frame?.original ? candidate.value||'' : ''
 }
 const edits=computed(()=>range && requirement.value.trim() ? rangeChanges(board.value,range,requirement.value) : [])
-const ready=computed(()=>range ? edits.value.length>0 : !!selected.value && !stale.value && selected.value.file_id!==frame?.original)
+const actionLabel=computed(()=>{
+  if(range)return '保存合拍要求'
+  if(!props.look)return '用这张分镜图'
+  const [first]=props.look.shots
+  return props.look.shots.length===1 && first.shot===frame?.shot && first.scene===frame.scene && first.episode===frame.episode
+    ?'应用到本镜':'应用到 '+props.look.shots.length+' 镜'
+})
+const ready=computed(()=>range ? edits.value.length>0 : (!props.look || !!props.look.shots.length) && !!selected.value && !stale.value && selected.value.file_id!==frame?.original)
 const busy=ref(false), pending=ref(false), retry=ref(false), failed=ref(false), message=ref(''), blocked=ref(false)
+watch(()=>busy.value || uploading.value || pending.value || generating.value,v=>emit('locked',v))
 let editor:ReturnType<typeof createProjectEditor>|undefined, alive=true
 onMounted(()=>{
   try{
@@ -94,7 +108,7 @@ onMounted(()=>{
       if(!prior && transfer.value?.artifact_id && transfer.value.artifact_id==='vfa1_'+row.value.upload?.file_version)finishUpload()
     }
     if(!prior)return
-    if(prior.workbench?.some(c=>c.object===(range?.object || key)) || (frame && prior.set_shot_frame?.object===key)){
+    if(prior.workbench?.some(c=>c.object===(range?.object || key)) || (frame && (prior.set_shot_frame?.object===key || prior.set_shot_look?.image?.object===key))){
       pending.value=true
       message.value='上次保存尚未核对，请先查原提交。'
     }else{blocked.value=true;message.value='请先回原页面核对上次保存。'}
@@ -151,8 +165,9 @@ async function upload(event?:Event){
 }
 async function prepare(){
   if(selecting.value && (!canSelect.value || !validRegion.value || !guide.value || !region.value))return false
-  if(!canGenerate.value || !docVersion.value || !frame?.original || !prompt.value.trim())return false
-  const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original,...(guide.value || row.value.guide ? {guide:guide.value} : {}),
+  if(!canGenerate.value || !docVersion.value || !frame || (!frame.original && !look) || !prompt.value.trim())return false
+  const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original||'',
+    ...(look?{look_state:look.state,look_version:look.version||''}:{}),...(guide.value || row.value.guide ? {guide:guide.value} : {}),
     ...(region.value || row.value.region ? {region:region.value} : {})}
   return persist({workbench:Object.entries(inputs).map(([field,value])=>({
     object:key,field,value,action:'edit',base:row.value[field]?.version,
@@ -181,6 +196,11 @@ function save(){
   if(!ready.value || generating.value)return
   if(range)return persist({workbench:edits.value})
   const image=selected.value
+  if(props.look && image){
+    const {material,state,version,shots}=props.look
+    return persist({set_shot_look:{material,state,...(version?{version}:{}),shots,
+      image:{object:key,file_id:image.file_id,version_id:image.content_ref.version_id}}})
+  }
   if(frame && image)return persist({set_shot_frame:{object:key,file_id:image.file_id,version_id:image.content_ref.version_id}})
 }
 async function persist(payload?:EditChanges):Promise<boolean>{
@@ -264,18 +284,18 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
       <FrameRegion :key="original?.content_ref.version_id" v-if="selecting && frame.original" :reader="reader" :file="frame.original" :value="region"
         :disabled="busy || uploading || pending || generating" @change="region=$event" @valid="validRegion=$event"/>
       <div class="region-head">
-        <label for="frame-requirement">仅改 {{frame.shot}} · 修改要求</label>
+        <label :for="look?'look-requirement':'frame-requirement'">{{look?look.label:'仅改 '+frame.shot}} · 修改要求</label>
         <button v-if="canSelect || selecting" class="btn" data-testid="toggle-region" :disabled="busy || uploading || pending || generating" @click="toggleRegion">{{selecting?'清除圈选':'圈选范围'}}</button>
       </div>
-        <textarea id="frame-requirement" v-model="prompt" data-testid="frame-prompt" rows="3" placeholder="例如，把风灯移到画面右侧" :disabled="busy || uploading || generating || pending"/>
+        <textarea :id="look?'look-requirement':'frame-requirement'" v-model="prompt" data-testid="frame-prompt" rows="3" :placeholder="look?'例如，只把外衣改为深蓝':'例如，把风灯移到画面右侧'" :disabled="busy || uploading || generating || pending"/>
       <div v-if="guide" class="guide">
         <ProjectMedia :key="guide" :reader="reader" :file-id="guide" kind="image" label="本次参考图" thumbnail contain/>
-        <small>参考图 · 保留本镜原图</small>
+        <small>参考图 · {{look?'保留原造型':'保留本镜原图'}}</small>
         <button type="button" class="btn" data-testid="remove-guide" :disabled="busy || uploading || generating || pending" @click="setGuide('')">移除参考</button>
       </div>
       <WorkbenchGeneration :project="project" :object="key" medium="image" :fields="preview"
         :selecting="selecting" :selection-valid="validRegion && !!canSelect" @inpaint="inpaint=$event"
-        :disabled="busy || uploading || pending" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
+        :disabled="busy || uploading || pending || (!!props.look && !props.look.shots.length)" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
     </div>
     <template v-if="!pending">
       <template v-if="range">
@@ -298,9 +318,10 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
           <button class="btn" :disabled="busy || generating" data-testid="stop-transfer" @click="stopUpload">放弃恢复</button>
         </div>
         <small v-if="stale">要求或原图已变化，此候选只供对照。</small>
-        <div v-if="file" class="comparison">
-          <figure v-for="(id,i) in [frame.original,file]" :key="i">
-            <figcaption>{{i?'待选新图':'原图'}}</figcaption>
+        <small v-if="look && !frame.original && !file">当前状态没有固定原图，可按文字生成或上传。</small>
+        <div v-if="file" class="comparison" :class="{single:look && !frame.original}">
+          <figure v-for="(id,i) in [frame.original,file]" v-show="!look || id" :key="i">
+            <figcaption>{{i?candidateCaption:look?'原造型':'原图'}}</figcaption>
             <ProjectMedia v-if="id" :key="id" :reader="reader" :file-id="id" kind="image" :label="i?'替代图':'原图'" thumbnail contain/>
             <small v-else>暂无原图</small>
           </figure>
@@ -310,7 +331,7 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
     <div v-if="!blocked && (pending||ready)" class="actions">
       <button v-if="canGuide && !pending" class="btn" data-testid="use-guide" :disabled="busy || uploading || generating" @click="setGuide(file)">{{guide?'更换参考图':'用作参考图'}}</button>
       <button class="btn primary" :disabled="busy || uploading || generating" data-testid="save-preparation" @click="save">
-        {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':range?'保存合拍要求':'用这张分镜图'}}
+        {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':actionLabel}}
       </button>
     </div>
     <button v-if="range && !pending && !blocked && !ready && requirement.trim()" class="btn" :disabled="busy" @click="copy">复制 VF 委托</button>
@@ -331,6 +352,7 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
 textarea {margin-bottom:12px}
 textarea,select {display:block;box-sizing:border-box;width:100%;padding:9px;margin-top:6px;border-radius:8px;border:1px solid var(--line);background:var(--shell-panel);color:inherit;font:inherit}
 .comparison {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.comparison.single {grid-template-columns:1fr}
 figure {margin:0;min-width:0}
 small,figcaption {color:var(--muted);line-height:1.6}
 </style>

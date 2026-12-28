@@ -1,6 +1,7 @@
+import {materialPreview} from '../src/platform/drama-presentation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
+import { lookOriginal, appearances, appearanceUses, lookPreview, orderedLook, shotLookSummary, shotId, shotUses, verifyLook } from '../src/platform/shot-looks.ts'
 import { orderedEdit } from '../src/platform/project-edit.ts'
 import type { DramaBody } from '../src/platform/drama-edit.ts'
 
@@ -78,4 +79,38 @@ test('shot handoff reads the same usage as the shoot, preserving version and rev
   assert.equal(shotLookSummary(d,{...shot,scene:'S3'}),'')
   assert.equal(shotLookSummary(d,{shot:'SH005'}),'')
   assert.equal(shotLookSummary(d,{...pos,shot:'missing'}),'')
+})
+
+
+test('only use an explicit or selected picture for the correct look and verify the resulting version',()=>{
+  const body=drama(),g=body.globals[0]
+  const id='01900000-0000-7000-8000-000000000001',key='look_'+id.replaceAll('-','')
+  const image={object:'look/E2/S1/SH003/hero',file_id:id,version_id:id}
+  const v={key,state_key:'day',review:{state:'unreviewed'},file_refs:[{file_id:id,content_ref:{version_id:id}}]}
+  Object.assign(g,{states:[{key:'child'},{key:'day'}],versions:[v],selected_versions:[]})
+  const path=()=> 'portrait.png'
+  assert.equal(lookOriginal(g,'child',key,path),undefined)
+  assert.equal(lookOriginal(g,'day','',path),undefined)
+  assert.equal(lookOriginal(g,'day',key,path),id)
+  g.selected_versions.push({purpose:'image',version_key:key,state_key:'day'})
+  assert.equal(lookOriginal(g,'day','',path),id)
+  assert.equal(lookOriginal(g,'day','',()=> 'workbench/mask/file.png'),undefined)
+  const edit=orderedLook({...op,state:'day',image,shots:[{...pos,shot:'SH004'}]})
+  assert.throws(()=>orderedLook({...edit,material:'other'}))
+  assert.throws(()=>verifyLook(body,edit,id))
+  body.usages.find(u=>u.key==='exception')!.version_key=key
+  verifyLook(body,edit,id)
+  v.review.state='approved'
+  assert.throws(()=>verifyLook(body,edit,id))
+  const expected=lookPreview(appearances(body,'hero'),pos,['E2/S1'],'day','',true)
+  assert.deepEqual(expected.update.map(e=>e.target),[pos])
+})
+
+test('a local costume never replaces the default preview on other shots',()=>{
+  const g=drama().globals[0]
+  Object.assign(g,{kind:'wardrobe',states:[{key:'work'}],file_ids:['original'],reference_file_ids:[],selected_versions:[],
+    versions:[{key:'look_'+'a'.repeat(32),state_key:'work',review:{state:'unreviewed'},file_refs:[{purpose:'image',file_id:'new'}]}]})
+  assert.equal(materialPreview(g).fileId,'original')
+  assert.equal(lookOriginal(g,'work','',()=> 'photo.jpg'),'original')
+  assert.equal(lookOriginal(g,'work',g.versions[0].key,()=> 'photo.jpg'),'new')
 })

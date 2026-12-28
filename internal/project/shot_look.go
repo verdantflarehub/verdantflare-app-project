@@ -76,10 +76,11 @@ type lookShot struct {
 	Shot    string `json:"shot"`
 }
 type shotLook struct {
-	Material string     `json:"material"`
-	State    string     `json:"state"`
-	Version  string     `json:"version,omitempty"`
-	Shots    []lookShot `json:"shots"`
+	Image    *frameChoice `json:"image,omitempty"`
+	Material string       `json:"material"`
+	State    string       `json:"state"`
+	Version  string       `json:"version,omitempty"`
+	Shots    []lookShot   `json:"shots"`
 }
 type shotLookRequest struct {
 	ProjectID          string `json:"project_id"`
@@ -104,7 +105,14 @@ func (s *Service) dashboardShotLook(ctx context.Context, p Principal, r shotLook
 	if err != nil {
 		return Result{}, err
 	}
-	if err = r.Changes.Look.apply(objectOf(doc.Root["ai_short_drama"]), r.CommitID); err != nil {
+	edit := *r.Changes.Look
+	drama := objectOf(doc.Root["ai_short_drama"])
+	if edit.Image != nil {
+		if err := edit.addImage(drama, doc, r.CommitID); err != nil {
+			return Result{}, err
+		}
+	}
+	if err = edit.apply(drama, r.CommitID); err != nil {
 		return Result{}, err
 	}
 	return s.commitDramaEdit(ctx, p, doc, r.CommitID, r)
@@ -141,20 +149,47 @@ func (edit shotLook) apply(d contentObject, commit string) error {
 	}
 	// Keep the original array and objects untouched until all targets have passed.
 	next := append([]any(nil), uses...)
-	var baseline [2]string
-	for i, shot := range edit.Shots {
-		if !available[shot] {
-			return ErrInvalid
-		}
-		delete(available, shot)
-		exact := existing[shot]
-		rows := exact
+	resolve := func(shot lookShot) []int {
+		rows := existing[shot]
 		if len(rows) == 0 {
 			rows = existing[lookShot{shot.Episode, shot.Scene, ""}]
 		}
 		if len(rows) == 0 {
 			rows = existing[lookShot{Episode: shot.Episode}]
 		}
+
+		return rows
+	}
+	// Filtering out exceptions may leave just one other shot. Require that
+	// it still matches the originating appearance, even for a single target.
+	bulk := len(edit.Shots) > 1
+	var baseline [2]string
+	if edit.Image != nil {
+		k := strings.Split(edit.Image.Object, "/")
+		if !lookObject(edit.Image.Object) {
+			return ErrInvalid
+		}
+		here := lookShot{k[1], k[2], k[3]}
+		bulk = bulk || edit.Shots[0] != here
+		if bulk {
+			rows := resolve(here)
+			if len(rows) != 1 {
+				return ErrConflict
+			}
+			u := objectOf(uses[rows[0]])
+			if u["segment"] != nil {
+				return ErrConflict
+			}
+			baseline = [2]string{str(u["state_key"]), str(u["version_key"])}
+		}
+	}
+	for i, shot := range edit.Shots {
+		if !available[shot] {
+			return ErrInvalid
+		}
+		delete(available, shot)
+		exact := existing[shot]
+		rows := resolve(shot)
 		if len(rows) > 1 {
 			return ErrConflict
 		}
@@ -165,9 +200,9 @@ func (edit shotLook) apply(d contentObject, commit string) error {
 		if prior["segment"] != nil || prior["setup_key"] != nil || prior["camera_key"] != nil {
 			return ErrConflict
 		}
-		if len(edit.Shots) > 1 {
+		if bulk {
 			old := [2]string{str(prior["state_key"]), str(prior["version_key"])}
-			if prior == nil || prior["human"] == true || (i > 0 && old != baseline) {
+			if prior == nil || prior["human"] == true || ((i > 0 || edit.Image != nil) && old != baseline) {
 				return ErrConflict
 			}
 			baseline = old

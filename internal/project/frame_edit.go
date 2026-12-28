@@ -36,7 +36,7 @@ func editableFrame(shot contentObject) bool {
 func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r CommitRequest) (preparePlan, error) {
 	ops := *r.Changes.Workbench
 	object := ops[0].Object
-	if m.Category != "ai_short_drama" || !frameObject(object) {
+	if m.Category != "ai_short_drama" || !dramaImage(object) {
 		return preparePlan{}, ErrForbidden
 	}
 	if len(ops) == 1 && ops[0].Field == "generation" && ops[0].Action == "edit" {
@@ -57,6 +57,11 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 			return preparePlan{}, ErrInvalid
 		}
 		switch op.Field {
+		case "look_state", "look_version":
+			if !lookObject(object) {
+				return preparePlan{}, ErrInvalid
+			}
+			fields[op.Field] = true
 		case "source", "prompt", "reference", "guide", "region":
 			fields[op.Field] = true
 		default:
@@ -89,7 +94,12 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 		return preparePlan{}, err
 	}
 	shot := frameShot(d, object)
-	if !editableFrame(shot) || !ValidID(row["reference"].Value) || shot["image_file_id"] != row["reference"].Value {
+	if lookObject(object) {
+		original, e := lookOriginal(lookOwner(d, object), m, row["look_state"].Value, row["look_version"].Value)
+		if e != nil || !fields["look_state"] || !fields["look_version"] || original != row["reference"].Value || original == "" && (row["guide"].Value != "" || row["region"].Value != "") {
+			return preparePlan{}, ErrConflict
+		}
+	} else if !editableFrame(shot) || !ValidID(row["reference"].Value) || shot["image_file_id"] != row["reference"].Value {
 		return preparePlan{}, ErrConflict
 	}
 	if region := row["region"].Value; region != "" {

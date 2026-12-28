@@ -14,7 +14,7 @@ import {
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
 import { stagePreview } from '../../platform/drama-presentation'
 import { shotRunLink } from '../../platform/production-runs'
-import { mediaKind, reviewShots, workbench } from '../../platform/workbench'
+import { mediaKind, reviewShots, dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotPlayback from '../ShotPlayback.vue'
 import ShotLook from './ShotLook.vue'
 import { shotUses } from '../../platform/shot-looks'
@@ -24,6 +24,7 @@ import DramaFile from './DramaFile.vue'
 import DramaVersions from './DramaVersions.vue'
 import DramaTips from './DramaTips.vue'
 
+const emit=defineEmits<{updated:[reader:ProjectReader]}>()
 const props = defineProps<{
   combinedSelected?: boolean
   reader: ProjectReader
@@ -199,7 +200,7 @@ function usageMaterial(u: DramaUsage) {
       <aside class="stack">
         <section class="panel">
           <h2>出场与造型</h2>
-          <ShotLook v-if="!scoped && reader.content?.ai_short_drama" :key="scope" :reader="reader"
+          <ShotLook v-if="!scoped && reader.content?.ai_short_drama" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,scene.key,shot.key])" @updated="emit('updated',$event)" :reader="reader"
             :target="{episode:episode.key,scene:scene.key,shot:shot.key}"/>
           <p v-if="!visibleUses.length" class="muted">还没有指定本镜造型。</p>
           <div v-for="u in visibleUses" :key="u.key" class="row">

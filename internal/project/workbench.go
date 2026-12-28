@@ -157,7 +157,7 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 	}
 	for object, row := range data {
 		keys := []string{"reference", "selected", "candidate"}
-		if frameObject(object) {
+		if dramaImage(object) {
 			keys = append(keys, "adopted", "upload", "guide", "mask")
 		}
 		for _, key := range keys {
@@ -214,7 +214,7 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 			return ErrInvalid
 		}
 		field := c.Field
-		if frameObject(c.Object) && (field == "upload" || field == "guide") {
+		if dramaImage(c.Object) && (field == "upload" || field == "guide") {
 			field = "reference"
 		}
 		v, err := pinnedValue(m, field, *c.Value)
@@ -413,10 +413,10 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 			return "", err
 		}
 		row := original[op.Object]
-		if frameObject(op.Object) {
+		if dramaImage(op.Object) {
 			doc, ok := crewDocument(source)
 			if source.Category != "ai_short_drama" || !ok || !doc.Valid() || row["source"].Value != doc.VersionID ||
-				!row["source"].Human || !row["reference"].Human || !row["prompt"].Human || !ValidID(row["reference"].FileVersion) {
+				!row["source"].Human || !row["reference"].Human || !row["prompt"].Human || (!ValidID(row["reference"].FileVersion) && !(lookObject(op.Object) && row["reference"].Value == "" && row["look_state"].Human)) {
 				return "", ErrConflict
 			}
 		}
@@ -455,7 +455,7 @@ func previewSelectable(m Manifest, w workbench, object string, choice workField)
 
 func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
 	ops := *r.Changes.Workbench
-	if slices.ContainsFunc(ops, func(op WorkbenchChange) bool { return frameObject(op.Object) }) {
+	if slices.ContainsFunc(ops, func(op WorkbenchChange) bool { return dramaImage(op.Object) }) {
 		if len(ops) != 1 || ops[0].Action != "attach" {
 			return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) { return s.prepareFrame(ctx, p, m, req) })
 		}
@@ -470,7 +470,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		return s.commitWithPreparation(ctx, p, r, false, prepareWorkbench(true))
 	}
 	op := ops[0]
-	frameUpload := frameObject(op.Object) && op.Field == "upload"
+	frameUpload := dramaImage(op.Object) && op.Field == "upload"
 	if op.Value == nil || !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) || !strings.HasPrefix(*op.Value, "vfa1_") || !ValidID(strings.TrimPrefix(*op.Value, "vfa1_")) ||
 		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" && !frameUpload {
 		return Result{}, ErrInvalid
@@ -521,13 +521,17 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 				return preparePlan{}, err
 			}
 			shot := frameShot(d, op.Object)
-			if shot == nil || !editableFrame(shot) {
+			if lookObject(op.Object) {
+				if lookOwner(d, op.Object) == nil {
+					return preparePlan{}, ErrConflict
+				}
+			} else if shot == nil || !editableFrame(shot) {
 				return preparePlan{}, ErrConflict
 			}
 		}
 		if generated {
 			provider := map[string]string{"music": "music", "image": "image", "creative_video": "video", "ai_short_drama": "video", "video": "video"}[m.Category]
-			if m.Category == "ai_short_drama" && frameObject(op.Object) {
+			if m.Category == "ai_short_drama" && dramaImage(op.Object) {
 				provider = "image"
 			}
 			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || (provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" })) || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
@@ -614,7 +618,7 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 				return preparePlan{}, ErrInvalid
 			}
 			seen[k] = true
-			if frameObject(op.Object) && (!human || m.Category != "ai_short_drama") {
+			if dramaImage(op.Object) && (!human || m.Category != "ai_short_drama") {
 				return preparePlan{}, ErrForbidden
 			}
 			if op.Object == mvAudioObject {

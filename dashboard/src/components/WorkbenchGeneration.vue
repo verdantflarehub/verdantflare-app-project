@@ -58,12 +58,12 @@ const models = ref<Model[]>([]),
 const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
 const musicBounds = ref<{ min: number; max: number }>()
-const frame = computed(()=>props.medium==='image' && props.project.manifest.category==='ai_short_drama' && props.object.startsWith('frame/'))
+const frame = computed(()=>props.medium==='image' && props.project.manifest.category==='ai_short_drama' && /^(frame|look)\//.test(props.object))
 const selecting = computed(()=>frame.value && !!props.selecting)
 watch(()=>models.value.some(m=>m.inpaint && !m.personalBlockers.length),available=>emit('inpaint',available))
 const imageCount = computed(() => frame.value && props.fields.guide?.value ? 2 : 1)
 function editing(m:Model) {
-  return frame.value && (m.edit?.max || 0) >= imageCount.value
+  return frame.value && !!props.fields.reference?.value && (m.edit?.max || 0) >= imageCount.value
 }
 const choices = computed(() =>
   models.value.filter(
@@ -74,12 +74,12 @@ const choices = computed(() =>
           ? m.mode !== 'text_to_video' && m.referenceCount === 1
           : m.mode === 'text_to_video'
         : selecting.value ? !!m.inpaint : frame.value
-          ? editing(m) || (m.maxImages || 0) >= imageCount.value
+          ? !props.fields.reference?.value || editing(m) || (m.maxImages || 0) >= imageCount.value
           : !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
   ),
 )
 function modelLabel(m: Model) {
-  const mode = selecting.value ? '局部重绘' : frame.value ? (editing(m)?'原图编辑':'参考生成') : video.value && videoModes.get(m.mode)
+  const mode = selecting.value ? '局部重绘' : frame.value ? (!props.fields.reference?.value?'文字生成':editing(m)?'原图编辑':'参考生成') : video.value && videoModes.get(m.mode)
   return [mode, m.label, m.path].filter(Boolean).join(' · ')
 }
 const videoModes = new Map([
@@ -335,6 +335,13 @@ onMounted(() => {
   }
   if (direct.value) void load()
 })
+const lookOutputs=computed(()=>props.object.startsWith('look/') && recorded.value && (result.value?.outputs?.length||0)>1 ? result.value?.outputs : undefined)
+function pickLook(event:Event){
+  const select=event.target as HTMLSelectElement
+  const output=lookOutputs.value?.find(o=>o.artifactId===select.value)
+  select.value=''
+  if(output)useOutput(output.artifactId,output.sha256)
+}
 function useOutput(artifactId: string, sha256: string) {
   if (!recorded.value || !result.value?.taskId || (props.unsaved && !frame.value) || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
   emit('record', [
@@ -497,7 +504,7 @@ async function run(submit: boolean) {
 }
 </script>
 <template>
-  <div class="generate">
+  <div class="generate" :class="{appearance:object.startsWith('look/')}">
     <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
     <small v-else-if="loading" role="status">正在读取可用模型…</small>
     <div v-else-if="unavailable">
@@ -545,9 +552,9 @@ async function run(submit: boolean) {
       /></label>
     </template>
     <small v-else-if="selecting">当前没有可用的局部重绘模型，选区已保留。</small>
-    <small v-else-if="imageCount===2">当前没有支持两张图片的模型，请移除参考或直接替换分镜。</small>
+    <small v-else-if="imageCount===2">当前没有支持两张图片的模型，请移除参考或直接替换{{object.startsWith('look/')?'造型图':'分镜'}}。</small>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
-    <small v-if="frame && !selecting && option && !editing(option)">按原图参考生成，画面其他部分也可能变化。</small>
+    <small v-if="frame && fields.reference?.value && !selecting && option && !editing(option)">按原图参考生成，画面其他部分也可能变化。</small>
     <small v-if="invalid && (!music || musicBounds) && (!selecting || (option && selectionValid))" role="status">{{ invalid }}</small>
     <button
       v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
@@ -567,8 +574,14 @@ async function run(submit: boolean) {
     <p v-if="stale && !frame">当前稿与生成时不同，旧任务只能作为候选查看。</p>
     <small v-if="result && !busy && !disabled && !recorded && finished(result)">待存入项目，请查询原单确认。</small>
     <small v-if="!frame && recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
+    <select v-if="lookOutputs" aria-label="查看造型候选" data-testid="look-output" :disabled="disabled || busy" @change="pickLook">
+      <option value="" disabled selected>查看候选（{{lookOutputs.length}}）</option>
+      <option v-for="(o,i) in lookOutputs" :key="o.artifactId" :value="o.artifactId" :disabled="fields.candidate?.file_version===o.artifactId.slice(5)">
+        候选 {{i+1}}{{fields.candidate?.file_version===o.artifactId.slice(5)?' · 已归档':''}}
+      </option>
+    </select>
     <button
-      v-for="(output, i) in recorded && !compared ? result?.outputs : []"
+      v-for="(output, i) in recorded && !compared && !lookOutputs ? result?.outputs : []"
       :key="output.artifactId"
       class="btn"
       :disabled="
@@ -593,8 +606,14 @@ async function run(submit: boolean) {
   align-items: center;
   gap: 10px;
 }
-select {
-  max-width: 100%;
+select {max-width:100%}
+.appearance select {
+  border: 1px solid var(--line);
+  background: var(--shell-panel);
+  border-radius: 8px;
+  padding: 7px;
+  color: inherit;
+  font: inherit;
 }
 input {
   width: 70px;

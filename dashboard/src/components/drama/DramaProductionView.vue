@@ -10,7 +10,7 @@ import { spaceReviewTarget } from '../../platform/drama-set-review'
 import { rememberReviewContext, reviewContextKey } from '../../platform/set-review-memory'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaScene, type DramaShot } from '../../platform/project-reader'
 import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
-import { workbench } from '../../platform/workbench'
+import { dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotOrder from '../ShotOrder.vue'
 import ShotLook from './ShotLook.vue'
 import DramaProse from './DramaProse.vue'
@@ -419,7 +419,7 @@ function onGridKeydown(e: KeyboardEvent) {
         <small v-if="picked.shot.image_file_id && work['frame/'+episode.key+'/'+picked.scene.key+'/'+picked.shot.key]?.adopted?.value===picked.shot.image_file_id">本镜分镜图已换，原片和剪辑保留。</small>
         <button v-if="!fixedFrame(picked.shot) && !previewOf(picked.shot).version" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
         <small v-else>本镜使用制作版本，请在分镜与关键帧版本中核对。</small>
-        <ShotPreparation v-if="changingFrame" :key="JSON.stringify([project.project_id,episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"
+        <ShotPreparation v-if="changingFrame" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"
           :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:picked.shot.image_file_id}" @saved="emit('saved')"/>
         <button v-for="g in groups" :key="g.key" class="btn" :disabled="!g.valid" @click="picks=g.list;multi=true;preparing=true">
           {{g.label}} · {{g.valid?'查看合拍要求':'镜序已变，请核对'}}
@@ -432,7 +432,7 @@ function onGridKeydown(e: KeyboardEvent) {
           </RouterLink>
         </template>
       </div>
-      <ShotLook v-if="reader.content?.ai_short_drama" :key="JSON.stringify([project.revision_id, episode.key,picked.scene.key,picked.shot.key])"
+      <ShotLook @updated="emit('updated',$event)" v-if="reader.content?.ai_short_drama" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project), episode.key,picked.scene.key,picked.shot.key])"
         :reader="reader" :target="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key}"/>
       <ShotChanges :project="project" :episode="episode.key" :scene="picked.scene.key" :shot="picked.shot.key"/>
       <section>
