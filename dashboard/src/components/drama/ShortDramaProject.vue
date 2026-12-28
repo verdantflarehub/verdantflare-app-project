@@ -23,7 +23,7 @@ import DramaProductionView from './DramaProductionView.vue'
 import DramaCharacterSourceCard from './DramaCharacterSourceCard.vue'
 import { continuityTargets, dramaBreadcrumb, dramaHref, parseDramaPath, rememberDramaListContext, type DramaView } from '../../platform/drama-route.ts'
 
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: []; updated: [reader:ProjectReader] }>()
 const props = defineProps<{ reader: ProjectReader; tab: string; hideCrumb?: boolean }>()
 const tab = computed(() => ['character', 'wardrobe', 'prop', 'location', 'sound', 'music'].includes(props.tab) ? 'materials' : props.tab === 'continuity' ? 'script' : props.tab)
 const route = useRoute(), router = useRouter()
@@ -548,7 +548,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 
       <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'"
         :key="project.project_id+project.revision_id" :reader="reader" :body="drama" :link="link" :q="q" @saved="emit('saved')"/>
-      <DramaProductionView
+      <DramaProductionView @updated="emit('updated',$event)"
         @saved="emit('saved')"
         v-else-if="tab === 'production'"
         :reader="reader"

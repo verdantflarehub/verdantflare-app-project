@@ -7,12 +7,13 @@ import type { AppSDK, Context, Json } from './types.ts'
 import { commitID, type RecoveryStorage } from './asset-import.ts'
 import { parseProjectContent, type ProjectOpen } from './project-content.ts'
 
-import { orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workbench.ts'
+import { workbench, orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workbench.ts'
 
 export const exportAspects = { original:'原画幅', landscape:'横版 16:9', portrait:'竖版 9:16', square:'方形 1:1' } as const
 export type ExportAspect = keyof typeof exportAspects
 export type MVAudioChange = { project_id: string; object: string; from_revision_id: string; to_revision_id: string }
 export interface EditChanges {
+  set_shot_frame?: {object:string;file_id:string;version_id:string}
   replace_shot?: ShotSplice
   set_mv_audio?: MVAudioChange
   creative_export?: { edit_key: string; aspect: ExportAspect }
@@ -42,8 +43,15 @@ export function hasProjectEditRecovery(context: Readonly<Context>, storage: Reco
 /** Match Go CommitRequest / Changes field order and escaping for exact recovery. */
 export function orderedEdit(request: EditRequest): EditRequest {
   const c = request.changes
-  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['replace_shot', 'set_mv_audio', 'creative_export', 'workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_shot_look', 'set_score_source'].includes(k))) fail('保存请求不完整。')
+  if (!validID(request.project_id) || !validID(request.expected_revision_id) || !validID(request.commit_id) || !c || Object.keys(request).some(k => !['project_id', 'expected_revision_id', 'commit_id', 'changes'].includes(k)) || Object.keys(c).some(k => !['set_shot_frame','replace_shot', 'set_mv_audio', 'creative_export', 'workbench', 'set_metadata', 'upsert_files', 'set_domain_documents', 'set_drama_text', 'set_shot_look', 'set_score_source'].includes(k))) fail('保存请求不完整。')
   const changes: EditChanges = {}
+  if ('set_shot_frame' in c) {
+    const op=c.set_shot_frame
+    if (!op || Object.keys(c).length!==1 || Object.keys(op).sort().join(',')!=='file_id,object,version_id' ||
+        typeof op.object!=='string' || !/^frame(\/[a-zA-Z0-9_-]{1,64}){3}$/.test(op.object) || !validID(op.file_id) || !validID(op.version_id))
+      return fail('请核对分镜和所选图片。')
+    changes.set_shot_frame={object:op.object,file_id:op.file_id,version_id:op.version_id}
+  }
   if ('replace_shot' in c) {
     if (!c.replace_shot || Object.keys(c).length!==1) return fail('请单独确认补拍区间。')
     changes.replace_shot = orderedSplice(c.replace_shot)
@@ -101,7 +109,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
       return { document_type: d.document_type, file_id: d.file_id }
     })
   }
-  if (!changes.replace_shot && !changes.set_mv_audio && !changes.creative_export && !changes.workbench && !changes.set_score_source && !changes.set_shot_look && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
+  if (!changes.set_shot_frame && !changes.replace_shot && !changes.set_mv_audio && !changes.creative_export && !changes.workbench && !changes.set_score_source && !changes.set_shot_look && !changes.set_drama_text && !changes.set_metadata && !changes.upsert_files) fail('没有可保存的修改。')
   const result = { project_id: request.project_id, expected_revision_id: request.expected_revision_id, commit_id: request.commit_id, changes }
   if (new TextEncoder().encode(JSON.stringify(result)).length > 1024 * 1024) fail('修改超过单次保存大小，请缩短内容。')
   return result
@@ -154,12 +162,21 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
   const source = request.changes.set_score_source
   const look = request.changes.set_shot_look
   const splice = request.changes.replace_shot
-  if (edit || source || look || splice) {
+  const frame=request.changes.set_shot_frame
+  if (edit || source || look || splice || frame) {
     const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
     if (!doc || project.parent_revision_id !== request.expected_revision_id) fail('保存回读的修订与原稿不匹配。')
     const body = parseProjectContent((await document(doc!.file_id)).text, project).ai_short_drama
     if (!body)fail('保存回读的对象或正文不匹配。')
-    if (splice) {
+    if(frame) {
+      const [,episode,scene,shot]=frame.object.split('/')
+      const actual=body!.episodes.find(e=>e.key===episode)?.scenes.find(s=>s.key===scene)?.shots.find(s=>s.key===shot)
+      const choice=workbench(project)[frame.object]?.adopted
+      if(actual?.image_file_id!==frame.file_id || !choice?.human || choice.version!==request.commit_id ||
+         choice.value!==frame.file_id || choice.file_version!==frame.version_id ||
+         !project.manifest.files.some(f=>f.file_id===frame.file_id && f.content_ref.version_id===frame.version_id))
+        return fail('回读的分镜与选用图片不一致。')
+    } else if (splice) {
       const delivery = body!.deliverables.find(d => d.key === request.commit_id)
       const cut = delivery && savedCut(delivery, new Map(project.manifest.files.map(f => [f.file_id,f])))
       if (!cut?.timeline || delivery?.review.state !== 'unreviewed') return fail('没有读到新试剪。')
@@ -245,7 +262,7 @@ export function createProjectEditor(sdk: AppSDK, storage: RecoveryStorage, proje
       if (response.status !== 200) {
         const code = response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data.code : ''
         if (operation === 'commit_status' && response.status===404 && code === 'NOT_FOUND' &&
-            (record?.request.changes.replace_shot || record?.request.changes.set_mv_audio || record?.request.changes.upsert_files || record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_shot_look || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
+            (record?.request.changes.set_shot_frame || record?.request.changes.replace_shot || record?.request.changes.set_mv_audio || record?.request.changes.upsert_files || record?.request.changes.creative_export || record?.request.changes.workbench || record?.request.changes.set_shot_look || record?.request.changes.set_drama_text || record?.request.changes.set_score_source)) {
           const error = new Error('未查到原提交，可使用相同的提交编号重试。')
           error.name = 'EditNotReceived'
           throw error

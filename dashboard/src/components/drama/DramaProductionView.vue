@@ -24,7 +24,7 @@ const props = defineProps<{
   shotLink: (sceneKey: string, shotKey: string, tab?: string) => RouteLocationRaw
 }>()
 
-const emit = defineEmits<{saved:[]}>()
+const emit = defineEmits<{saved:[];updated:[reader:ProjectReader]}>()
 const router = useRouter(), route = useRoute(), { appSDK, dashboardHost } = useHost()
 const reviewVersions = ref<Record<string, string>>({})
 const reviewTarget = (g: DramaGlobal) => spaceReviewTarget(project.value.project_id, project.value.revision_id, g, reviewVersions.value[g.key])
@@ -126,7 +126,7 @@ function chooseThrough(event:Event){
   const end=(event.target as HTMLSelectElement).value
   if(end && startScene.value)picks.value=throughShot(startScene.value,picks.value[0].shot,end)
 }
-watch([()=>project.value.revision_id,()=>props.q('view'),()=>episode.value?.key,()=>props.q('scene'),()=>props.q('shot'),()=>props.q('find'),()=>props.q('status')],()=>{
+watch([()=>project.value.project_id,()=>props.q('view'),()=>episode.value?.key,()=>props.q('scene'),()=>props.q('shot'),()=>props.q('find'),()=>props.q('status')],()=>{
   multi.value=false;preparing.value=false;changingFrame.value=false;picks.value=[]
 })
 const groups=computed(()=>{
@@ -311,7 +311,7 @@ function onGridKeydown(e: KeyboardEvent) {
     <p v-else-if="board && q('shot') && !activeScene?.shots.some(sh => sh.key === q('shot'))" class="empty">当前修订没有这个镜头。
       <RouterLink :to="link({ shot: undefined })">返回整场分镜</RouterLink>
     </p>
-    <div v-else-if="visibleScenes.length" :class="{ storyboard: board }">
+    <div v-else-if="visibleScenes.length" :class="{ storyboard: board, 'changing-frame': changingFrame }">
     <div class="shot-wall" data-roving-grid="true" @keydown="onGridKeydown">
       <section v-for="s in visibleScenes" :key="s.key" class="scene-section">
         <header class="scene-group-head">
@@ -416,9 +416,10 @@ function onGridKeydown(e: KeyboardEvent) {
         </div>
       </header>
       <template v-if="writable">
+        <small v-if="picked.shot.image_file_id && work['frame/'+episode.key+'/'+picked.scene.key+'/'+picked.shot.key]?.adopted?.value===picked.shot.image_file_id">本镜分镜图已换，原片和剪辑保留。</small>
         <button v-if="!fixedFrame(picked.shot) && !previewOf(picked.shot).version" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
         <small v-else>本镜使用制作版本，请在分镜与关键帧版本中核对。</small>
-        <ShotPreparation v-if="changingFrame" :key="project.revision_id+picked.shot.key" :reader="reader"
+        <ShotPreparation v-if="changingFrame" :key="JSON.stringify([project.project_id,episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"
           :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:picked.shot.image_file_id}" @saved="emit('saved')"/>
         <button v-for="g in groups" :key="g.key" class="btn" :disabled="!g.valid" @click="picks=g.list;multi=true;preparing=true">
           {{g.label}} · {{g.valid?'查看合拍要求':'镜序已变，请核对'}}
@@ -537,6 +538,9 @@ function onGridKeydown(e: KeyboardEvent) {
 }
 
 .storyboard {display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,24%,360px);gap:18px;align-items:start}
+@media (min-width:1100px) {
+  .storyboard.changing-frame {grid-template-columns:minmax(0,1fr) clamp(370px,36%,580px)}
+}
 .storyboard .shot-wall-grid {grid-template-columns:repeat(3, minmax(0, 1fr));gap:12px}
 .pick-shot {width:100%;font:inherit;text-align:left;cursor:pointer;background:transparent;color:inherit;border:0}
 .pick-shot[aria-pressed=true] {color:var(--accent)}

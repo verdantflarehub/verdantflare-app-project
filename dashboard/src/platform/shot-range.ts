@@ -58,14 +58,3 @@ export function throughShot(scene:DramaScene,start:string,end:string):ShotPick[]
 export function fixedFrame(shot:DramaShot) {
   return shot.selected_versions?.some(s=>s.purpose==='storyboard' || s.purpose==='keyframe')
 }
-export function replaceFrame(text:string,t:LookTarget,original:string|null,file:string) {
-  const root = JSON.parse(text)
-  const data:DramaBody = root.ai_short_drama
-  const episodes = data.episodes.filter(e=>e.key===t.episode)
-  const scenes = episodes.length===1 && episodes[0].scenes.filter(s=>s.key===t.scene)
-  const shots = scenes && scenes.length===1 && scenes[0].shots.filter(s=>s.key===t.shot)
-  if (!shots || shots.length!==1 || fixedFrame(shots[0]) || (shots[0].image_file_id ?? null)!==original ||
-      !file || original===file) throw Error('本镜画面或选用已变化，请重新核对。')
-  shots[0].image_file_id = file
-  return JSON.stringify(root)
-}

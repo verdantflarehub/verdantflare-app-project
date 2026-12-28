@@ -340,7 +340,7 @@ test('shotPreview resolves 4-tier visual hierarchy and shotSummary cleans author
   // shotSummary works with **画面：** / **动作：** as well as plain prose
   assert.equal(shotSummary(baseShot.overview), '荧光灯管频闪点亮，俯拍整间废弃浴室。 · 亚当在浴缸中猛然惊醒。')
   assert.equal(shotSummary('全黑画面，工业噪音切入。'), '全黑画面，工业噪音切入。')
-  assert.match(shotSummary(''), /查看本镜分镜依据/)
+  assert.match(shotSummary(''), /尚未填写镜头说明/)
 })
 
 test('location setups and usage setup/camera bindings round-trip and reject invalid layer references', () => {

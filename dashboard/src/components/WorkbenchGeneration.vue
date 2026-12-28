@@ -19,6 +19,7 @@ type Model = {
   qualityProfiles: string[]
   seconds?: { minimum: number; maximum: number }
   durations?: number[]
+  edit?: {max:number;inheritAspect:boolean}
   maxImages?: number
   acceptsUpload?: boolean
   referenceCount: number
@@ -54,6 +55,7 @@ const models = ref<Model[]>([]),
 const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
 const musicBounds = ref<{ min: number; max: number }>()
+const frame = computed(()=>props.medium==='image' && props.project.manifest.category==='ai_short_drama' && props.object.startsWith('frame/'))
 const choices = computed(() =>
   models.value.filter(
     (m) =>
@@ -62,11 +64,11 @@ const choices = computed(() =>
         ? props.fields.reference?.value
           ? m.mode !== 'text_to_video' && m.referenceCount === 1
           : m.mode === 'text_to_video'
-        : !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
+        : (frame.value && m.edit?.max) || !props.fields.reference?.value || m.maxImages || m.acceptsUpload),
   ),
 )
 function modelLabel(m: Model) {
-  const mode = video.value && videoModes.get(m.mode)
+  const mode = frame.value ? (m.edit?'原图编辑':'参考生成') : video.value && videoModes.get(m.mode)
   return [mode, m.label, m.path].filter(Boolean).join(' · ')
 }
 const videoModes = new Map([
@@ -158,6 +160,27 @@ function finished(r: Receipt) {
     (['completed', 'succeeded'].includes(r.status) && !!r.outputs?.length)
 }
 const outstanding = computed(() => result.value && (!finished(result.value) || !recorded.value))
+const compared = computed(() => frame.value && recorded.value && result.value?.outputs?.length === 1 &&
+  props.fields.candidate?.file_version === result.value.outputs[0].artifactId.slice(5))
+// Follow the current image task while this shot stays open. On interruption
+// or reopening, only a deliberate status lookup can resume the original task.
+const following = ref('')
+let checks = 0
+watch(() => {
+  const task = result.value
+  return frame.value && task && following.value === task.intentId && recorded.value &&
+    !props.disabled && !busy.value && !message.value && !finished(task) &&
+    ['accepted','queued','pending','processing','running','collecting'].includes(task.status)
+}, (ready, _, cleanup) => {
+  if (!ready) return
+  if (checks >= 12) { following.value = ''; return }
+  const timer = setTimeout(() => {
+    if (!active || document.hidden) { following.value = ''; return }
+    checks++
+    void run(false)
+  }, checks < 3 ? 4000 : 10000)
+  cleanup(() => clearTimeout(timer))
+})
 const key =
   'project.generation:' +
   JSON.stringify([
@@ -298,7 +321,7 @@ onMounted(() => {
   if (direct.value) void load()
 })
 function useOutput(artifactId: string, sha256: string) {
-  if (!recorded.value || !result.value?.taskId || props.unsaved || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
+  if (!recorded.value || !result.value?.taskId || (props.unsaved && !frame.value) || props.disabled || busy.value || !artifactId.startsWith('vfa1_')) return
   emit('record', [
     {
       object: props.object,
@@ -312,7 +335,7 @@ function useOutput(artifactId: string, sha256: string) {
   ])
 }
 async function run(submit: boolean) {
-  if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : props.unsaved)) return
+  if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : props.unsaved && !frame.value)) return
   const startingVersion = props.fields.generation?.version
   const previous = result.value
   const m = option.value
@@ -334,6 +357,7 @@ async function run(submit: boolean) {
       if (!active || props.unsaved || !ready.value || outstanding.value || option.value !== m ||
           props.fields.generation?.version !== startingVersion) return
     }
+    checks = 0
     baseVersion = props.fields.generation?.version ?? ''
     result.value = {
       versions: versions.value,
@@ -377,7 +401,8 @@ async function run(submit: boolean) {
             model: m.model,
             path: m.path,
             revision: m.revision,
-            aspectRatio: aspect.value,
+            ...(frame.value && m.edit ? {edit:true} : {}),
+            ...(frame.value && m.edit?.inheritAspect ? {} : {aspectRatio: aspect.value}),
             ...(resolution.value && m.path !== 'midjourney' ? { resolution: resolution.value } : {}),
             ...(video.value
               ? {
@@ -405,6 +430,7 @@ async function run(submit: boolean) {
       (result.value.taskId && result.value.taskId !== raw.taskId)
     )
       throw Error()
+    if (frame.value && submit) following.value = intentId
     result.value = { ...result.value, status: raw.status, ...(raw.taskId ? { taskId: raw.taskId } : {}) }
     localStorage.setItem(key, journal())
     if (['completed', 'succeeded'].includes(raw.status)) {
@@ -477,7 +503,8 @@ async function run(submit: boolean) {
       <select v-else data-testid="generation-model" aria-label="生成模型" v-model="selected">
         <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
-      <span v-if="option.aspectRatios.length === 1">{{ aspect }}</span>
+      <span v-if="frame && option.edit?.inheritAspect">沿用原画幅</span>
+      <span v-else-if="option.aspectRatios.length === 1">{{ aspect }}</span>
       <select v-else-if="option.aspectRatios.length > 1" data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
       </select>
@@ -503,6 +530,7 @@ async function run(submit: boolean) {
       /></label>
     </template>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
+    <small v-if="frame && option && !option.edit">按原图参考生成，画面其他部分也可能变化。</small>
     <small v-if="invalid && (!music || musicBounds)" role="status">{{ invalid }}</small>
     <button
       v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
@@ -511,28 +539,29 @@ async function run(submit: boolean) {
       data-testid="generate"
       @click="run(true)"
     >
-      {{ unsaved ? '保存并生成' : '生成' }}{{ video ? '视频' : music ? '音乐' : '图像' }}
+      {{ frame ? '生成候选图' : (unsaved ? '保存并生成' : '生成') + (video ? '视频' : music ? '音乐' : '图像') }}
     </button>
-    <p v-if="result">
+    <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}
-      <button class="btn" :disabled="busy || disabled || unsaved" data-testid="query-generation" @click="run(false)">
+      <button v-if="!frame || (outstanding && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || (unsaved && !frame)" data-testid="query-generation" @click="run(false)">
         查询原单
       </button>
     </p>
-    <p v-if="stale">当前稿与生成时不同，旧任务只能作为候选查看。</p>
+    <p v-if="stale && !frame">当前稿与生成时不同，旧任务只能作为候选查看。</p>
     <small v-if="result && !busy && !disabled && !recorded && finished(result)">待存入项目，请查询原单确认。</small>
-    <small v-if="recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
+    <small v-if="!frame && recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
     <button
-      v-for="(output, i) in recorded ? result?.outputs : []"
+      v-for="(output, i) in recorded && !compared ? result?.outputs : []"
       :key="output.artifactId"
       class="btn"
       :disabled="
         disabled ||
-        unsaved ||
+        (unsaved && !frame) ||
         busy ||
         !output.artifactId.startsWith('vfa1_') ||
         fields.candidate?.file_version === output.artifactId.slice(5)
       "
+      :data-testid="'view-candidate-'+i"
       @click="useOutput(output.artifactId, output.sha256)"
     >
       查看候选 {{ i + 1 }}

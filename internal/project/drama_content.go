@@ -769,6 +769,11 @@ func (s *Service) checkDramaRevision(ctx context.Context, p Principal, m Manifes
 		if e != nil {
 			return e
 		}
+		if p.ReviewOrigin != "human_interactive" {
+			if err := protectFrameEdits(prior, current, old); err != nil {
+				return err
+			}
+		}
 		if err := checkVersionHistory(prior, current, old, m); err != nil {
 			return err
 		}

@@ -1,0 +1,212 @@
+package project
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+)
+
+// Keep the image edit off the shot's video workbench. A receipt can arrive
+// after the user changes the shot, but it must not replace the current image.
+func frameObject(object string) bool {
+	return strings.HasPrefix(object, "frame/") && strings.Count(object, "/") == 3
+}
+
+func frameShot(d contentObject, object string) contentObject {
+	if !frameObject(object) {
+		return nil
+	}
+	k := strings.Split(object, "/")
+	ep := uniqueDramaObject(d["episodes"], k[1])
+	scene := uniqueDramaObject(ep["scenes"], k[2])
+	return uniqueDramaObject(scene["shots"], k[3])
+}
+
+func editableFrame(shot contentObject) bool {
+	for _, v := range listOf(shot["selected_versions"]) {
+		purpose := str(objectOf(v)["purpose"])
+		if purpose == "storyboard" || purpose == "keyframe" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r CommitRequest) (preparePlan, error) {
+	ops := *r.Changes.Workbench
+	object := ops[0].Object
+	if m.Category != "ai_short_drama" || !frameObject(object) {
+		return preparePlan{}, ErrForbidden
+	}
+	if len(ops) == 1 && ops[0].Field == "generation" && ops[0].Action == "edit" {
+		// An original receipt may be recovered even if the document advanced.
+		w, err := readWorkbench(m)
+		if err != nil {
+			return preparePlan{}, err
+		}
+		if !w[object]["source"].Human {
+			return preparePlan{}, ErrConflict
+		}
+		return prepareWorkbench(true)(m, r)
+	}
+	if len(ops) != 3 {
+		return preparePlan{}, ErrInvalid
+	}
+	for _, op := range ops {
+		if op.Object != object || op.Action != "edit" || (op.Field != "prompt" && op.Field != "reference" && op.Field != "source") {
+			return preparePlan{}, ErrInvalid
+		}
+	}
+	plan, err := prepareWorkbench(true)(m, r)
+	if err != nil {
+		return preparePlan{}, err
+	}
+	w, err := readWorkbench(plan.Manifest)
+	if err != nil {
+		return preparePlan{}, err
+	}
+	row := w[object]
+	doc, ok := crewDocument(m)
+	if !ok || !doc.Valid() || doc.VersionID != row["source"].Value || strings.TrimSpace(row["prompt"].Value) == "" {
+		return preparePlan{}, ErrConflict
+	}
+	d, err := s.readDramaRevision(ctx, p, m, r.ExpectedRevisionID)
+	if err != nil {
+		return preparePlan{}, err
+	}
+	shot := frameShot(d, object)
+	if !editableFrame(shot) || !ValidID(row["reference"].Value) || shot["image_file_id"] != row["reference"].Value {
+		return preparePlan{}, ErrConflict
+	}
+	return plan, nil
+}
+
+type frameRequest struct {
+	Project  string `json:"project_id"`
+	Expected string `json:"expected_revision_id"`
+	Commit   string `json:"commit_id"`
+	Changes  struct {
+		Frame *frameChoice `json:"set_shot_frame"`
+	} `json:"changes"`
+}
+
+type frameChoice struct {
+	Object  string `json:"object"`
+	File    string `json:"file_id"`
+	Version string `json:"version_id"`
+}
+
+var frameImage = regexp.MustCompile("(?i)[.](png|jpe?g|webp|gif|avif)$")
+
+// Expand the one-shot operation on the server. Never post the full screenplay
+// from the browser or use its inline update limit for large productions.
+func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameRequest) (Result, error) {
+	if p.ReviewOrigin != "human_interactive" {
+		return Result{}, ErrForbidden
+	}
+	op := r.Changes.Frame
+	if op == nil || !frameObject(op.Object) || !workObject.MatchString(op.Object) || !ValidID(op.File) || !ValidID(op.Version) || !ValidID(r.Project) || !ValidID(r.Expected) || !ValidID(r.Commit) {
+		return Result{}, ErrInvalid
+	}
+	if err := writable(ctx, s.db, p, r.Project); err != nil {
+		return Result{}, err
+	}
+	doc, err := s.publicationDocument(ctx, p, r.Project, r.Expected)
+	if err != nil {
+		return Result{}, err
+	}
+	m := doc.Opened.Manifest
+	shot := frameShot(objectOf(doc.Root["ai_short_drama"]), op.Object)
+	if shot == nil || shot["image_file_id"] == op.File || !editableFrame(shot) {
+		return Result{}, ErrConflict
+	}
+	w, err := readWorkbench(m)
+	if err != nil {
+		return Result{}, err
+	}
+	row := w[op.Object]
+	found := false
+	for _, f := range m.Files {
+		if f.ID == op.File && f.Content.VersionID == op.Version && frameImage.MatchString(f.Path) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return Result{}, ErrConflict
+	}
+	for key, other := range w {
+		if _, generated := other["generation"].CandidateInputs[op.Version]; !generated {
+			continue
+		}
+		var receipt previewReceipt
+		if json.Unmarshal([]byte(row["generation"].Value), &receipt) != nil || !ValidID(receipt.Revision) || (receipt.Status != "completed" && receipt.Status != "succeeded") {
+			return Result{}, ErrConflict
+		}
+		matches := false
+		for _, output := range receipt.Outputs {
+			if output.ID == "vfa1_"+op.Version {
+				matches = true
+				break
+			}
+		}
+		previous, _, err := revision(ctx, s.db, p.OrganizationID, r.Project, receipt.Revision)
+		if err != nil {
+			return Result{}, err
+		}
+		k := strings.Split(op.Object, "/")
+		scope := CrewAssignment{EpisodeKey: k[1], SceneKey: k[2], TargetKey: k[3]}
+		if !matches || !crewWorkCurrent(scope, previous, m) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || row["reference"].Value != shot["image_file_id"] ||
+			row["candidate"].Value != op.File || !previewSelectable(m, w, key, row["candidate"]) {
+			return Result{}, ErrConflict
+		}
+	}
+	shot["image_file_id"] = op.File
+	expanded, err := doc.commit(r.Commit)
+	if err != nil {
+		return Result{}, err
+	}
+	return s.commitPrepared(ctx, p, expanded, r, false, func(old Manifest, req CommitRequest) (preparePlan, error) {
+		plan, err := changedWithInlineLimit(old, req, MaxManifestBytes)
+		if err != nil {
+			return preparePlan{}, err
+		}
+		if row == nil {
+			row = map[string]workField{}
+			w[op.Object] = row
+		}
+		row["adopted"] = workField{workValue: workValue{Value: op.File, FileVersion: op.Version}, Human: true, Version: r.Commit}
+		if plan.Manifest.Extensions == nil {
+			plan.Manifest.Extensions = map[string]json.RawMessage{}
+		}
+		plan.Manifest.Extensions[workbenchKey], err = json.Marshal(w)
+		return plan, err
+	})
+}
+
+// A later director or MCP update may carry the user's choice forward, but
+// cannot replace it or adopt a generated frame on the user's behalf.
+func protectFrameEdits(before, after contentObject, old Manifest) error {
+	if old.Category != "ai_short_drama" {
+		return nil
+	}
+	w, err := readWorkbench(old)
+	if err != nil {
+		return err
+	}
+	for key, row := range w {
+		if !frameObject(key) {
+			continue
+		}
+		current := str(frameShot(before, key)["image_file_id"])
+		file := str(frameShot(after, key)["image_file_id"])
+		if row["adopted"].Human && (current != file || editableFrame(frameShot(before, key)) && !editableFrame(frameShot(after, key))) {
+			return ErrForbidden
+		}
+		if current != file && file != "" && file == row["candidate"].Value {
+			return ErrForbidden
+		}
+	}
+	return nil
+}

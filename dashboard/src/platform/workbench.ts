@@ -375,6 +375,7 @@ export function workObjects(c: ProjectContent | null, w: Workbench, noun: string
     ),
   )
   for (const [key, fields] of Object.entries(w)) {
+    if (c?.ai_short_drama && /^frame(\/[a-zA-Z0-9_-]+){3}$/.test(key)) continue
     if (key.startsWith('range/') && fields.order?.human) continue
     if (key === mvAudioObject || (originalKey(key) && Object.keys(fields).every(field => field === 'reference'))) continue
     if (!items.has(key)) add(key, fields.title?.value || (key === 'main' ? noun + ' 1' : key))

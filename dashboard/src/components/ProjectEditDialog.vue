@@ -157,7 +157,7 @@ const pendingElsewhere = computed(() => {
 })
 const previousRevision = computed(() => {
   const record = pending.value && editor?.pending()?.request
-  return !!record && !!(record.changes.set_score_source || record.changes.replace_shot) && record.expected_revision_id !== project.value.revision_id
+  return !!record && !!(record.changes.set_score_source || record.changes.set_shot_frame || record.changes.replace_shot) && record.expected_revision_id !== project.value.revision_id
 })
 async function save(status = false) {
   if (!editor || !alive || busy.value || hidden.value || denied.value || pendingElsewhere.value) return

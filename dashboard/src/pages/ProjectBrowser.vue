@@ -641,7 +641,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           </section>
         </template>
         <div v-else-if="!content" class="state">暂无业务内容。</div>
-        <ShortDramaProject v-else-if="drama" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
+        <ShortDramaProject v-else-if="drama" @updated="acceptReader" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
         <CreativeVideoProject v-else-if="creative" :reader="reader" :tab="activeTab?.key || 'overview'" @saved="creativeSaved" />
         <ImageProject v-else-if="image" :reader="reader" :tab="activeTab?.key || 'works'" />
         <ShortVideoProject v-else-if="video" :reader="reader" :tab="activeTab?.key || 'storyboards'" />

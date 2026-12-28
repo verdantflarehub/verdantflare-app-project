@@ -155,7 +155,10 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 			files[f.ID] = f.Content.VersionID
 		}
 	}
-	for _, row := range data {
+	for object, row := range data {
+		if adopted := row["adopted"]; frameObject(object) && adopted.Human && (adopted.FileVersion == "" || files[adopted.Value] != adopted.FileVersion) {
+			return ErrConflict
+		}
 		for _, key := range []string{"reference", "selected", "candidate"} {
 			current := row[key]
 			if current.Value != "" && (current.FileVersion == "" || files[current.Value] != current.FileVersion) {
@@ -405,6 +408,13 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 			return "", err
 		}
 		row := original[op.Object]
+		if frameObject(op.Object) {
+			doc, ok := crewDocument(source)
+			if source.Category != "ai_short_drama" || !ok || !doc.Valid() || row["source"].Value != doc.VersionID ||
+				!row["source"].Human || !row["reference"].Human || !row["prompt"].Human || !ValidID(row["reference"].FileVersion) {
+				return "", ErrConflict
+			}
+		}
 		if strings.TrimSpace(row["prompt"].Value) == "" || receipt.Versions == "" ||
 			(previewInputsFor(source, row) != receipt.Versions && generationInputs(source.Category, row) != receipt.Versions) {
 			return "", ErrConflict
@@ -440,6 +450,14 @@ func previewSelectable(m Manifest, w workbench, object string, choice workField)
 
 func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
 	ops := *r.Changes.Workbench
+	if slices.ContainsFunc(ops, func(op WorkbenchChange) bool { return frameObject(op.Object) }) {
+		if len(ops) != 1 || ops[0].Action != "attach" {
+			return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) { return s.prepareFrame(ctx, p, m, req) })
+		}
+		if ops[0].Field != "candidate" {
+			return Result{}, ErrForbidden
+		}
+	}
 	if len(ops) != 1 || ops[0].Action != "attach" {
 		if slices.ContainsFunc(ops, func(op WorkbenchChange) bool { return op.Object == mvAudioObject }) {
 			return Result{}, ErrForbidden
@@ -487,6 +505,9 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) {
 		if generated {
 			provider := map[string]string{"music": "music", "image": "image", "creative_video": "video", "ai_short_drama": "video", "video": "video"}[m.Category]
+			if m.Category == "ai_short_drama" && frameObject(op.Object) {
+				provider = "image"
+			}
 			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || (provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" })) || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
 				return preparePlan{}, ErrForbidden
 			}
@@ -571,6 +592,9 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 				return preparePlan{}, ErrInvalid
 			}
 			seen[k] = true
+			if frameObject(op.Object) && (!human || m.Category != "ai_short_drama") {
+				return preparePlan{}, ErrForbidden
+			}
 			if op.Object == mvAudioObject {
 				if !human || op.Field != "reference" || op.Action != "edit" || op.Value == nil || !ValidID(*op.Value) ||
 					m.Category != "creative_video" || string(m.Extensions[productionFormatKey]) != `"mv"` || len(m.Extensions[sourceWorkKey]) > 0 ||

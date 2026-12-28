@@ -1,7 +1,8 @@
+import { orderedEdit, editHash } from '../src/platform/project-edit.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { rangeChanges, replaceFrame, shotRange, throughShot } from '../src/platform/shot-range.ts'
-import { orderWorkbench,workObjects } from '../src/platform/workbench.ts'
+import { rangeChanges, fixedFrame, shotRange, throughShot } from '../src/platform/shot-range.ts'
+import { orderWorkbench,workObjects,previewSelectable,previewInputsFor } from '../src/platform/workbench.ts'
 import { renderer } from './vue-render.ts'
 const id=(n:number)=>'01900000-0000-7000-8000-'+String(n).padStart(12,'0')
 const choose=(...keys:string[])=>keys.map(shot=>({scene:'s',shot}))
@@ -41,17 +42,27 @@ test('ranges reject skipped, unknown, duplicate, cross-scene and untimed shots',
   shots[1].duration_seconds=null
   assert.match(run(choose('b','a')).error,/b 时长未定/)
 })
-test('standalone replacement retains other episodes and versions, refuses selected frames and stale originals',()=>{
-  const {drama,shots}=fixture()
-  drama.episodes.push({...structuredClone(drama.episodes[0]),key:'other'})
-  const text=()=>JSON.stringify({ai_short_drama:drama})
-  const where={episode:'e',scene:'s',shot:'b'}
-  const result=JSON.parse(replaceFrame(text(),where,null,id(9))).ai_short_drama
-  assert.equal(result.episodes[0].scenes[0].shots[1].image_file_id,id(9))
-  assert.deepEqual(result.episodes[1],drama.episodes[1])
-  assert.throws(()=>replaceFrame(text(),where,id(4),id(9)))
+test('frame choice pins exactly one episode, scene, shot and image version',async()=>{
+  const {shots,project,drama,work}=fixture()
+  const object='frame/e/s/b'
+  const op={file_id:id(7),version_id:id(8),object}
+  const request={project_id:id(1),expected_revision_id:id(2),commit_id:id(3),changes:{set_shot_frame:op}}
+  const ordered=orderedEdit(request)
+  assert.deepEqual(Object.keys(ordered.changes.set_shot_frame),['object','file_id','version_id'])
+  assert.equal(await editHash(request),await editHash(ordered))
+  for(const bad of [{object:'frame/s/b'},{object:'shot/e/s/b'},{version_id:''},{path:'direct.png'}])
+    assert.throws(()=>orderedEdit({...request,changes:{set_shot_frame:{...op,...bad}}}))
+  assert.throws(()=>orderedEdit({...request,changes:{...request.changes,workbench:[]}}))
+  assert.equal(fixedFrame(shots[1]),false)
   shots[1].selected_versions.push({purpose:'keyframe',version_key:'v'})
-  assert.throws(()=>replaceFrame(text(),where,null,id(9)))
+  assert.equal(fixedFrame(shots[1]),true)
+  const row=work[object]={prompt:{value:'风灯移到右侧',human:true,version:id(4)}}
+  project.manifest.files.push({file_id:id(7),path:'workbench/candidate/frame.png',content_ref:{version_id:id(8)}})
+  row.generation={candidate_inputs:{[id(8)]:previewInputsFor(project,row)}}
+  assert.equal(workObjects({ai_short_drama:drama},work,'镜头').length,3)
+  assert.equal(previewSelectable(project,work,object,id(7)),true)
+  row.prompt.version=id(5)
+  assert.equal(previewSelectable(project,work,object,id(7)),false)
 })
 test('multi-select prepares and commits once, checks the exact revision and reopens from either shot',async t=>{
   const old=globalThis.window, doc=globalThis.document, data=new Map()

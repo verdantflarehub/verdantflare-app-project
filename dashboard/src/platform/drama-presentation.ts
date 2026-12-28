@@ -113,12 +113,12 @@ export function shotPreview(shot: DramaShot, filePath?: (fileId: string) => stri
  * without locking onto a single hardcoded field prefix like `**时空：**`. */
 export function shotSummary(overview: string | null | undefined, drama?: ProjectContent['ai_short_drama']): string {
   const resolved = dramaText(overview, drama)
-  if (!resolved.trim()) return '查看本镜分镜依据、机位参数与关联素材。'
+  if (!resolved.trim()) return '尚未填写镜头说明。'
   const lines = resolved
     .split(/\r?\n/)
     .map(line => line.replace(/^#{1,6}\s+/, '').replace(/^[-*+]\s+/, '').replace(/\*\*/g, '').replace(/^\s*\||\|\s*$/g, '').replace(/\s*\|\s*/g, ' · ').trim())
     .filter(line => line && !/^[-:| ·]+$/.test(line))
-  if (!lines.length) return '查看本镜分镜依据、机位参数与关联素材。'
+  if (!lines.length) return '尚未填写镜头说明。'
   const priority = lines.filter(line => /^(画面|动作|内容|描述|视觉|梗概|镜头|时空|机位|景别)[：:]/.test(line))
   const chosen = (priority.length ? priority : lines).map(line => line.replace(/^(画面|动作|内容|描述|视觉|梗概)[：:]\s*/, '').trim()).filter(Boolean)
   return chosen.join(' · ') || lines.join(' · ')
