@@ -112,3 +112,23 @@ func TestShotLookMultipleAndSegments(t *testing.T) {
 		t.Fatal("segment overwritten")
 	}
 }
+
+func TestShotLookKeepsCharacterAppearanceCover(t *testing.T) {
+	original, local := id(11), id(12)
+	files := map[string]File{original: {Path: "portrait.jpg"}, local: {Path: "costume.png"}}
+	version := "look_01900000000070008000000000000001"
+	g := contentObject{"kind": "character", "file_ids": []any{original}, "versions": []any{contentObject{
+		"key": version, "state_key": "day", "file_refs": []any{contentObject{"file_id": local, "purpose": "image"}},
+	}}}
+	if got := dramaCharacterCoverFileID(g, files); got != original {
+		t.Fatal("shot costume replaced shared portrait")
+	}
+	delete(g, "file_ids")
+	if got := dramaCharacterCoverFileID(g, files); got != "" {
+		t.Fatal("used a shot-only version for a missing cover")
+	}
+	g["selected_versions"] = []any{contentObject{"version_key": version, "state_key": "day", "purpose": "image"}}
+	if got := dramaCharacterCoverFileID(g, files); got != local {
+		t.Fatal("ignored explicit global selection")
+	}
+}

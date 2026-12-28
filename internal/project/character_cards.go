@@ -242,14 +242,35 @@ func dramaCharacterCoverFileID(g contentObject, manifestFiles map[string]File) s
 		f, ok := manifestFiles[fid]
 		return ok && isImagePath(f.Path)
 	}
+	// A version pinned for one shot isn't the portrait of the whole cast
+	// member. Only an explicit shared selection can promote it to that cover.
+	selected := map[string]bool{}
+	for _, raw := range listOf(g["selected_versions"]) {
+		selected[str(objectOf(raw)["version_key"])] = true
+	}
+	fallback := ""
 	for _, rawV := range listOf(g["versions"]) {
 		v := objectOf(rawV)
+		key := str(v["key"])
+		if !selected[key] && shotLookKey.MatchString(key) {
+			continue
+		}
 		for _, rawRef := range listOf(v["file_refs"]) {
 			fid := str(objectOf(rawRef)["file_id"])
-			if check(fid) {
+			if !check(fid) {
+				continue
+			}
+			if selected[key] {
 				return fid
 			}
+			if fallback == "" {
+				fallback = fid
+			}
+			break
 		}
+	}
+	if fallback != "" {
+		return fallback
 	}
 	for _, rawID := range listOf(g["file_ids"]) {
 		fid := str(rawID)

@@ -103,7 +103,7 @@ func crewDramaInputs(root contentObject, a CrewAssignment) contentObject {
 		return nil
 	}
 	refs := contentObject{}
-	out := contentObject{"project_script": d["script_file_id"], "script": ep["script_file_id"], "episode": ep["overview"], "scene": scene["overview"], "definitions": scene["definition_refs"]}
+	out := contentObject{"project_script_file_id": d["script_file_id"], "script_file_id": ep["script_file_id"], "episode": ep["overview"], "scene": scene["overview"], "definitions": scene["definition_refs"]}
 	for _, field := range []string{"title", "overview", "script_anchor", "duration_seconds", "segments", "image_file_id", "reference_file_ids", "selected_versions", "selected_result_file_id", "definition_refs", "continuity_keys"} {
 		out[field] = shot[field]
 	}
@@ -159,6 +159,28 @@ type crewInputCheck struct {
 	source        string
 	manifest      Manifest
 	before, after contentObject
+	unchanged     map[string]File
+}
+
+// A definition, reference or script may be updated under the same file ID
+// without rewriting project-content. Reuse the document's file validation on
+// just the active shot. Appending a candidate does not change any prior file.
+func unchangedCrewFiles(old, current Manifest) map[string]File {
+	files := make(map[string]File, len(current.Files))
+	for _, f := range current.Files {
+		files[f.ID] = f
+	}
+	changed := false
+	for _, f := range old.Files {
+		if next, ok := files[f.ID]; !ok || next.Content != f.Content {
+			delete(files, f.ID)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return files
 }
 
 func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer, p Principal, a CrewAssignment, head string, current Manifest) (bool, error) {
@@ -174,6 +196,9 @@ func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer,
 			return false, err
 		}
 		check.source, check.manifest, check.before = a.Revision, old, nil
+		if current.Category == "ai_short_drama" {
+			check.unchanged = unchangedCrewFiles(old, current)
+		}
 	}
 	old := check.manifest
 	if !crewWorkCurrent(a, old, current) {
@@ -184,7 +209,7 @@ func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer,
 	if !ok || !valid {
 		return false, nil
 	}
-	if x == y {
+	if x == y && (!x.Valid() || check.unchanged == nil) {
 		return true, nil
 	}
 	if current.Category != "ai_short_drama" || !x.Valid() || !y.Valid() {
@@ -197,6 +222,13 @@ func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer,
 		}
 		check.before = before
 	}
+	base := crewDramaInputs(check.before, a)
+	if base == nil || (check.unchanged != nil && checkCurrentFiles(base, check.unchanged, "shot") != nil) {
+		return false, nil
+	}
+	if x == y {
+		return true, nil
+	}
 	if check.after == nil {
 		after, ok, err := s.readProjectContentDoc(ctx, p, current, head)
 		if err != nil || !ok {
@@ -204,6 +236,5 @@ func (check *crewInputCheck) current(s *Service, ctx context.Context, q queryer,
 		}
 		check.after = after
 	}
-	base := crewDramaInputs(check.before, a)
-	return base != nil && contentEqual(base, crewDramaInputs(check.after, a)), nil
+	return contentEqual(base, crewDramaInputs(check.after, a)), nil
 }
