@@ -4,7 +4,8 @@ import { currentWork, readProduction, workMedia, type reviewForShot, type WorkPa
 import { callTool } from './mcp.ts'
 
 export function singleChoice(shot: DramaShot, adopted: ReturnType<typeof reviewForShot>) {
-  return resolveChoice(shot,adopted.filter(({row,kind}) => isSingle(row,kind)).map(({file}) => file.file_id))
+  const files=adopted.filter(({row,kind}) => isSingle(row,kind)).map(({file}) => file.file_id)
+  return {...resolveChoice(shot,files),combined:adopted.some(({row})=>row.target_kind==='shot_range')}
 }
 
 function isSingle(row:WorkPage['items'][number],kind:string) {
@@ -71,7 +72,10 @@ export async function readSingleChoice(reader:ProjectReader, position:{episode:s
   if (!shot) return
   try {
     const choices=await readShotChoices(reader,signal)
-    return choices?.(position.episode,position.scene,shot).single
+    const result=choices?.(position.episode,position.scene,shot)
+    if (!result) return
+    const {single,range}=result
+    return {...single,combined:!!range && range!=='unverified' && range.selected,unknown:range==='unverified'}
   } catch {
     return {...singleChoice(shot,[]),unknown:true}
   }

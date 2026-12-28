@@ -368,7 +368,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
       />
 
       <DramaShotDetail ref="shotDetail" :single-selected="dialogPanel?.singleSelected" :reviewable-takes="dialogPanel?.reviewableTakes" @updated="emit('updated',$event)"
-        :combined-selected="dialogPanel?.combinedSelected"
+        :has-range-review="dialogPanel?.hasRangeReview"
         v-else-if="q('shot') && !board && q('view') !== 'editing'"
         :reader="reader"
         :q="q"

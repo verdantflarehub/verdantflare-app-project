@@ -6,7 +6,7 @@ import { ProjectReader, type DramaVersion, type DramaSelection } from '../../pla
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
-const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; boardFile?:string|null; selectionUnknown?: boolean; previewKey?: string; playingFile?: string; materialMode?: boolean; downloadable?: boolean; fixed?: boolean }>()
+const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; boardFile?:string|null; selectionUnknown?: boolean; combinedSelected?: boolean; previewKey?: string; playingFile?: string; materialMode?: boolean; downloadable?: boolean; fixed?: boolean }>()
 const route = useRoute(), router = useRouter()
 const purposeName: Record<string, string> = { whitebox: '白模工程', lighting: '环境与灯光方案', storyboard: '分镜图', keyframe: '关键帧', segment_video: '片段视频', shot_video: '整镜视频', video: '视频', image: '图像', preview: '预览', audio: '音频', project: '可编辑工程', subtitle: '字幕', text_layer: '后期字层' }
 const selectedKeys = computed(() => new Set([props.selectedKey, ...(props.selections || []).map(s => s.version_key)].filter(Boolean)))
@@ -45,7 +45,8 @@ function showMoreFiles() { visibleCount.value = Math.min(visibleCount.value + fi
 const reviewName = (state: string) => ({ unreviewed: '未审核', in_review: '审核中', approved: '此版已有审核记录', rejected: '需修改' }[state] || '未审核')
 function selectionName(v:DramaVersion, history=false) {
   if (props.selectionUnknown && v.purpose==='shot_video') return '选用待核对'
-  if (selectedKeys.value.has(v.key)) return '项目选用'
+  if (selectedKeys.value.has(v.key)) return props.combinedSelected && v.purpose==='shot_video'
+    ? '原分镜 · 恢复后使用' : '项目选用'
   return history ? '未选用' : '未选用候选'
 }
 function versionNote(v:DramaVersion) {
@@ -66,7 +67,7 @@ function select(field: string, value: string) { void router.push({ path: route.p
     <template v-else>
       <p v-if="boardFile===null" role="alert">本镜分镜图不可用，请核对版本。</p>
       <p v-else-if="boardFile===undefined && !version" class="muted">当前修订或状态没有指定的版本，请重新选择。</p>
-      <div v-if="!fixed && !playingFile && (versions.length > 1 || (boardFile!==undefined && versions.length))" class="toolbar"><label>当前查看版本<select :value="version?.key || ''" @change="select('version', ($event.target as HTMLSelectElement).value)"><option v-if="boardFile!==undefined" disabled value="">{{boardFile?'本镜分镜图 · 已选用':'本镜分镜图 · 待核对'}}</option><option v-for="v in versions" :key="v.key" :value="v.key">{{ v.label }}{{ selectedKeys.has(v.key) ? ' · 项目选用' : '' }}{{ v.purpose ? ' · ' + (purposeName[v.purpose] || '制作成果') : '' }}</option></select></label></div>
+      <div v-if="!fixed && !playingFile && (versions.length > 1 || (boardFile!==undefined && versions.length))" class="toolbar"><label>当前查看版本<select :value="version?.key || ''" @change="select('version', ($event.target as HTMLSelectElement).value)"><option v-if="boardFile!==undefined" disabled value="">{{boardFile?'本镜分镜图 · 已选用':'本镜分镜图 · 待核对'}}</option><option v-for="v in versions" :key="v.key" :value="v.key">{{ v.label }}{{ selectedKeys.has(v.key) ? ' · '+selectionName(v) : '' }}{{ v.purpose ? ' · ' + (purposeName[v.purpose] || '制作成果') : '' }}</option></select></label></div>
       <DramaFile v-if="boardFile" :reader="reader" :file-id="boardFile" label="本镜选用分镜图" :hide-label="!!versions.length" />
       <p v-if="!playingFile && versions.length && !(downloadable && fixed)" class="muted">切换查看不会更改项目选用。</p>
       <div class="version-grid"><article v-for="v in displayed" :key="v.key" :class="{ 'delivery-film': downloadable && files.length === 1 && files[0].purpose === 'video' }"><h3 v-if="!materialMode">{{ v.label }} <span class="muted">{{ selectionName(v) }}</span></h3><figure v-if="files.length || materialMode" class="material-preview"><div class="thumb-grid"><DramaFile thumbnail :downloadable="downloadable" :hide-label="materialMode" v-for="(f, index) in visibleFiles" :key="f.file_id" :reader="reader" :file-id="f.file_id" :label="`${v.label} · ${purposeName[f.purpose] || '成果文件'}`" :gallery="{ id: `version-${v.key}`, items: galleryItems, index }" /></div>

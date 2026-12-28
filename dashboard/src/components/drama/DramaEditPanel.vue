@@ -681,9 +681,10 @@ watch([statusRun,()=>props.playingTake],()=>{
   stopStatus()
   if (open.value && statusRun.value) void checkRun()
 })
-const combinedSelected=computed(()=>adopted.value.some(item=>item.row.target_kind==='shot_range'))
+const hasRangeReview=computed(()=>unavailableRanges.value.length>0 ||
+  [...adopted.value,...reviews.value].some(item=>item.row.target_kind==='shot_range'))
 const singleSelected=computed(()=>shot.value && {
-  ...singleChoice(shot.value,adopted.value), unknown:failed.value || outdated.value || loading.value
+  ...singleChoice(shot.value,adopted.value), unknown:failed.value || outdated.value || loading.value || unavailableRanges.value.length>0
 })
 function inPlayer(item:typeof reviews.value[number]) {
   return !!props.reviewHost && item.kind==='video' && item.row.stage==='shooting' && item.row.target_kind==='shot' &&
@@ -693,7 +694,7 @@ const separateAdopted=computed(()=>adopted.value.filter(item=>!inPlayer(item)))
 const visibleReviews=computed(()=>reviews.value.map(item=>({...item,inline:inPlayer(item)}))
   .filter(item=>!item.inline || item.file.file_id===props.playingTake))
 const reviewableTakes=computed(()=>reviews.value.filter(inPlayer).map(item=>item.file.file_id))
-defineExpose({openDocument,openNewLook,stale,combinedSelected,singleSelected,reviewableTakes})
+defineExpose({openDocument,openNewLook,stale,hasRangeReview,singleSelected,reviewableTakes})
 async function preview() {
   if(!active() || !choice.value || !(manual.value?manualText.value:input.value).trim() || busy.value || pending.value)return
   if(intent.value==='frame'){showFrame();return}

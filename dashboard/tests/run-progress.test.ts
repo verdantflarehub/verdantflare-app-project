@@ -367,6 +367,36 @@ test('production progress resolves only this page of archived takes, including a
  assert.match(ui.html(),/已完成/)
 })
 
+const selectedRange={kind:'crew',task_id:'range',generation:'g',phase:'selected',stage:'shooting',
+ target_kind:'shot_range',target_key:'sh0',shot_keys:['sh0','sh1'],episode_key:'ep',scene_key:'river',
+ input_revision_id:'fixed',production_revision_id:'fixed',input_count:1,input_files:[{file_id:'ref',version_id:'ref-v'}],
+ selected_event_id:'take',selection_event_id:'decision',selected_file:{file_id:'combined',version_id:'combined-v'}}
+const rangeFiles=['ref','combined'].map(file_id=>({file_id,path:file_id+(file_id==='ref'?'.png':'.mp4'),content_ref:{version_id:file_id+'-v'}}))
+
+test('a task for a retained single take distinguishes a combined selection from a restored one', async t=>{
+ const run=refs[6]
+ const log={file_id:'log',role:'record',path:'Candidates/video/'+createHash('sha256').update(run.run_id).digest('hex')+'.json'}
+ const version={key:'take-single',purpose:'shot_video',label:'原片',basis_revision_id:projectID,change_record_file_id:'log',
+  file_refs:[{file_id:'one',purpose:'video',content_ref:{version_id:'single'}}]}
+ const source=boundReader([{...namedShots[0],versions:[version],result_file_ids:['one'],selected_result_file_id:'one',
+   selected_versions:[{purpose:'shot_video',version_key:version.key}]},namedShots[1]])
+ const reader={...source,project:{...source.project,can_write:true,head_revision_id:'fixed',manifest:{...project.manifest,files:[log,...rangeFiles]}},
+   file:()=>log,download:async()=>({version:{version_id:'single',mime:'video/mp4',sha256:'b'.repeat(64),size:41}}),
+   document:async()=>({mime:'application/json',text:JSON.stringify({run_ref:run,version_id:'single',episode_key:'ep',scene_key:'river',
+    shot_key:'sh0',input_revision_id:projectID,sha256:'b'.repeat(64),size:41})})}
+ let items=[selectedRange]
+ const ui=await renderer({request:async({body}:any)=>boundResponse(body.offset),read:async()=>({project_id:projectID,head_revision_id:'fixed',items})})
+   .mount('components/ProjectShared.vue',{reader,tab:'runs'},detail)
+ t.after(ui.unmount)
+ assert.match(ui.html(),/原分镜 · 恢复后使用/)
+ assert.doesNotMatch(ui.html(),/此版已选用/)
+ items=[]
+ await ui.click('refresh-runs')
+ await ui.settle()
+ assert.match(ui.html(),/此版已选用/)
+ assert.doesNotMatch(ui.html(),/恢复后使用/)
+})
+
 test('fixed take reflects live shooting decisions only at the current revision', async t=>{
  const files=['one','two'].map(file_id=>({file_id,path:file_id+'.mp4',content_ref:{version_id:file_id+'-v'}}))
  const versions=files.map(({file_id,content_ref})=>({key:'take-'+file_id,label:'原片 '+file_id,purpose:'shot_video',
@@ -399,7 +429,29 @@ test('fixed take reflects live shooting decisions only at the current revision',
  assert.match(await status([row],'fixed','moved'),/选用待核对/)
  assert.match(await status([row],'moved'),/未选用候选/)
  assert.equal(reads,5)
+ files.push(...rangeFiles)
+ source.content.ai_short_drama.episodes[0].scenes[0].shots.push(namedShots[1])
+ const prior=await status([row,selectedRange])
+ assert.match(prior,/原分镜 · 恢复后使用/)
+ assert.doesNotMatch(prior,/项目选用/)
+ assert.match(await status([selectedRange]),/未选用候选/)
+ assert.match(await status([row,{...selectedRange,selected_file:{file_id:'combined',version_id:'old'}}]),/选用待核对/)
+ assert.match(await status([row,{...selectedRange,scene_key:'else'}]),/项目选用/)
  assert.deepEqual(shot.selected_versions,[])
+})
+
+test('quality detail does not call a shot empty when its range is under review',async t=>{
+ const sh={...namedShots[0],selected_versions:[],result_file_ids:[],selected_result_file_id:null}
+ const reader=boundReader([sh])
+ const q:Record<string,string>={episode:'ep',scene:'river',shot:'sh0',view:'quality'}
+ for(const hasRangeReview of [false,true]){
+   const view=await renderer().mount('components/drama/DramaShotDetail.vue',{reader,hasRangeReview,q:(k:string)=>q[k]||'',
+     link:()=>base,materialLink:()=>base,target:'shot'},base+'/production/quality/ep/river/sh0')
+   t.after(view.unmount)
+   assert.equal(view.html().includes('尚无镜头结果'),!hasRangeReview)
+   assert.doesNotMatch(view.html(),/尚无制作候选/)
+   assert.match(view.html(),/镜头说明/)
+ }
 })
 
 test('shooting and quality walls read selections once per page, keeping scenes and revisions separate',async t=>{

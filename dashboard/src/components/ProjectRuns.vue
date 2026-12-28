@@ -81,8 +81,9 @@ async function readTakes(signal:AbortSignal) {
       if (result && props.selected && !signal.aborted) {
         const choice=await readSingleChoice(reader,result.position,signal)
         if (signal.aborted) return
-        selectionHint.value=choice?.conflict?'有不同选用记录':choice?.unknown?'选用待核对':''
         if (choice?.key) result.selected=choice.key===result.key
+        selectionHint.value=choice?.conflict?'有不同选用记录':choice?.unknown?'选用待核对':
+          choice?.combined && result.selected?'原分镜 · 恢复后使用':''
       }
       if (!signal.aborted) takes.value.set(id,result)
     } catch {
