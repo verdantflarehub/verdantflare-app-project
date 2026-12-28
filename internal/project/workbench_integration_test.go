@@ -599,3 +599,70 @@ func TestScriptRewriteAndSaveRecovery(t *testing.T) {
 		t.Fatalf("provider calls %d, distinct operations %d", calls, len(results))
 	}
 }
+
+// The host has recovered the original Music request. Losing Project's archive
+// response must not require another song, or select it for an MV.
+func TestMusicWorkbenchRecoveredOriginal(t *testing.T) {
+	f, content, _, restart := setupPublicationIntegration(t)
+	p, ctx := f.principal, t.Context()
+	p.ReviewOrigin = "human_interactive"
+	call := func(tool string, args, out any, want int) {
+		t.Helper()
+		p.RequestID = newID()
+		if status, err := newEntryWire(t, restart()).call(p, "project."+tool, args, true, out); status != want || err != nil {
+			t.Fatal(tool, status, err)
+		}
+	}
+	var song Result
+	call("create", CreateRequest{CommitID: newID(), Name: "曲目", Category: "music", ProductionFormat: "song", EntryPath: "brief.md", EntryText: "测试"}, &song, 200)
+	save := func(changes ...WorkbenchChange) CommitRequest {
+		t.Helper()
+		req := CommitRequest{CommitID: newID(), ProjectID: song.ProjectID, ExpectedRevisionID: song.RevisionID, Changes: &Changes{Workbench: &changes}}
+		saved, err := restart().DashboardEdit(ctx, p, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		song = saved
+		return req
+	}
+	prompt, lyrics := "test", "test input"
+	basis := save(WorkbenchChange{Object: "main", Field: "prompt", Action: "edit", Value: &prompt}, WorkbenchChange{Object: "main", Field: "lyrics", Action: "edit", Value: &lyrics})
+	task := "task_123456789abc"
+	ref := ContentRef{newID(), newID(), newID()}
+	media := "vfa1_" + ref.VersionID
+	v := ContentVersion{SchemaVersion: 2, ContentRef: ref, Size: 100, MIME: "audio/wav", OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, SHA256: strings.Repeat("b", 64), Source: Source{Kind: "task_output", ProjectID: song.ProjectID, ServiceID: "music", RunID: task}}
+	content.versions[ref] = v
+	receipt, _ := json.Marshal(map[string]any{"taskId": task, "intentId": newID(), "model": "Music3 · 60 秒", "revision": song.RevisionID,
+		"versions": basis.CommitID + "|||" + basis.CommitID + "|||", "status": "completed", "outputs": []map[string]string{{"artifactId": media, "sha256": v.SHA256}}})
+	raw := string(receipt)
+	save(WorkbenchChange{Object: "main", Field: "generation", Action: "edit", Value: &raw})
+	archive := save(WorkbenchChange{Object: "main", Field: "candidate", Action: "attach", TaskID: task, Value: &media, SHA256: v.SHA256})
+	var status CommitStatus
+	call("commit_status", StatusRequest{ProjectID: song.ProjectID, CommitID: archive.CommitID}, &status, 200)
+	if status.State != "committed" || status.Result == nil || status.Result.RevisionID != song.RevisionID {
+		t.Fatal("archive receipt missing")
+	}
+	if replay, e := restart().DashboardEdit(ctx, p, archive); e != nil || replay.RevisionID != song.RevisionID {
+		t.Fatal("archive replay", e)
+	}
+	var opened OpenResult
+	call("open", OpenRequest{ProjectID: song.ProjectID}, &opened, 200)
+	board, err := readWorkbench(opened.Manifest)
+	row := board["main"]
+	candidate := row["candidate"]
+	if err != nil || row["selected"].Value != "" || candidate.FileVersion != ref.VersionID || len(opened.Manifest.Files) != 2 || len(opened.Manifest.RunRefs) != 1 || opened.Manifest.RunRefs[0].RunID != task {
+		t.Fatal("unexpected song archive", err)
+	}
+	source := SourceWork{ProjectID: song.ProjectID, RevisionID: song.RevisionID, Object: "main"}
+	mv := CreateRequest{CommitID: newID(), Category: "creative_video", ProductionFormat: "mv", Name: "歌曲排练", EntryPath: "brief.md", EntryText: "测试", SourceWork: &source}
+	call("create", mv, nil, 409)
+	save(WorkbenchChange{Object: "main", Field: "selected", Action: "edit", Value: &candidate.Value})
+	source.RevisionID = song.RevisionID
+	mv.CommitID = newID()
+	var film Result
+	call("create", mv, &film, 200)
+	var pinned SourceWork
+	if json.Unmarshal(film.Manifest.Extensions[sourceWorkKey], &pinned) != nil || pinned != source {
+		t.Fatal("wrong song revision")
+	}
+}
