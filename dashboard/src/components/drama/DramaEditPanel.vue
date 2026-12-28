@@ -5,6 +5,7 @@ import {firstFrameRequest,inspectFrame,frameIdentity, savedShotWork, readShotRun
 import {manuscriptText} from '../../platform/manuscript'
 import ProjectMedia from '../ProjectMedia.vue'
 import ShotPlayback from '../ShotPlayback.vue'
+import type { RunRef } from '../../platform/project-content'
 import { singleChoice } from '../../platform/shot-selection'
 import { editingSources } from '../../platform/drama-editing'
 import { workbench, type ReviewShots } from '../../platform/workbench'
@@ -19,7 +20,7 @@ import { createProjectEditor, hasProjectEditRecovery, verifyEditReadback } from 
 import { allowsRewrite, previewChange, draftOf, checkEditAccess } from '../../platform/drama-rewrite'
 import { matchesPendingEdit, textComparison, orderedDramaEdit, type DramaChoice } from '../../platform/drama-edit'
 
-const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; reviewHost?: HTMLElement; playingTake?: string }>()
+const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; reviewHost?: HTMLElement; playingTake?: string; playingRun?: RunRef | null }>()
 const emit = defineEmits<{ saved: [] }>()
 const { appSDK, dashboardHost } = useHost()
 const project = props.reader.project!
@@ -108,7 +109,19 @@ const frameKey=key+'.frame'
 const selectedFrame=ref(key?readDraft(frameKey)||'':'')
 const frame=computed(()=>frames.value.length===1?frames.value[0]:frames.value.find(f=>f.file===selectedFrame.value))
 const frameVisible=ref(false)
-const progress=ref(''),checking=ref(false)
+const statusText=ref(''),checking=ref(false)
+const completedRun=ref(false)
+const statusRun=computed(()=>props.playingRun===undefined ? shot.value?.run_ref : props.playingRun)
+const progress=computed(()=>{
+  const text=statusText.value
+  if (!completedRun.value || !shot.value) return text
+  const choice=singleSelected.value
+  if (choice?.unknown || choice?.conflict) return text+'。选用待核对。'
+  const id=choice?.file
+  const linked=id && shot.value.result_file_ids?.includes(id) && project.manifest.files.some(f=>f.file_id===id)
+  if (props.playingTake) return text+(linked && id===props.playingTake?'。此条已选用。':'。此条未选用。')
+  return text+(linked?'。本镜头已有选用成片。':'。本镜头尚未登记选用成片。')
+})
 const workDraftKey=key+'.work'
 const work=ref(savedShotWork(key?readDraft(workDraftKey):null))
 const workDraft=computed(()=>work.value.text)
@@ -243,28 +256,31 @@ function stopStatus(){
   statusAbort?.abort()
   terminalRun=false
   checking.value=false
-  progress.value=''
+  completedRun.value=false
+  statusText.value=''
 }
 async function checkRun(){
   if(!active()||!open.value||!shot.value||checking.value||paused.value||outdated.value)return
-  const run=shot.value.run_ref
-  if(!run){progress.value='本镜头还没有登记制作任务。';return}
+  const run=statusRun.value
+  if(!run){
+    statusText.value=props.playingRun===null?'暂时无法核对当前条次的原任务。':'本镜头还没有登记制作任务。'
+    return
+  }
   const op=statusAbort=new AbortController()
   checking.value=true
   terminalRun=false
-  if(!progress.value)progress.value='正在核对原任务…'
+  if(!statusText.value)statusText.value='正在核对原任务…'
   try{
     const result=await readShotRun(appSDK,project,run,op.signal)
     if(!active()||op.signal.aborted)return
     terminalRun=['已完成','未成功','已取消'].includes(result.status)
-    const approved=shot.value.selected_result_file_id
-    const linked=approved && shot.value.result_file_ids?.includes(approved) && project.manifest.files.some(f=>f.file_id===approved)
-    progress.value=result.service+' · '+result.status+(result.status==='已完成'?
-      (linked?'。本镜头已有选用成片。':'。本镜头尚未登记选用成片。'):'')
+    completedRun.value=result.status==='已完成'
+    statusText.value=result.service+' · '+result.status
   }catch(error){
     if(!active()||op.signal.aborted)return
     if(error instanceof Error&&error.name==='ProjectAccessChanged'){denyAccess(error.message);return}
-    progress.value='暂时无法核对原任务，可重新查询。'
+    completedRun.value=false
+    statusText.value='暂时无法核对原任务，可重新查询。'
   }finally{if(!op.signal.aborted)checking.value=false}
 }
 const inputStatus=ref('')
@@ -357,7 +373,7 @@ let reviewSequence=0
 const paused=useProductionWatch(()=>{
   if (key && !outdated.value) {
     void loadReviews()
-    if(open.value && shot.value?.run_ref && !terminalRun)void checkRun()
+    if(open.value && statusRun.value && !terminalRun)void checkRun()
   }
 }, offline=>{
   if (!key) return
@@ -622,7 +638,7 @@ function recheckAccess(inlineReview=false) {
 function toggle() {
   if (!active()) return
   open.value = !open.value
-  if(open.value && shot.value?.run_ref && !paused.value)void checkRun()
+  if(open.value && statusRun.value && !paused.value)void checkRun()
   const check=recheckAccess()
   if (!open.value){videoId.value='';stopStatus();return}
   try {
@@ -661,6 +677,10 @@ async function openChoice(at:number, direct=false){
   dialog.value?.focus?.({preventScroll:true})
   dialog.value?.scrollIntoView?.({block:'nearest'})
 }
+watch([statusRun,()=>props.playingTake],()=>{
+  stopStatus()
+  if (open.value && statusRun.value) void checkRun()
+})
 const combinedSelected=computed(()=>adopted.value.some(item=>item.row.target_kind==='shot_range'))
 const singleSelected=computed(()=>shot.value && {
   ...singleChoice(shot.value,adopted.value), unknown:failed.value || outdated.value || loading.value

@@ -15,7 +15,7 @@ import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocation
 import { stagePreview } from '../../platform/drama-presentation'
 import { framePin } from '../../platform/shot-work'
 import { readSingleChoice, type singleChoice } from '../../platform/shot-selection'
-import { shotRunLink, takeRunLink } from '../../platform/production-runs'
+import { shotRunLink, verifiedTakeRun } from '../../platform/production-runs'
 import { mediaKind, reviewShots, dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotPlayback from '../ShotPlayback.vue'
 import ShotLook from './ShotLook.vue'
@@ -95,7 +95,6 @@ const boardFile=computed(()=>{
 const reviewHost=ref<HTMLElement>()
 const sequence=ref(false)
 const playingTake=computed(()=>sequence.value ? undefined : results.value?.selected.id)
-defineExpose({reviewHost,playingTake})
 const legacyResults = computed(() => {
   if (!shot.value || shot.value.versions.length || stage.value === 'boards') return []
   return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId && !results.value?.files.some(f => f.id === id))
@@ -105,23 +104,27 @@ const viewed = computed(() => props.q('version')
   : results.value?.selected.version ?? preview.value?.version)
 const fixedVideo = computed(() => props.q('version') && viewed.value?.purpose === 'shot_video'
   ? viewed.value.file_refs.find(f=>f.purpose === 'video')?.file_id : undefined)
-const takeLink = ref<string>()
+const takeTask=ref<Awaited<ReturnType<typeof verifiedTakeRun>>>()
 watch([viewed,scope,()=>props.reader], async ([version], _, cleanup) => {
-  takeLink.value = undefined
+  takeTask.value = undefined
   if (version?.purpose !== 'shot_video' || !episode.value || !scene.value || !shot.value) return
   let current = true
   cleanup(()=>{ current = false })
   try {
-    const link = await takeRunLink(props.reader, version, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key})
-    if (current) takeLink.value = link
+    const task = await verifiedTakeRun(props.reader, version, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key})
+    if (current) takeTask.value = task
   } catch { /* A missing record must not borrow another take's task. */ }
 }, { immediate:true })
+const requiresRecord=computed(()=> (shot.value?.result_file_ids.length ?? 0)>1 ||
+  (viewed.value?.purpose==='shot_video' && viewed.value.key.startsWith('take-')))
 const runLink = computed(() => {
-  const version = viewed.value
-  if (version?.purpose === 'shot_video' && (version.key.startsWith('take-') || (shot.value?.result_file_ids.length ?? 0) > 1)) return takeLink.value
-  if (props.q('version') || (shot.value?.result_file_ids.length ?? 0) > 1) return
-  return shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref)
+  if (requiresRecord.value) return takeTask.value?.link
+  if (!props.q('version')) return shotRunLink(project.value.project_id,project.value.manifest.run_refs || [],shot.value?.run_ref)
 })
+// undefined keeps the legacy shot-level task. null prevents borrowing that
+// task while the current take has no verified delivery record.
+const playingRun=computed(()=>requiresRecord.value ? (sequence.value ? null : takeTask.value?.run ?? null) : undefined)
+defineExpose({reviewHost,playingTake,playingRun})
 const usages = computed(() => shot.value && episode.value && scene.value
   ? shotUses(drama.value, {episode:episode.value.key,scene:scene.value.key,shot:shot.value.key}) : [])
 const visibleUses = computed(()=>usages.value.filter(u=>u.setup_key || u.camera_key ||

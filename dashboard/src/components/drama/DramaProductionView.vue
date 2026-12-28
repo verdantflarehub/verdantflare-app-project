@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {readShotChoices} from '../../platform/shot-selection'
+import {useProductionWatch} from '../../platform/production-watch'
 import {framePin, shotFrames} from '../../platform/shot-work'
 import {fixedFrame, shotRange, throughShot, type ShotPick} from '../../platform/shot-range'
 import ShotPreparation from './ShotPreparation.vue'
@@ -52,6 +54,26 @@ function filePath(fileId: string): string | undefined {
   try { return props.reader.file(fileId).path } catch { return project.value.manifest.files.find(f => f.file_id === fileId)?.path }
 }
 
+const paused=useProductionWatch(()=>{},()=>{},false)
+const currentWall=computed(()=>{
+  const view=props.q('view'), p=project.value
+  return (!view || view==='quality') && p.can_write && p.head_revision_id===p.revision_id &&
+    scopedShots.value.some(sh=>sh.result_file_ids?.length)
+})
+const choices=ref<Awaited<ReturnType<typeof readShotChoices>>>()
+watch([currentWall,paused,()=>props.reader,()=>project.value.revision_id],async (_,__,cleanup)=>{
+  choices.value=undefined
+  if (!currentWall.value || paused.value) return
+  const op=new AbortController()
+  cleanup(()=>op.abort())
+  try {
+    const lookup=await readShotChoices(props.reader,op.signal)
+    if (!op.signal.aborted) choices.value=lookup
+  } catch { /* Show unverified status until the next refresh. */ }
+},{immediate:true})
+const wallChoices=computed(()=>new Map(scopedScenes.value.flatMap(scene=>scene.shots.map(sh=>
+  [sh,choices.value?.(episode.value!.key,scene.key,sh)] as const))))
+
 function previewOf(sh: DramaShot): ShotPreview {
   const match=found.value?.get(sh) || sh
   // A version-specific search previews exactly that version, never the
@@ -60,6 +82,14 @@ function previewOf(sh: DramaShot): ShotPreview {
     const pin=framePin(sh,adoptions.value.get(sh),files.value)
     if (pin===null) return {tier:'missing',kind:null,selected:false,badge:'请核对版本'}
     if (pin) return {tier:'ready',kind:'image',fileId:pin,selected:true,badge:'已选用'}
+  }
+  if (currentWall.value && sh.result_file_ids?.length) {
+    const choice=wallChoices.value.get(sh)
+    if (!choice || choice.conflict || (choice.file && !sh.result_file_ids.includes(choice.file))) {
+      return {...stagePreview(sh,props.q('view'),filePath),selected:false,badge:'选用待核对'}
+    }
+    if (choice.file && filePath(choice.file))
+      return {tier:'ready',kind:'video',fileId:choice.file,selected:true,badge:'整镜已选用'}
   }
   const preview=stagePreview(match,props.q('view'),filePath)
   if (match!==sh && preview.version && !preview.selected) preview.badge='仅查看 · 未选用'

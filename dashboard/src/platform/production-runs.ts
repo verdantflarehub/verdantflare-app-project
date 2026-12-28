@@ -16,7 +16,7 @@ async function takeRecordPath(run:string) {
 
 // A shot can have several takes. Only a matching delivery record identifies
 // the run behind one fixed video. The shot-level reference may be much older.
-export async function takeRunLink(reader: ProjectReader, version: DramaVersion,
+export async function verifiedTakeRun(reader: ProjectReader, version: DramaVersion,
   position: {episode:string;scene:string;shot:string}) {
   const project = reader.project
   const video = version.file_refs.find(f => f.purpose === 'video')
@@ -34,7 +34,8 @@ export async function takeRunLink(reader: ProjectReader, version: DramaVersion,
       data.episode_key !== position.episode || data.scene_key !== position.scene || data.shot_key !== position.shot ||
       data.input_revision_id !== version.basis_revision_id || data.version_id !== fixed ||
       media.version.version_id !== fixed || data.sha256 !== media.version.sha256 || data.size !== media.version.size) return
-  return shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)
+  const link=shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)
+  if (link) return {link, run:{service_id:run.service_id,run_id:run.run_id} as RunRef}
 }
 
 // undefined preserves the old shot relation. A null result means there was
@@ -58,8 +59,8 @@ export async function takeForRun(reader:ProjectReader, run:RunRef, key?:string, 
   if (matches.length !== 1 || signal?.aborted) return null
   const {ep,scene,shot,version} = matches[0]
   const position = {episode:ep.key,scene:scene.key,shot:shot.key}
-  const verified = await takeRunLink(reader, version, position)
-  if (!verified || verified !== shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)) return null
+  const verified = await verifiedTakeRun(reader, version, position)
+  if (!verified || verified.link !== shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)) return null
   const label = runLabel(run)
   return {
     key:version.key, position,

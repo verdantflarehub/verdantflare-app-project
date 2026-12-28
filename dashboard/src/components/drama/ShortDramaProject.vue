@@ -353,7 +353,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         </template>
       </nav>
 
-      <DramaEditPanel ref="dialogPanel" :review-host="shotDetail?.reviewHost" :playing-take="shotDetail?.playingTake" v-if="editChoices.length" :shot-detail="tab === 'production' && !!shot"  :key="JSON.stringify([project.project_id, project.revision_id, route.fullPath])"
+      <DramaEditPanel ref="dialogPanel" :review-host="shotDetail?.reviewHost" :playing-take="shotDetail?.playingTake" :playing-run="shotDetail?.playingRun" v-if="editChoices.length" :shot-detail="tab === 'production' && !!shot"  :key="JSON.stringify([project.project_id, project.revision_id, route.fullPath])"
         :reader="reader" :choices="editChoices" @saved="emit('saved')" />
       <ScoreStart v-if="!q('version') && !material && tab === 'materials' && activeKind === 'music'"
         :key="JSON.stringify([project.project_id,project.revision_id,route.fullPath])" :reader="reader" @saved="emit('saved')"/>

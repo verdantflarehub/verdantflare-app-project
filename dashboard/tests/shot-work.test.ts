@@ -331,3 +331,46 @@ test('manual frame stays separate from versions sharing the image and never foll
  }
  assert.equal([...options({...choice,human:false})!.values()].some(v=>v.selected),false)
 })
+
+test('verified take progress follows the player and ignores late responses and shot-level fallbacks',async t=>{
+ const {shallowReactive}=await import('vue')
+ const first={service_id:'video',run_id:'a'},second={service_id:'video',run_id:'b'}
+ const wait=Promise.withResolvers<void>()
+ const refs=[first,...run_refs.slice(1,6),second,shot.run_ref]
+ const offsets:number[]=[]
+ await setup(t)
+ const files=['a','b'].map(file_id=>({file_id,path:file_id+'.mp4',content_ref:{version_id:'v-'+file_id}}))
+ const item={...shot,versions:[],result_file_ids:['a','b'],selected_result_file_id:null}
+ const owner={...project,manifest:{...project.manifest,files,run_refs:refs}}
+ const reader={project:owner,content:{ai_short_drama:{episodes:[{key:'e1',scenes:[{key:'room',shots:[item]}]}]}}}
+ const row={kind:'crew',task_id:'chosen',generation:'1',input_count:0,phase:'selected',stage:'shooting',target_kind:'shot',
+   target_key:'door',episode_key:'e1',scene_key:'room',input_revision_id:revision_id,production_revision_id:revision_id,
+   selected_event_id:'ok',selected_file:{file_id:'b',version_id:'v-b'}}
+ const host=renderer({read:async()=>({project_id,head_revision_id:revision_id,items:[row]}),request:async({path,body}:any)=>{
+   if(!path.endsWith('/run_status'))return {status:200,data:{project_id,revision_id,available:false}}
+   const {offset}=body
+   offsets.push(offset)
+   if(offset===0)await wait.promise
+   return {status:200,data:{project_id,revision_id,offset,total:refs.length,
+     items:refs.slice(offset,offset+6).map(r=>({...r,state:r===second?'completed':'failed'}))}}
+ }})
+ const props=shallowReactive({reader,shotDetail:true,playingTake:'a',playingRun:first as typeof first|null,choices:[{target,label:'门',original:'门'}]})
+ const panel=await host.mount('components/drama/DramaEditPanel.vue',props)
+ try {
+   await panel.click('toggle-text')
+   assert.deepEqual(offsets,[0])
+   props.playingTake='b'
+   props.playingRun=second
+   await panel.settle()
+   wait.resolve()
+   await panel.settle()
+   assert.match(panel.html(),/视频制作 · 已完成。此条已选用/)
+   assert.doesNotMatch(panel.html(),/未成功/)
+   props.playingRun=null
+   await panel.settle()
+   await panel.click('shot-status')
+   assert.match(panel.html(),/无法核对当前条次的原任务/)
+   assert.doesNotMatch(panel.html(),/已完成/)
+   assert.deepEqual(offsets,[0,6])
+ } finally {panel.unmount()}
+})

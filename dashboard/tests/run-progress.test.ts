@@ -401,3 +401,52 @@ test('fixed take reflects live shooting decisions only at the current revision',
  assert.equal(reads,5)
  assert.deepEqual(shot.selected_versions,[])
 })
+
+test('shooting and quality walls read selections once per page, keeping scenes and revisions separate',async t=>{
+ const observer=globalThis.IntersectionObserver
+ t.after(()=>{globalThis.IntersectionObserver=observer})
+ globalThis.IntersectionObserver=class {
+   cb:Function
+   constructor(cb:Function){this.cb=cb}
+   observe(target:unknown){this.cb([{target,isIntersecting:true,intersectionRect:{width:100,height:100}}])}
+   unobserve(){}
+   disconnect(){}
+ } as any
+ const files=['one','two'].map(file_id=>({file_id,path:file_id+'.mp4',content_ref:{version_id:file_id+'-v'}}))
+ const versions=files.map(({file_id,content_ref})=>({key:'take-'+file_id,label:'原片 '+file_id,purpose:'shot_video',
+   file_refs:[{purpose:'video',file_id,content_ref}]}))
+ const shot={...namedShots[0],versions,selected_versions:[],result_file_ids:['one','two'],selected_result_file_id:null}
+ const source=boundReader([shot])
+ source.content.ai_short_drama.episodes[0].scenes.push({key:'else',title:'另一场',shots:[{...shot}]})
+ const row={kind:'crew',task_id:'one',generation:'g',input_count:0,phase:'selected',stage:'shooting',target_kind:'shot',
+  target_key:'sh0',episode_key:'ep',scene_key:'river',input_revision_id:'fixed',production_revision_id:'fixed',
+  selected_event_id:'chosen',selected_file:{file_id:'one',version_id:'one-v'}}
+ let reads=0
+ async function wall(view:string,items:unknown[],head='fixed',response='fixed'){
+   const reader={...source,project:{...source.project,can_write:true,head_revision_id:head,manifest:{...project.manifest,files}},
+     poster:async(id:string)=>'blob:'+id,media:async(id:string)=>'blob:'+id}
+   const q:Record<string,string>={episode:'ep',view}
+   const page=await renderer({read:async(name,args)=>{
+     reads++
+     assert.equal(name,'project.crew_task_list')
+     return {project_id:projectID,head_revision_id:response,...(args.cursor?{items}:{items:[{...row,task_id:'other',scene_key:'missing'}],next_cursor:'second'})}
+   }}).mount('components/drama/DramaProductionView.vue',{reader,q:(k:string)=>q[k]||'',link:()=>base,materialLink:()=>base,shotLink:()=>base})
+   t.after(page.unmount)
+   return page.html()
+ }
+ for(const stage of ['quality','']){
+   const html=await wall(stage,[row])
+   assert.equal(html.match(/整镜已选用/g)?.length,1)
+   assert.match(html,/blob:one[^]*另一场[^]*blob:two/)
+ }
+ assert.equal(reads,4)
+ assert.doesNotMatch(await wall('quality',[row],'past'),/整镜已选用/)
+ assert.equal(reads,4)
+ assert.match(await wall('quality',[row],'fixed','changed'),/选用待核对/)
+ assert.match(await wall('quality',[row,{...row,task_id:'other-take',selected_file:{file_id:'two',version_id:'two-v'}}]),/选用待核对/)
+ assert.doesNotMatch(await wall('quality',[{...row,timed_out:true}]),/整镜已选用/)
+ const range={...row,target_kind:'shot_range',shot_keys:['sh0','sh1'],selection_event_id:'group',
+   input_count:1,input_files:[{file_id:'two',version_id:'two-v'}]}
+ source.content.ai_short_drama.episodes[0].scenes[0].shots.push({...shot,key:'sh1'})
+ assert.doesNotMatch(await wall('quality',[range]),/整镜已选用/)
+})
