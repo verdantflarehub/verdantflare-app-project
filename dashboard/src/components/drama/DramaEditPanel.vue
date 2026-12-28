@@ -5,6 +5,7 @@ import {firstFrameRequest,inspectFrame,frameIdentity, savedShotWork, readShotRun
 import {manuscriptText} from '../../platform/manuscript'
 import ProjectMedia from '../ProjectMedia.vue'
 import ShotPlayback from '../ShotPlayback.vue'
+import { singleChoice } from '../../platform/shot-selection'
 import { editingSources } from '../../platform/drama-editing'
 import { workbench, type ReviewShots } from '../../platform/workbench'
 import ShotComparison from './ShotComparison.vue'
@@ -18,7 +19,7 @@ import { createProjectEditor, hasProjectEditRecovery, verifyEditReadback } from 
 import { allowsRewrite, previewChange, draftOf, checkEditAccess } from '../../platform/drama-rewrite'
 import { matchesPendingEdit, textComparison, orderedDramaEdit, type DramaChoice } from '../../platform/drama-edit'
 
-const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean }>()
+const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; reviewHost?: HTMLElement; playingTake?: string }>()
 const emit = defineEmits<{ saved: [] }>()
 const { appSDK, dashboardHost } = useHost()
 const project = props.reader.project!
@@ -478,6 +479,8 @@ function decide(row:WorkItem,action:Decision['action']){
   if (!active() || reviewLocked.value || decision.value || !key ||
       !(action==='restore_shots' ? activeRanges.value.includes(row) && target?.kind==='shot' && row.shot_keys?.includes(target.key)
         : reviews.value.some(item=>item.row===row))) return
+  const item=reviews.value.find(item=>item.row===row)
+  if (item && inPlayer(item) && item.file.file_id!==props.playingTake) return
   let previous:string|undefined
   if (action==='select' && row.target_kind==='shot_range') {
     const selected=activeRanges.value.find(r=>r.shot_keys?.some(k=>row.shot_keys?.includes(k)))
@@ -657,7 +660,18 @@ async function openChoice(at:number, direct=false){
   dialog.value?.scrollIntoView?.({block:'nearest'})
 }
 const combinedSelected=computed(()=>adopted.value.some(item=>item.row.target_kind==='shot_range'))
-defineExpose({openDocument,openNewLook,stale,combinedSelected})
+const singleSelected=computed(()=>shot.value && {
+  ...singleChoice(shot.value,adopted.value), unknown:failed.value || outdated.value || loading.value
+})
+function inPlayer(item:typeof reviews.value[number]) {
+  return !!props.reviewHost && item.kind==='video' && item.row.stage==='shooting' && item.row.target_kind==='shot' &&
+    shot.value?.result_file_ids.includes(item.file.file_id)
+}
+const separateAdopted=computed(()=>adopted.value.filter(item=>!inPlayer(item)))
+const visibleReviews=computed(()=>reviews.value.map(item=>({...item,inline:inPlayer(item)}))
+  .filter(item=>!item.inline || item.file.file_id===props.playingTake))
+const reviewableTakes=computed(()=>reviews.value.filter(inPlayer).map(item=>item.file.file_id))
+defineExpose({openDocument,openNewLook,stale,combinedSelected,singleSelected,reviewableTakes})
 async function preview() {
   if(!active() || !choice.value || !(manual.value?manualText.value:input.value).trim() || busy.value || pending.value)return
   if(intent.value==='frame'){showFrame();return}
@@ -775,7 +789,7 @@ onBeforeUnmount(() => {
     <button type="button" class="btn" data-testid="restore-shots" :disabled="reviewLocked || !!decision"
       @click="reviewAction(() => decide(row,'restore_shots'))">恢复分镜选用</button>
   </section>
-  <section v-for="{row,file,kind} in adopted" :key="row.selected_event_id" class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}">
+  <section v-for="{row,file,kind} in separateAdopted" :key="row.selected_event_id" class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}">
     <h3>{{rangeLabel(row) || '已采用作品'}} · {{row.brief}}</h3>
     <ShotPlayback v-if="row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
       :file="file.file_id" :originals="originalsFor(row)" label="已选用合拍版" @denied="mediaDenied"/>
@@ -797,13 +811,14 @@ onBeforeUnmount(() => {
       <button class="btn" data-testid="retry-decision" :disabled="reviewLocked" @click="reviewAction(submitDecision)">重试原决定</button>
     </div>
   </section>
-  <section v-for="{row,file,kind,originals} in reviews" :key="candidateKey(row)" class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}" :aria-label="'待审 · '+row.brief">
-    <h3>待审作品 · {{rangeLabel(row) ? rangeLabel(row)+' · '+row.brief : row.brief}}</h3>
+  <Teleport v-for="{row,file,kind,originals,inline} in visibleReviews" :key="candidateKey(row)" :to="reviewHost" :disabled="!inline">
+  <section class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}" :aria-label="'待审 · '+row.brief">
+    <h3 v-if="!inline">待审作品 · {{rangeLabel(row) ? rangeLabel(row)+' · '+row.brief : row.brief}}</h3>
     <ShotPlayback v-if="row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
       :file="file.file_id" :originals="originalsFor(row)" label="合拍版" @denied="mediaDenied"/>
     <ShotComparison v-else-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
       @denied="mediaDenied"/>
-    <ProjectMedia @denied="mediaDenied" v-else :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
+    <ProjectMedia @denied="mediaDenied" v-else-if="!inline" :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
     <div class="review-actions">
       <p v-if="row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
       <textarea autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" :aria-label="row.brief+' · 审核意见'" placeholder="退回时填写返修意见" :disabled="reviewLocked || !!decision" />
@@ -812,6 +827,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </section>
+  </Teleport>
   <div v-if="!stale" class="edit-trigger"><button class="btn" data-testid="toggle-text" :aria-expanded="open" @click="toggle">MCP 对话</button></div>
   <aside v-if="open" ref="dialog" tabindex="-1" aria-label="当前对象对话" class="drama-dialog">
     <header><strong>{{ project.manifest.name }}</strong><button class="btn" aria-label="关闭对话" @click="toggle">×</button></header>

@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The client supplies an existing storyboard location and a fixed media handle.
@@ -68,12 +70,77 @@ func (s *Service) cutDrama(ctx context.Context, p Principal, key string, op film
 	return s.saveFilm(ctx, p, op.Project, op.Expected, op.Operation, op, st)
 }
 
+// bindRanges holds the project decision lock. Only a current, reviewed
+// shooting decision for the exact shot may supply a single take.
+func (s *Service) bindSingleTakes(ctx context.Context, tx pgx.Tx, p Principal, m Manifest, head string, doc contentObject, cut *filmCut, takes []filmTake) error {
+	positions := map[[3]string]int{}
+	var keys []string
+	for i, c := range cut.DramaClips {
+		if _, combined := cut.ranges[i]; !combined {
+			positions[[3]string{c.Episode, c.Scene, c.Shot}] = i
+			keys = append(keys, c.Shot)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT state FROM studio.project_crew_tasks
+ WHERE organization_id=$1 AND project_id=$2 AND state->>'phase'='selected'
+ AND state#>>'{assignment,target_kind}'='shot' AND state#>>'{assignment,kind}'='crew'
+ AND state#>>'{assignment,stage}'='shooting' AND state#>>'{assignment,target_key}'=ANY($3::text[])
+ ORDER BY state#>>'{assignment,input_revision_id}', task_id`, p.OrganizationID, m.ProjectID, keys)
+	if err != nil {
+		return err
+	}
+	states, err := pgx.CollectRows(rows, pgx.RowTo[CrewState])
+	if err != nil {
+		return err
+	}
+	check := crewInputCheck{after: doc}
+	versions := crewFileVersions(m)
+	cut.singles = map[int]CrewSelection{}
+	for _, st := range states {
+		a, sel := st.Assignment, st.Selection
+		i, found := positions[[3]string{a.EpisodeKey, a.SceneKey, a.TargetKey}]
+		if !found || !a.matchesProductionHead(head, versions) {
+			continue
+		}
+		current, err := check.current(s, ctx, tx, p, a, head, m)
+		if err != nil {
+			return err
+		}
+		if !current {
+			continue
+		}
+		if sel == nil || sel.Event == "" || sel.Event != st.SelectionEvent || sel.Candidate == "" || sel.Candidate != st.Selected || st.Selected != st.Candidate || sel.QC == "" || sel.QC != st.QC {
+			return ErrConflict
+		}
+		idx := slices.IndexFunc(m.Files, func(f File) bool { return f.ID == sel.File.FileID })
+		if idx < 0 || m.Files[idx].Content.VersionID != sel.File.VersionID {
+			return ErrConflict
+		}
+		if !strings.HasSuffix(strings.ToLower(m.Files[idx].Path), ".mp4") {
+			continue
+		}
+		if m.Files[idx].Content != takes[i].Ref {
+			return ErrConflict
+		}
+		cut.singles[i] = *sel
+	}
+	return nil
+}
+
+func cutBlocked(owner contentObject) bool {
+	state := objectOf(owner["review"])["state"]
+	return state == "rejected" || state == "in_review"
+}
+
 // A storyboard-only shot may acquire a source for this edit without changing
 // the episode's approved selection. A bound video cannot be reassigned.
-func dramaSource(owners map[string]contentObject, c dramaClip, m Manifest, ref ContentRef) (string, error) {
+func dramaSource(owners map[string]contentObject, c dramaClip, m Manifest, ref ContentRef, adopted string) (string, error) {
 	path := "episodes/" + c.Episode + "/scenes/" + c.Scene + "/shots/" + c.Shot
 	shot := owners[path]
-	if shot == nil || objectOf(shot["review"])["state"] == "rejected" {
+	if shot == nil || cutBlocked(shot) {
 		return "", ErrConflict
 	}
 	var file string
@@ -85,10 +152,11 @@ func dramaSource(owners map[string]contentObject, c dramaClip, m Manifest, ref C
 			file = f.ID
 		}
 	}
-	if sel := str(shot["selected_result_file_id"]); sel != "" && file != sel {
+	sel := str(shot["selected_result_file_id"])
+	if sel != "" && file != sel || adopted != "" && file != adopted {
 		return "", ErrConflict
 	}
-	if len(listOf(shot["result_file_ids"])) > 0 && !hasString(shot["result_file_ids"], file) {
+	if len(listOf(shot["result_file_ids"])) > 0 && ((sel == "" && adopted == "") || !hasString(shot["result_file_ids"], file)) {
 		return "", ErrConflict
 	}
 	if file == "" {
@@ -103,7 +171,7 @@ func dramaSource(owners map[string]contentObject, c dramaClip, m Manifest, ref C
 		}
 		for _, item := range listOf(owner["versions"]) {
 			v := objectOf(item)
-			if slices.Contains(outputIDs(v, "video"), file) && objectOf(v["review"])["state"] == "rejected" {
+			if slices.Contains(outputIDs(v, "video"), file) && cutBlocked(v) {
 				return "", ErrConflict
 			}
 		}
@@ -128,7 +196,7 @@ func planDramaCut(old Manifest, req CommitRequest, st filmState, doc contentObje
 		file := binding.file
 		if !combined {
 			var err error
-			file, err = dramaSource(owners, c, old, t.Ref)
+			file, err = dramaSource(owners, c, old, t.Ref, cut.singles[i].File.FileID)
 			if err != nil {
 				return preparePlan{}, err
 			}
@@ -149,6 +217,8 @@ func planDramaCut(old Manifest, req CommitRequest, st filmState, doc contentObje
 		if combined {
 			item["shot_keys"] = binding.shots
 			item["selection_event_id"] = binding.event
+		} else if sel, ok := cut.singles[i]; ok {
+			item["selection_event_id"] = sel.Event
 		}
 		items = append(items, item)
 		cursor += c.Out - c.In

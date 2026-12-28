@@ -13,6 +13,7 @@ import {
 } from '../../platform/set-viewer-entry'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
 import { stagePreview } from '../../platform/drama-presentation'
+import { readSingleChoice, type singleChoice } from '../../platform/shot-selection'
 import { shotRunLink, takeRunLink } from '../../platform/production-runs'
 import { mediaKind, reviewShots, dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotPlayback from '../ShotPlayback.vue'
@@ -27,6 +28,8 @@ import DramaTips from './DramaTips.vue'
 const emit=defineEmits<{updated:[reader:ProjectReader]}>()
 const props = defineProps<{
   combinedSelected?: boolean
+  singleSelected?: ReturnType<typeof singleChoice>
+  reviewableTakes?: string[]
   reader: ProjectReader
   q: (key: string) => string
   link: (change: Record<string, string | undefined>) => RouteLocationRaw
@@ -51,22 +54,41 @@ const take = ref('')
 const scope = computed(() => JSON.stringify([project.value.project_id, project.value.revision_id,
   episode.value?.key, scene.value?.key, shot.value?.key, stage.value]))
 watch(scope, () => { take.value = '' })
+const fixedChoice = ref<ReturnType<typeof singleChoice>>()
+watch([scope,()=>props.q('version'),()=>props.reader],async (_,__,cleanup)=>{
+  fixedChoice.value=undefined
+  if (!props.q('version') || !episode.value || !scene.value || !shot.value ||
+      !shot.value.versions.some(v=>v.key===props.q('version') && v.purpose==='shot_video')) return
+  const op=new AbortController()
+  cleanup(()=>op.abort())
+  const choice=await readSingleChoice(props.reader,{episode:episode.value.key,scene:scene.value.key,shot:shot.value.key},op.signal)
+  if (!op.signal.aborted) fixedChoice.value=choice
+},{immediate:true})
+const choice=computed(()=>props.q('version') ? fixedChoice.value : props.singleSelected)
 const results = computed(() => {
   if (!shot.value || !episode.value || !scene.value || stage.value === 'boards') return
   const position = { episode: episode.value.key, scene: scene.value.key, shot: shot.value.key }
   const key = ['shot', position.episode, position.scene, position.shot].join('/')
   const shots = reviewShots(props.reader.content, { key, position }, project.value, workbench(project.value))
   const paths = new Map(project.value.manifest.files.map(f => [f.file_id, f.path]))
+  const selectedFile=choice.value?.file
+  if (choice.value?.conflict) shots.current.file=undefined
+  else if (selectedFile && !shots.current.file && shot.value.result_file_ids.includes(selectedFile))
+    shots.current.file=project.value.manifest.files.find(f=>f.file_id===selectedFile)
   const versions = new Map(shot.value.versions.filter(v => v.purpose === 'shot_video')
     .map(v => [v.file_refs.find(f => f.purpose === 'video')?.file_id, v]))
   const files = shot.value.result_file_ids.filter(id => mediaKind(paths.get(id) || '') === 'video')
     .map((id, i) => ({ id, version: versions.get(id), label: (versions.get(id)?.label || '第 ' + (i + 1) + ' 条') +
-      (id === shots.current.file?.file_id ? (props.combinedSelected ? ' · 原分镜' : ' · 已选用') : '') }))
+      (id === shots.current.file?.file_id ? (props.combinedSelected ? ' · 原分镜' : ' · 已选用') : props.reviewableTakes?.includes(id) ? ' · 待审' : '') }))
   const latestVideo = [...shot.value.versions].reverse().find(v=>v.purpose === 'shot_video')?.file_refs.find(f=>f.purpose === 'video')?.file_id
   const selected = files.find(f => f.id === take.value) || files.find(f => f.id === shots.current.file?.file_id) ||
     files.find(f => f.id === preview.value?.fileId) || files.find(f => f.id === latestVideo) || files[0]
   if (selected) return { files, shots, selected }
 })
+const reviewHost=ref<HTMLElement>()
+const sequence=ref(false)
+const playingTake=computed(()=>sequence.value ? undefined : results.value?.selected.id)
+defineExpose({reviewHost,playingTake})
 const legacyResults = computed(() => {
   if (!shot.value || shot.value.versions.length || stage.value === 'boards') return []
   return shot.value.result_file_ids.filter(id => id !== preview.value?.fileId && !results.value?.files.some(f => f.id === id))
@@ -148,13 +170,14 @@ function usageMaterial(u: DramaUsage) {
 </script>
 
 <template>
+  <p v-if="choice?.conflict" role="alert">有不同选用记录，请核对本镜后再剪辑。</p>
   <template v-if="q('shot') && q('version')">
     <template v-if="shot && shot.versions.some(v => v.key === q('version'))">
       <p class="muted">镜头制作版本 · {{ shot.title }}</p>
       <RouterLink v-if="runLink" class="related-link" :to="runLink">查看关联任务</RouterLink>
       <ShotPlayback v-if="fixedVideo && viewed" :key="fixedVideo" standalone :reader="reader"
         :shots="{current:{key:shot.key,file:undefined}}" :file="fixedVideo" :label="viewed.label" />
-      <DramaVersions fixed :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" :playing-file="fixedVideo" />
+      <DramaVersions fixed :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" :selected-key="choice?.key" :selection-unknown="choice?.unknown || choice?.conflict" :playing-file="fixedVideo" />
     </template>
     <p v-else class="empty">当前修订没有此镜头制作版本。</p>
   </template>
@@ -175,7 +198,7 @@ function usageMaterial(u: DramaUsage) {
         <section v-if="results" class="panel">
           <h2>{{ results.selected.id === results.shots.current.file?.file_id ? (combinedSelected ? '原分镜 · 恢复后使用' : '整镜已选用') : '本镜审片' }}</h2>
           <ShotPlayback :key="scope" :reader="reader" :shots="results.shots" :file="results.selected.id"
-            :label="results.selected.label" @preview="take = $event">
+            :label="results.selected.label" @preview="take = $event" @sequence="sequence = $event">
             <label v-if="results.files.length > 1" class="take-picker">对照条次
               <select data-testid="review-take" :value="results.selected.id"
                 @change="take = ($event.target as HTMLSelectElement).value">
@@ -183,9 +206,10 @@ function usageMaterial(u: DramaUsage) {
               </select>
             </label>
           </ShotPlayback>
+          <div ref="reviewHost"></div>
         </section>
         <DramaVersions v-if="preview?.version || (!scoped && shot.versions.length)" :reader="reader"
-          :versions="shot.versions" :selections="shot.selected_versions" :preview-key="viewed?.key" :playing-file="results?.selected.id" />
+          :versions="shot.versions" :selections="shot.selected_versions" :selected-key="choice?.key" :selection-unknown="choice?.unknown || choice?.conflict" :preview-key="viewed?.key" :playing-file="results?.selected.id" />
         <section v-else-if="preview?.fileId && !results?.files.some(f => f.id === preview?.fileId)" class="panel">
           <h2>{{ preview.badge }}</h2>
           <DramaFile :reader="reader" :file-id="preview.fileId" :label="shot.title" />

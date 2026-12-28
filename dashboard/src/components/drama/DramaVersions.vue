@@ -6,7 +6,7 @@ import { ProjectReader, type DramaVersion, type DramaSelection } from '../../pla
 import DramaProse from './DramaProse.vue'
 import DramaDocument from './DramaDocument.vue'
 import DramaFile from './DramaFile.vue'
-const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; previewKey?: string; playingFile?: string; materialMode?: boolean; fixed?: boolean }>()
+const props = defineProps<{ reader: ProjectReader; versions: DramaVersion[]; selections?: DramaSelection[]; selectedKey?: string | null; selectionUnknown?: boolean; previewKey?: string; playingFile?: string; materialMode?: boolean; fixed?: boolean }>()
 const route = useRoute(), router = useRouter()
 const purposeName: Record<string, string> = { whitebox: '白模工程', lighting: '环境与灯光方案', storyboard: '分镜图', keyframe: '关键帧', segment_video: '片段视频', shot_video: '整镜视频', video: '视频', image: '图像', preview: '预览', audio: '音频', project: '可编辑工程', subtitle: '字幕', text_layer: '后期字层' }
 const selectedKeys = computed(() => new Set([props.selectedKey, ...(props.selections || []).map(s => s.version_key)].filter(Boolean)))
@@ -42,6 +42,20 @@ watch([nearEnd, visibleCount], async () => {
 function setSentinel(element: unknown) { sentinel.value = element as HTMLElement | null }
 function showMoreFiles() { visibleCount.value = Math.min(visibleCount.value + fileBatchSize, files.value.length) }
 const reviewName = (state: string) => ({ unreviewed: '未审核', in_review: '审核中', approved: '此版已有审核记录', rejected: '需修改' }[state] || '未审核')
+function selectionName(v:DramaVersion, history=false) {
+  if (props.selectionUnknown && v.purpose==='shot_video') return '选用待核对'
+  if (selectedKeys.value.has(v.key)) return '项目选用'
+  return history ? '未选用' : '未选用候选'
+}
+function versionNote(v:DramaVersion) {
+  if (v.purpose==='shot_video' && v.key.startsWith('take-') && v.change_note==='拍摄交回，待审看')
+    return '收片时记录 · '+v.change_note
+  return v.change_note
+}
+function reviewStatus(v:DramaVersion) {
+  return v.purpose==='shot_video' && v.key.startsWith('take-') && v.review.state==='unreviewed'
+    ? '尚无正式审核记录' : reviewName(v.review.state)
+}
 function select(field: string, value: string) { void router.push({ path: route.path, query: { ...route.query, publish: undefined, publication: undefined, [field]: value || undefined, ...(field === 'version' ? { compare: undefined } : {}) } }) }
 </script>
 <template>
@@ -52,13 +66,13 @@ function select(field: string, value: string) { void router.push({ path: route.p
       <p v-if="!version" class="muted">当前修订或状态没有指定的版本，请重新选择。</p>
       <div v-if="!fixed && !playingFile && versions.length > 1" class="toolbar"><label>当前查看版本<select :value="version?.key" @change="select('version', ($event.target as HTMLSelectElement).value)"><option v-for="v in versions" :key="v.key" :value="v.key">{{ v.label }}{{ selectedKeys.has(v.key) ? ' · 项目选用' : '' }}{{ v.purpose ? ' · ' + (purposeName[v.purpose] || '制作成果') : '' }}</option></select></label></div>
       <p v-if="!playingFile" class="muted">切换查看不会更改项目选用。</p>
-      <div class="version-grid"><article v-for="v in displayed" :key="v.key"><h3 v-if="!materialMode">{{ v.label }} <span class="muted">{{ selectedKeys.has(v.key) ? '项目选用' : '未选用候选' }}</span></h3><figure v-if="files.length || materialMode" class="material-preview"><div class="thumb-grid"><DramaFile thumbnail :hide-label="materialMode" v-for="(f, index) in visibleFiles" :key="f.file_id" :reader="reader" :file-id="f.file_id" :label="`${v.label} · ${purposeName[f.purpose] || '成果文件'}`" :gallery="{ id: `version-${v.key}`, items: galleryItems, index }" /></div>
+      <div class="version-grid"><article v-for="v in displayed" :key="v.key"><h3 v-if="!materialMode">{{ v.label }} <span class="muted">{{ selectionName(v) }}</span></h3><figure v-if="files.length || materialMode" class="material-preview"><div class="thumb-grid"><DramaFile thumbnail :hide-label="materialMode" v-for="(f, index) in visibleFiles" :key="f.file_id" :reader="reader" :file-id="f.file_id" :label="`${v.label} · ${purposeName[f.purpose] || '成果文件'}`" :gallery="{ id: `version-${v.key}`, items: galleryItems, index }" /></div>
         <div v-if="files.length > fileBatchSize" class="file-pagination">
           <span class="muted" role="status">已显示 {{ visibleFiles.length }} / {{ files.length }} 个文件</span>
           <span v-if="visibleFiles.length < files.length" :ref="setSentinel" class="file-sentinel" aria-hidden="true" />
         </div>
-        <figcaption v-if="materialMode">{{ v.label }} · {{ reviewName(v.review.state) }} · {{ selectedKeys.has(v.key) ? '项目选用' : '未选用候选' }}<DramaProse :text="v.change_note" :drama="reader.content?.ai_short_drama" /></figcaption></figure><DramaProse v-if="!materialMode" :text="v.change_note" :drama="reader.content?.ai_short_drama" /><RouterLink v-if="!playingFile" class="basis-link" :to="{ path: route.path, query: { ...route.query, revision: v.basis_revision_id, version: undefined, compare: undefined } }">查看本版制作依据 →</RouterLink><p class="muted">{{ reviewName(v.review.state) }}{{ v.parent_version_key ? ' · 基于 ' + (versions.find(p => p.key === v.parent_version_key)?.label || '此前版本') : '' }}</p><p v-if="(v.purpose === 'whitebox' || v.file_refs.some(f => f.purpose === 'whitebox')) && !v.file_refs.some(f => f.purpose === 'preview' || f.purpose === 'image')" class="muted">本版预览待生成；旧版预览不会代替本版。</p><DramaDocument v-if="v.change_record_file_id" :reader="reader" :file-id="v.change_record_file_id" :title="playingFile && v.key.startsWith('take-') ? '回片记录' : '完整修改记录'" /><DramaDocument v-if="v.lighting_record_file_id" :reader="reader" :file-id="v.lighting_record_file_id" title="场景状态与灯光方案" /><DramaDocument v-if="v.spatial_record_file_id" :reader="reader" :file-id="v.spatial_record_file_id" title="白模空间与相机说明" /><DramaDocument v-if="v.composition_file_id" :reader="reader" :file-id="v.composition_file_id" title="固定剪辑来源" /><DramaDocument v-if="v.review.record_file_id" :reader="reader" :file-id="v.review.record_file_id" title="此版审核记录" /><DramaDocument v-for="(id, index) in v.generation_record_file_ids" :key="id" :reader="reader" :file-id="id" :title="recordName(v,id,index)" /></article></div>
-      <details v-if="!fixed && versions.length>1" class="version-history"><summary>已登记成果 · {{ versions.length }} 版</summary><div v-for="v in versions" :key="v.key" class="history-row"><RouterLink :to="{ path: route.path, query: { ...route.query, version: v.key, compare: undefined } }"><strong>{{ v.label }}</strong> · {{ selectedKeys.has(v.key) ? '项目选用' : '未选用' }} · {{ reviewName(v.review.state) }} →</RouterLink><DramaProse :text="v.change_note" :drama="reader.content?.ai_short_drama" /></div></details>
+        <figcaption v-if="materialMode">{{ v.label }} · {{ reviewStatus(v) }} · {{ selectionName(v) }}<DramaProse :text="versionNote(v)" :drama="reader.content?.ai_short_drama" /></figcaption></figure><DramaProse v-if="!materialMode" :text="versionNote(v)" :drama="reader.content?.ai_short_drama" /><RouterLink v-if="!playingFile" class="basis-link" :to="{ path: route.path, query: { ...route.query, revision: v.basis_revision_id, version: undefined, compare: undefined } }">查看本版制作依据 →</RouterLink><p class="muted">{{ reviewStatus(v) }}{{ v.parent_version_key ? ' · 基于 ' + (versions.find(p => p.key === v.parent_version_key)?.label || '此前版本') : '' }}</p><p v-if="(v.purpose === 'whitebox' || v.file_refs.some(f => f.purpose === 'whitebox')) && !v.file_refs.some(f => f.purpose === 'preview' || f.purpose === 'image')" class="muted">本版预览待生成；旧版预览不会代替本版。</p><DramaDocument v-if="v.change_record_file_id" :reader="reader" :file-id="v.change_record_file_id" :title="playingFile && v.key.startsWith('take-') ? '回片记录' : '完整修改记录'" /><DramaDocument v-if="v.lighting_record_file_id" :reader="reader" :file-id="v.lighting_record_file_id" title="场景状态与灯光方案" /><DramaDocument v-if="v.spatial_record_file_id" :reader="reader" :file-id="v.spatial_record_file_id" title="白模空间与相机说明" /><DramaDocument v-if="v.composition_file_id" :reader="reader" :file-id="v.composition_file_id" title="固定剪辑来源" /><DramaDocument v-if="v.review.record_file_id" :reader="reader" :file-id="v.review.record_file_id" title="此版审核记录" /><DramaDocument v-for="(id, index) in v.generation_record_file_ids" :key="id" :reader="reader" :file-id="id" :title="recordName(v,id,index)" /></article></div>
+      <details v-if="!fixed && versions.length>1" class="version-history"><summary>已登记成果 · {{ versions.length }} 版</summary><div v-for="v in versions" :key="v.key" class="history-row"><RouterLink :to="{ path: route.path, query: { ...route.query, version: v.key, compare: undefined } }"><strong>{{ v.label }}</strong> · {{ selectionName(v,true) }} · {{ reviewStatus(v) }} →</RouterLink><DramaProse :text="versionNote(v)" :drama="reader.content?.ai_short_drama" /></div></details>
     </template>
   </section>
 </template>

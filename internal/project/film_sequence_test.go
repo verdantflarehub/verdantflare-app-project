@@ -290,19 +290,32 @@ func TestCutBoundsAndSelection(t *testing.T) {
 	c := dramaClip{Episode: "E", Scene: "C", Shot: "S"}
 	shot := contentObject{"result_file_ids": []any{file.ID}, "selected_result_file_id": file.ID}
 	owners := map[string]contentObject{"episodes/E/scenes/C/shots/S": shot, "episodes/E/scenes/C/shots/T": {}}
-	if got, e := dramaSource(owners, c, m, file.Content); e != nil || got != file.ID {
+	if got, e := dramaSource(owners, c, m, file.Content, ""); e != nil || got != file.ID {
 		t.Fatal("lost pinned selection")
 	}
-	if _, e := dramaSource(owners, c, m, ContentRef{newID(), newID(), newID()}); e == nil {
+	if _, e := dramaSource(owners, c, m, ContentRef{newID(), newID(), newID()}, ""); e == nil {
 		t.Fatal("replaced selection")
 	}
+	if _, e := dramaSource(owners, c, m, file.Content, newID()); e == nil {
+		t.Fatal("conflicting decisions")
+	}
+	delete(shot, "selected_result_file_id")
+	if _, e := dramaSource(owners, c, m, file.Content, ""); e == nil {
+		t.Fatal("cut a pending take without a selection")
+	}
+	shot["selected_result_file_id"] = file.ID
+	shot["review"] = contentObject{"state": "in_review"}
+	if _, e := dramaSource(owners, c, m, file.Content, ""); e == nil {
+		t.Fatal("cut while under review")
+	}
+	delete(shot, "review")
 	other := c
 	other.Shot = "T"
-	if _, e := dramaSource(owners, other, m, file.Content); e == nil {
+	if _, e := dramaSource(owners, other, m, file.Content, ""); e == nil {
 		t.Fatal("reassigned bound source")
 	}
 	shot["versions"] = []any{contentObject{"review": contentObject{"state": "rejected"}, "file_refs": []any{contentObject{"purpose": "video", "file_id": file.ID}}}}
-	if _, e := dramaSource(owners, c, m, file.Content); e == nil {
+	if _, e := dramaSource(owners, c, m, file.Content, ""); e == nil {
 		t.Fatal("used rejected source")
 	}
 }

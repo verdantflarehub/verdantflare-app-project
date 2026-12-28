@@ -62,7 +62,7 @@ export async function takeForRun(reader:ProjectReader, run:RunRef, key?:string, 
   if (!verified || verified !== shotRunLink(project.project_id,project.manifest.run_refs || [],run,version.key)) return null
   const label = runLabel(run)
   return {
-    key:version.key,
+    key:version.key, position,
     location:label(ep.title,ep.key,'第 '+(drama.episodes.indexOf(ep)+1)+' 集')+' · '+
       label(scene.title,scene.key,'第 '+(ep.scenes.indexOf(scene)+1)+' 场'),
     title:label(shot.title,shot.key,'镜头 '+(scene.shots.indexOf(shot)+1))+' · '+version.label,

@@ -126,6 +126,7 @@ const continuityEntries = computed(() => continuityShots.value.filter(entry => e
 const visibleContinuity = computed(() => q('continuity') ? continuityMatches.value :
   continuityEntries.value.filter(e => matches([e.title, e.episode.title, e.scene.title, e.key].join(' '))))
 const visibleEpisodes = computed(() => q('episode') ? drama.value.episodes.filter(ep => ep.key === q('episode')) : drama.value.episodes)
+const shotDetail=ref<InstanceType<typeof DramaShotDetail>>()
 const dialogPanel=ref<InstanceType<typeof DramaEditPanel>>()
 const sources = computed(()=>manuscriptIndex(drama.value,project.value))
 const editableIds = computed(()=>new Set(editChoices.value.map(c=>c.documentId)))
@@ -352,7 +353,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         </template>
       </nav>
 
-      <DramaEditPanel ref="dialogPanel" v-if="editChoices.length" :shot-detail="tab === 'production' && !!shot"  :key="JSON.stringify([project.project_id, project.revision_id, route.fullPath])"
+      <DramaEditPanel ref="dialogPanel" :review-host="shotDetail?.reviewHost" :playing-take="shotDetail?.playingTake" v-if="editChoices.length" :shot-detail="tab === 'production' && !!shot"  :key="JSON.stringify([project.project_id, project.revision_id, route.fullPath])"
         :reader="reader" :choices="editChoices" @saved="emit('saved')" />
       <ScoreStart v-if="!q('version') && !material && tab === 'materials' && activeKind === 'music'"
         :key="JSON.stringify([project.project_id,project.revision_id,route.fullPath])" :reader="reader" @saved="emit('saved')"/>
@@ -366,7 +367,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         :target="target"
       />
 
-      <DramaShotDetail @updated="emit('updated',$event)"
+      <DramaShotDetail ref="shotDetail" :single-selected="dialogPanel?.singleSelected" :reviewable-takes="dialogPanel?.reviewableTakes" @updated="emit('updated',$event)"
         :combined-selected="dialogPanel?.combinedSelected"
         v-else-if="q('shot') && !board && q('view') !== 'editing'"
         :reader="reader"

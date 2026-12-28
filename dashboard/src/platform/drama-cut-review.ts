@@ -60,7 +60,7 @@ export function cutChapters(cut: SavedCut, text: string, duration: number) {
       matched = true
       replaced = {shot:data.shot_key, start:splice.in_frame, end:splice.out_frame}
     }
-    return { at, end: cursor, replaced, episode:ep, scene, keys, selection:item.selection_event_id, location: ep + ' · ' + scene,
+    return { at, end: cursor, replaced, episode:ep, scene, keys, selection:keys.length>1 ? item.selection_event_id : undefined, location: ep + ' · ' + scene,
       label: keys.length === 1 ? shot : shot + '–' + keys.at(-1) + ' 合拍' }
   })
   if ((splice && !matched) || cursor > 2880 || cursor !== data.target_frames || Math.round(duration*24) !== cursor) invalid()

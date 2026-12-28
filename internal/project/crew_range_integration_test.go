@@ -333,6 +333,13 @@ func TestCrewRangeMCP(t *testing.T) {
 		restore.Submission = &CrewSubmission{Kind: "restore", Candidate: candidate, Previous: selectNow.Event}
 		expect(human, restore, nil)
 	})
+	beforeEdit := deliver("C", "")
+	expect(human, beforeEdit, nil)
+	previousTake := list(beforeEdit.TaskID).SelectedFile
+	edit(field("shot/E1/S1/C", "camera", "机位移到渡口"))
+	if list(beforeEdit.TaskID).SelectedFile != nil {
+		t.Fatal("old choice survived changed camera")
+	}
 	a, b := deliver("A", "B"), deliver("B", "C")
 	a.ExpectedRevision = head
 	expect(p, a, ErrForbidden)
@@ -345,10 +352,11 @@ func TestCrewRangeMCP(t *testing.T) {
 		}
 		// C already has a late take. Only another take bound to C can
 		// follow the A+B range, never a loose video from the project.
+		alternative := deliver("C", "")
+		unselected := list(alternative.TaskID).CandidateFile
 		c := deliver("C", "")
-		expect(human, c, nil)
-		single := list(c.TaskID).SelectedFile
-		if single == nil {
+		single := list(c.TaskID).CandidateFile
+		if single == nil || unselected == nil || previousTake == nil {
 			t.Fatal("missing selected single")
 		}
 		call := func(tool string, in, out any, want int) {
@@ -372,6 +380,27 @@ func TestCrewRangeMCP(t *testing.T) {
 		call("production_apply", op, nil, 409)
 		op.Operation = newID()
 		op.DramaClips[1].Shot = "C"
+		op.DramaClips[1].Artifact = "vfa1_" + previousTake.VersionID
+		call("production_apply", op, nil, 409)
+		op.Operation = newID()
+		op.DramaClips[1].Artifact = "vfa1_" + single.VersionID
+		// QC is not selection. Once selected, only the chosen take can
+		// follow the range, even if another one passed the same checks.
+		call("production_apply", op, nil, 409)
+		expect(human, c, nil)
+		op.Operation = newID()
+		op.DramaClips[1].Artifact = "vfa1_" + unselected.VersionID
+		call("production_apply", op, nil, 409)
+		alternative.ExpectedRevision = head
+		expect(human, alternative, nil)
+		op.Operation = newID()
+		op.DramaClips[1].Artifact = "vfa1_" + single.VersionID
+		call("production_apply", op, nil, 409)
+		expect(human, CrewRequest{ProjectID: pid, Action: "cancel", TaskID: alternative.TaskID, Generation: alternative.Generation, Event: newID()}, nil)
+		if media.exports != 0 {
+			t.Fatal("unselected take reached renderer")
+		}
+		op.Operation = newID()
 		var got filmResult
 		call("production_apply", op, &got, 200)
 		if media.exports != 1 || got.Revision == "" || got.Revision == head {
@@ -393,7 +422,7 @@ func TestCrewRangeMCP(t *testing.T) {
 			}
 		}
 		items := listOf(timeline["items"])
-		if len(items) != 2 || objectOf(items[0])["selection_event_id"] != a.Event || !slices.Equal(listOf(objectOf(items[0])["shot_keys"]), []any{"A", "B"}) || objectOf(items[1])["timeline_in_frame"] != float64(192) {
+		if len(items) != 2 || objectOf(items[0])["selection_event_id"] != a.Event || !slices.Equal(listOf(objectOf(items[0])["shot_keys"]), []any{"A", "B"}) || objectOf(items[1])["timeline_in_frame"] != float64(192) || objectOf(items[1])["selection_event_id"] != c.Event || objectOf(items[1])["shot_keys"] != nil {
 			t.Fatal("range missing from timeline")
 		}
 	})

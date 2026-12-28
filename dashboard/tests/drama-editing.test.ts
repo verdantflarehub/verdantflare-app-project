@@ -49,8 +49,9 @@ test('only the complete adopted task binding can supply another take, conflicts 
   const clips=row=>editingSources(two,files,[row],'r')[1].clips.map(c=>c.file.file_id)
   assert.deepEqual(clips(task),['a','d','c'])
   for(const patch of [{selected_event_id:''},{selected_file:{file_id:'d',version_id:'old'}},
-    {episode_key:''},{production_revision_id:'old'},{phase:'waiting_human'},{timed_out:true}])
+    {episode_key:''},{stage:'storyboard'},{production_revision_id:'old'},{phase:'waiting_human'},{timed_out:true}])
     assert.deepEqual(clips({...task,...patch}),['a','c'])
+  assert.deepEqual(clips({...task,stage:'shooting',selected_file:{file_id:'b',version_id:'b1'}}),['a','c'])
   const group=editingSources(episodes,files,[task],'r')[1]
   assert.match(group.scenes[0].shots[1].issue,/不同选用/)
   assert.equal(group.clips.length,2)
@@ -169,6 +170,9 @@ test('archived playback uses original cut boundaries, rejecting gaps, overlap, w
   const cut=importedOutputs([a.delivery],[a.film,a.timeline]).cuts[0]
   const parse=(patch={},duration=10)=>cutChapters(cut,JSON.stringify({...a.data,...patch}),duration)
   assert.deepEqual(parse().map(c=>[c.at,c.label]),[[0,'SH002'],[48,'SH003–SH004 合拍']])
+  const chapters=parse({items:[{...one,selection_event_id:'single'},two]})
+  assert.equal(chapters[0].selection,undefined)
+  assert.equal(chapters[1].selection,two.selection_event_id)
   for(const patch of [{edit_id:'new'},{fps:30},{target_frames:239},{items:[one]},{items:[one,{...two,timeline_in_frame:47}]},
       {items:[one,{...two,shot_keys:['SH003','SH002']}]},{items:[one,{...two,source:{...two.source,episode_key:'E1'}}]},
       {items:[one,{...two,selection_event_id:''}]},{items:[{...one,source:{...one.source,source_in_frame:-1}},two]}])

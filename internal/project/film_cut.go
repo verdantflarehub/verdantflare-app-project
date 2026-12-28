@@ -16,6 +16,7 @@ type filmClip struct {
 type filmCut struct {
 	// Only used during preparation. The archived timeline fixes these decisions.
 	ranges     map[int]cutRange
+	singles    map[int]CrewSelection
 	DramaClips []dramaClip `json:"drama_clips,omitempty"`
 	Director   *filmUsage  `json:"director_review,omitempty"`
 	Frames     int         `json:"target_frames,omitempty"`

@@ -238,6 +238,9 @@ func (s *Service) saveFilm(ctx context.Context, p Principal, id, expected, op st
 			if err := st.Cut.bindRanges(ctx, tx, p.OrganizationID, m, doc, st.Takes); err != nil {
 				return preparePlan{}, err
 			}
+			if err := s.bindSingleTakes(ctx, tx, p, m, r.ExpectedRevisionID, doc, st.Cut, st.Takes); err != nil {
+				return preparePlan{}, err
+			}
 		}
 		plan, err := filmPlan(m, r, st, doc, docID)
 		if err == nil && st.Phase == "preview" {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {onMounted,computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useHost} from '../platform/host'
+import {readSingleChoice} from '../platform/shot-selection'
 import {takeForRun,runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
 import type {ProjectReader} from '../platform/project-reader'
 import type {ProjectOpen,RunRef,ProjectContent} from '../platform/project-content'
@@ -21,6 +22,7 @@ function links(run:RunRef) {
   if (item === null || props.version) return []
   return shots.value.get(runKey(run)) || []
 }
+const selectionHint=ref('')
 const selectedShots = computed(() => props.selected ? links(props.selected) : [])
 const denied = ref(false), offline = ref(typeof navigator !== 'undefined' && navigator.onLine === false)
 let hidden = false, disposed = false
@@ -68,6 +70,12 @@ async function readTakes(signal:AbortSignal) {
     const id=runKey(run)
     try {
       const result=await takeForRun(reader,run,version,signal)
+      if (result && props.selected && !signal.aborted) {
+        const choice=await readSingleChoice(reader,result.position,signal)
+        if (signal.aborted) return
+        selectionHint.value=choice?.conflict?'有不同选用记录':choice?.unknown?'选用待核对':''
+        if (choice?.key) result.selected=choice.key===result.key
+      }
       if (!signal.aborted) takes.value.set(id,result)
     } catch {
       if (!signal.aborted) takes.value.set(id,null)
@@ -180,7 +188,7 @@ onBeforeUnmount(()=>{
    <li v-for="(shot,i) in selectedShots" :key="i">
      <RouterLink v-if="shot.href && verified" :to="shot.href">{{shot.location}} · {{shot.title}}</RouterLink>
      <span v-else>{{shot.location}} · {{shot.title}}</span>
-     <small>{{ selected && take(selected) ? (shot.selected ? '此版已选用' : '此版未选用') : (shot.selected?'镜头已选用成果':'镜头未选用成果') }}</small>
+     <small>{{ selected && take(selected) ? selectionHint || (shot.selected ? '此版已选用' : '此版未选用') : (shot.selected?'镜头已选用成果':'镜头未选用成果') }}</small>
    </li>
  </ul>
  <footer v-if="selected && verified">

@@ -366,3 +366,38 @@ test('production progress resolves only this page of archived takes, including a
  assert.doesNotMatch(ui.html(),/quality\/|推开窗|此版已选用/)
  assert.match(ui.html(),/已完成/)
 })
+
+test('fixed take reflects live shooting decisions only at the current revision', async t=>{
+ const files=['one','two'].map(file_id=>({file_id,path:file_id+'.mp4',content_ref:{version_id:file_id+'-v'}}))
+ const versions=files.map(({file_id,content_ref})=>({key:'take-'+file_id,label:'原片 '+file_id,purpose:'shot_video',
+   file_refs:[{purpose:'video',file_id,content_ref}],change_note:'拍摄交回，待审看',review:{state:'unreviewed'},generation_record_file_ids:[]}))
+ const shot={...namedShots[0],versions,selected_versions:[],result_file_ids:['one','two'],selected_result_file_id:null}
+ const source=boundReader([shot])
+ const row={kind:'crew',task_id:'one',generation:'g',input_count:0,phase:'selected',stage:'shooting',target_kind:'shot',
+  target_key:'sh0',episode_key:'ep',scene_key:'river',input_revision_id:'fixed',production_revision_id:'fixed',
+  selected_event_id:'chosen',selected_file:{file_id:'one',version_id:'one-v'}}
+ let reads=0
+ async function status(items:unknown[],head='fixed',response='fixed'){
+   const reader={...source,project:{...source.project,can_write:true,head_revision_id:head,manifest:{...project.manifest,files}},
+     media:async(id:string)=>'blob:'+id}
+   const q:Record<string,string>={episode:'ep',scene:'river',shot:'sh0',view:'quality',version:'take-one'}
+   const view=await renderer({read:async(name)=>{
+     reads++
+     assert.equal(name,'project.crew_task_list')
+     return {project_id:projectID,head_revision_id:response,items}
+   }}).mount('components/drama/DramaShotDetail.vue',{reader,q:(k:string)=>q[k]||'',link:()=>base,materialLink:()=>base,target:'shot'},base+'/production/quality/ep/river/sh0?version=take-one')
+   t.after(view.unmount)
+   return view.html()
+ }
+ const live=await status([row])
+ assert.match(live,/原片 one <span[^>]*>项目选用/)
+ assert.match(live,/收片时记录/)
+ assert.match(live,/尚无正式审核记录/)
+ assert.match(await status([{...row,scene_key:'other'}]),/未选用候选/)
+ assert.match(await status([{...row,selected_file:{file_id:'one',version_id:'wrong'}}]),/未选用候选/)
+ assert.match(await status([row,{...row,task_id:'two',selected_file:{file_id:'two',version_id:'two-v'}}]),/有不同选用记录/)
+ assert.match(await status([row],'fixed','moved'),/选用待核对/)
+ assert.match(await status([row],'moved'),/未选用候选/)
+ assert.equal(reads,5)
+ assert.deepEqual(shot.selected_versions,[])
+})

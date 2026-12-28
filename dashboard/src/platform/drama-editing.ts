@@ -24,6 +24,7 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
       }
       continue
     }
+    if (row.stage && row.stage !== 'shooting') continue
     const ids = adopted.get(key) ?? new Set<string>()
     ids.add(file.file_id)
     adopted.set(key, ids)
@@ -52,7 +53,7 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
           ids.size > 1 ? '有不同选用记录，请核对本镜' :
           !id ? '尚未选用' :
           !file || !file.content_ref?.version_id || workMedia(file.path) !== 'video' ||
-          (selected && !shot.result_file_ids.includes(selected)) ||
+          ((selected || shot.result_file_ids.length) && !shot.result_file_ids.includes(id)) ||
           (ref && (ref.content_ref.version_id !== file.content_ref.version_id ||
             ref.content_ref.artifact_id !== file.content_ref.artifact_id ||
             ref.content_ref.store_id !== file.content_ref.store_id)) ? '原件或版本不符' : ''

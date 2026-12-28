@@ -233,7 +233,7 @@ func (s *Service) CrewTask(ctx context.Context, p Principal, r CrewRequest) (any
 		return nil, err
 	}
 	// Read after the range lock: another task may just have superseded this one.
-	if (r.Action == "select" && r.ExpectedRevision != "") || r.Action == "restore_shots" {
+	if r.Action == "select" || r.Action == "restore_shots" || r.Action == "cancel" || r.Action == "reassign" {
 		if err = advisory(ctx, tx, "crew-range:"+p.OrganizationID+":"+r.ProjectID); err != nil {
 			return nil, err
 		}
