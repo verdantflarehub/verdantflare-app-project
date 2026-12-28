@@ -20,8 +20,10 @@ function resolveChoice(shot:DramaShot,files:string[]) {
   return {file, key:version ? version.key : undefined, conflict:ids.size > 1, unknown:false}
 }
 
-// One paged read per wall, scoped to the revision shown. Never index a
-// range by its first shot or reuse a decision in another scene.
+// Range previews belong to every member, but never become single-shot choices.
+type RangePreview = {file:string; selected:boolean; changed?:boolean} | 'unverified'
+const positionKey=(episode:string,scene:string,shot:string)=>JSON.stringify([episode,scene,shot])
+
 export async function readShotChoices(reader:ProjectReader,signal:AbortSignal) {
   const project=reader.project, drama=reader.content?.ai_short_drama
   if (!project?.can_write || project.head_revision_id!==project.revision_id || !drama) return
@@ -32,15 +34,35 @@ export async function readShotChoices(reader:ProjectReader,signal:AbortSignal) {
   },{project:project_id,revision:revision_id})
   signal.throwIfAborted()
   const groups=new Map<string,string[]>()
+  const selected=new Map<string,RangePreview>()
+  const candidates=new Map<string,RangePreview|null>()
+  // A broken binding must not silently reveal a previous single-shot decision.
+  for(const row of rows) {
+    if(row.target_kind!=='shot_range' || row.phase!=='selected' || row.production_revision_id!==revision_id || !row.episode_key || !row.scene_key) continue
+    for(const shot of row.shot_keys??[]) selected.set(positionKey(row.episode_key,row.scene_key,shot),'unverified')
+  }
   for(const {row,target,file} of currentWork(drama.episodes,rows,project.manifest.files,revision_id)){
-    if (!target || !file || !row.selected_event_id || !isSingle(row,workMedia(file.path))) continue
-    const key=JSON.stringify([target.episode,target.scene,row.target_key])
+    if (!target || !('shot' in target) || !file || row.timed_out) continue
+    if (row.target_kind==='shot_range') {
+      for (const shot of row.shot_keys??[]) {
+        const key=positionKey(target.episode,target.scene,shot)
+        if(row.selected_event_id) selected.set(key,{file:file.file_id,selected:true,changed:row.inputs_changed})
+        else if(row.candidate_event_id) candidates.set(key,candidates.has(key)?null:{file:file.file_id,selected:false})
+      }
+      continue
+    }
+    if (!row.selected_event_id || !isSingle(row,workMedia(file.path))) continue
+    const key=positionKey(target.episode,target.scene,target.shot)
     const ids=groups.get(key) || []
     ids.push(file.file_id)
     groups.set(key,ids)
   }
-  return (episode:string,scene:string,shot:DramaShot)=>
-    resolveChoice(shot,groups.get(JSON.stringify([episode,scene,shot.key])) || [])
+  return (episode:string,scene:string,shot:DramaShot)=>{
+    const key=positionKey(episode,scene,shot.key)
+    const single=resolveChoice(shot,groups.get(key) || [])
+    const range=selected.get(key) ?? (!single.file && !single.conflict ? candidates.get(key) : undefined)
+    return {single,range}
+  }
 }
 
 export async function readSingleChoice(reader:ProjectReader, position:{episode:string;scene:string;shot:string}, signal:AbortSignal) {
@@ -49,7 +71,7 @@ export async function readSingleChoice(reader:ProjectReader, position:{episode:s
   if (!shot) return
   try {
     const choices=await readShotChoices(reader,signal)
-    return choices?.(position.episode,position.scene,shot)
+    return choices?.(position.episode,position.scene,shot).single
   } catch {
     return {...singleChoice(shot,[]),unknown:true}
   }

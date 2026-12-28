@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {workMedia} from '../../platform/production-board'
 import {readShotChoices} from '../../platform/shot-selection'
 import {useProductionWatch} from '../../platform/production-watch'
 import {framePin, shotFrames} from '../../platform/shot-work'
@@ -58,7 +59,7 @@ const paused=useProductionWatch(()=>{},()=>{},false)
 const currentWall=computed(()=>{
   const view=props.q('view'), p=project.value
   return (!view || view==='quality') && p.can_write && p.head_revision_id===p.revision_id &&
-    scopedShots.value.some(sh=>sh.result_file_ids?.length)
+    (scopedShots.value.some(sh=>sh.result_file_ids?.length) || p.manifest.files.some(f=>workMedia(f.path)==='video'))
 })
 const choices=ref<Awaited<ReturnType<typeof readShotChoices>>>()
 watch([currentWall,paused,()=>props.reader,()=>project.value.revision_id],async (_,__,cleanup)=>{
@@ -76,6 +77,13 @@ const wallChoices=computed(()=>new Map(scopedScenes.value.flatMap(scene=>scene.s
 
 function previewOf(sh: DramaShot): ShotPreview {
   const match=found.value?.get(sh) || sh
+  const result=currentWall.value ? wallChoices.value.get(sh) : undefined
+  if (currentWall.value && !result)
+    return {...stagePreview(sh,props.q('view'),filePath),selected:false,badge:'选用待核对'}
+  const range=result?.range
+  if (range==='unverified') return {tier:'missing',kind:null,selected:false,badge:'合拍待核对'}
+  if (range) return {tier:'ready',kind:'video',fileId:range.file,selected:range.selected,
+    badge:range.changed?'原合拍已选用 · 参考已改':range.selected?'合拍已选用':'合拍待选'}
   // A version-specific search previews exactly that version, never the
   // standalone image. Preparing a range uses the original shots below.
   if (match===sh && (board.value || (!props.q('view') && !sh.result_file_ids?.length))) {
@@ -83,9 +91,9 @@ function previewOf(sh: DramaShot): ShotPreview {
     if (pin===null) return {tier:'missing',kind:null,selected:false,badge:'请核对版本'}
     if (pin) return {tier:'ready',kind:'image',fileId:pin,selected:true,badge:'已选用'}
   }
-  if (currentWall.value && sh.result_file_ids?.length) {
-    const choice=wallChoices.value.get(sh)
-    if (!choice || choice.conflict || (choice.file && !sh.result_file_ids.includes(choice.file))) {
+  if (result && sh.result_file_ids?.length) {
+    const choice=result.single
+    if (choice.conflict || (choice.file && !sh.result_file_ids.includes(choice.file))) {
       return {...stagePreview(sh,props.q('view'),filePath),selected:false,badge:'选用待核对'}
     }
     if (choice.file && filePath(choice.file))
@@ -266,6 +274,13 @@ watch([flatVisibleShotKeys, picked], ([keys, selected]) => {
 function shotFlatIndex(sceneKey: string, shotKey: string): number {
   const idx = flatVisibleShotKeys.value.indexOf(`${sceneKey}:${shotKey}`)
   return idx >= 0 ? idx : 0
+}
+
+function slateHint(shot:DramaShot) {
+  if (previewOf(shot).tier==='previs') return '白模工程已登记 · 待渲染画面'
+  if (board.value) return '文字分镜'
+  const result=wallChoices.value.get(shot)
+  return currentWall.value && (!result || result.range==='unverified') ? '查看镜头' : '待生成镜头画面 · 查看镜头'
 }
 
 function shotNumber(scene:DramaScene, shot:DramaShot) {
@@ -464,14 +479,14 @@ function onGridKeydown(e: KeyboardEvent) {
                   <circle cx="80" cy="45" r="9" fill="none" stroke="currentColor" stroke-width="0.9" opacity="0.55" />
                 </svg>
                 <span class="slate-code tabular-nums">{{ shotNumber(s,sh) }}</span>
-                <span class="slate-hint">{{ previewOf(sh).tier === 'previs' ? '白模工程已登记 · 待渲染画面' : board ? '文字分镜' : '待生成镜头画面 · 查看镜头' }}</span>
+                <span class="slate-hint">{{ slateHint(sh) }}</span>
               </RouterLink>
 
               <span class="hud-pill hud-tl tabular-nums">{{ board ? sh.key : shotNumber(s,sh) }}<template v-if="notes.get(sh)?.priority?.value"> · 关键镜</template><template v-if="notes.get(sh)?.first?.value==='1'"> · 首拍</template></span>
               <span class="hud-pill hud-tr tabular-nums" :class="`tier-${previewOf(sh).tier}`">
                 <i class="hud-dot" aria-hidden="true" />{{ previewOf(sh).badge }}
               </span>
-              <span class="hud-pill hud-br tabular-nums">{{ sh.duration_seconds == null ? '时长待定' : `${sh.duration_seconds}s` }}</span>
+              <span class="hud-pill hud-br tabular-nums">{{ wallChoices.get(sh)?.range ? '原镜 ' : '' }}{{ sh.duration_seconds == null ? '时长待定' : `${sh.duration_seconds}s` }}</span>
             </div>
 
             <button v-if="multi" type="button" class="shot-body roving-item pick-shot" :data-testid="'pick-'+s.key+'-'+sh.key"

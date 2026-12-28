@@ -448,7 +448,32 @@ test('shooting and quality walls read selections once per page, keeping scenes a
  const range={...row,target_kind:'shot_range',shot_keys:['sh0','sh1'],selection_event_id:'group',
    input_count:1,input_files:[{file_id:'two',version_id:'two-v'}]}
  source.content.ai_short_drama.episodes[0].scenes[0].shots.push({...shot,key:'sh1'})
- assert.doesNotMatch(await wall('quality',[range]),/整镜已选用/)
+ const single={...row,task_id:'single',selected_file:{file_id:'two',version_id:'two-v'}}
+ const candidate={...range,phase:'waiting_human',selected_event_id:undefined,selection_event_id:undefined,
+   selected_file:undefined,candidate_event_id:'qc',candidate_file:range.selected_file}
+ const chosen=await wall('quality',[range,single])
+ assert.equal(chosen.match(/合拍已选用/g)?.length,2)
+ assert.equal(chosen.match(/原镜 /g)?.length,2)
+ assert.doesNotMatch(chosen,/整镜已选用/)
+ assert.match(chosen,/blob:one[^]*blob:one[^]*另一场[^]*blob:two/)
+ const restored=await wall('quality',[candidate,single])
+ assert.equal(restored.match(/合拍待选/g)?.length,1)
+ assert.match(restored,/整镜已选用[^]*合拍待选/)
+ assert.equal((await wall('quality',[{...range,inputs_changed:true}])).match(/原合拍已选用 · 参考已改/g)?.length,2)
+ assert.equal((await wall('quality',[{...range,selected_file:{file_id:'one',version_id:'old'}},single])).match(/合拍待核对/g)?.length,2)
+ assert.doesNotMatch(await wall('quality',[candidate,{...candidate,task_id:'other-take'}]),/合拍待选/)
+ assert.doesNotMatch(await wall('quality',[{...candidate,inputs_changed:true}]),/合拍待选/)
+ for(const scene of source.content.ai_short_drama.episodes[0].scenes)
+   for(const sh of scene.shots) Object.assign(sh,{versions:[],result_file_ids:[]})
+ for(const stage of ['quality','']){
+   assert.equal((await wall(stage,[candidate])).match(/合拍待选/g)?.length,2)
+   assert.equal((await wall(stage,[range])).match(/合拍已选用/g)?.length,2)
+ }
+ assert.match(await wall('quality',[range],'fixed','changed'),/选用待核对/)
+ const before=reads
+ assert.doesNotMatch(await wall('boards',[range]),/合拍已选用/)
+ assert.doesNotMatch(await wall('quality',[range],'past'),/合拍已选用/)
+ assert.equal(reads,before)
 })
 
 test('an archived order keeps its shot locator but opens only the verified video task', async t=>{
