@@ -17,7 +17,7 @@ func (s *Service) resolveImageUpdates(ctx context.Context, p Principal, r Commit
 			continue
 		}
 		id, ok := strings.CutPrefix(f.MediaID, "vfa1_")
-		if !ok || !ValidID(id) || f.Content != nil || f.Text != nil || f.MIME != "" || (f.Role != "image" && f.Role != "video") || len(f.SHA256) != 64 || strings.Trim(f.SHA256, "0123456789abcdef") != "" {
+		if !ok || !ValidID(id) || f.Content != nil || f.Text != nil || f.MIME != "" || (f.Role != "image" && f.Role != "video" && f.Role != "audio") || len(f.SHA256) != 64 || strings.Trim(f.SHA256, "0123456789abcdef") != "" {
 			return r, ErrInvalid
 		}
 		resolver, ok := s.content.(interface {
@@ -41,6 +41,10 @@ func (s *Service) resolveImageUpdates(ctx context.Context, p Principal, r Commit
 				return r, ErrForbidden
 			}
 			if v.MIME != "image/png" && v.MIME != "image/jpeg" && v.MIME != "image/webp" {
+				return r, ErrForbidden
+			}
+		case "audio":
+			if !imported || v.MIME != "audio/wav" {
 				return r, ErrForbidden
 			}
 		case "video":

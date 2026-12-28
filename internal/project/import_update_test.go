@@ -27,13 +27,13 @@ func TestImportedFilesInRevision(t *testing.T) {
 	refs := importVersions{data: map[string]ContentVersion{}}
 	svc := Service{content: refs}
 	files := []FileUpdate{}
-	for i, mime := range []string{"image/webp", "image/webp", "video/mp4", "video/mp4"} {
+	for i, mime := range []string{"image/webp", "image/webp", "video/mp4", "video/mp4", "audio/wav"} {
 		ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
 		v := ContentVersion{SchemaVersion: 2, ContentRef: ref, OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID,
-			Source: Source{Kind: "user_import", ProjectID: pid}, Size: 1024, MIME: mime, SHA256: strings.Repeat(string("abcd"[i]), 64)}
+			Source: Source{Kind: "user_import", ProjectID: pid}, Size: 1024, MIME: mime, SHA256: strings.Repeat(string("abcde"[i]), 64)}
 		id := "vfa1_" + ref.VersionID
 		refs.data[id] = v
-		files = append(files, FileUpdate{Path: []string{"I3.webp", "I4.webp", "original.mp4", "silent.mp4"}[i], Role: strings.Split(mime, "/")[0], MediaID: id, SHA256: v.SHA256})
+		files = append(files, FileUpdate{Path: []string{"I3.webp", "I4.webp", "original.mp4", "silent.mp4", "silence.wav"}[i], Role: strings.Split(mime, "/")[0], MediaID: id, SHA256: v.SHA256})
 	}
 	r := CommitRequest{ProjectID: pid, ExpectedRevisionID: newID(), CommitID: newID(), Changes: &Changes{UpsertFiles: &files}}
 	raw, err := json.Marshal(r)

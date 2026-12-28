@@ -360,7 +360,7 @@
                     ],
                     "properties": {
                       "role": {
-                        "enum": ["image", "video"]
+                        "enum": ["image", "video", "audio"]
                       }
                     },
                     "not": {

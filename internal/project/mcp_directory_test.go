@@ -10,6 +10,33 @@ import (
 	"testing"
 )
 
+func TestImportedMediaDirectory(t *testing.T) {
+	type obj = map[string]any
+	for _, tool := range MCPTools() {
+		if tool.Name != "project.commit" {
+			continue
+		}
+		item := tool.InputSchema
+		for _, key := range []string{"properties", "changes", "properties", "upsert_files", "items"} {
+			item, _ = item[key].(obj)
+		}
+		choices, _ := item["oneOf"].([]any)
+		for _, choice := range choices {
+			branch, _ := choice.(obj)
+			if !reflect.DeepEqual(branch["required"], []any{"artifact_id", "sha256"}) {
+				continue
+			}
+			fields, _ := branch["properties"].(obj)
+			role, _ := fields["role"].(obj)
+			if !reflect.DeepEqual(role["enum"], []any{"image", "video", "audio"}) {
+				t.Fatal("fixed media roles differ from commit support")
+			}
+			return
+		}
+	}
+	t.Fatal("missing fixed media branch in project.commit")
+}
+
 func TestFilmFixedVersionDirectoryAndDispatch(t *testing.T) {
 	type obj = map[string]any
 	var schema obj

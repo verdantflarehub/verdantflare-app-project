@@ -4,10 +4,10 @@ package project
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,7 +79,7 @@ func TestCreativeExportMP4(t *testing.T) {
 				t.Fatal(err)
 			}
 			rate, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", path).Output()
-			if err != nil || string(rate) != fmt.Sprintln(test.rate) {
+			if err != nil || strings.TrimSuffix(strings.TrimSuffix(string(rate), "\n"), "\r") != test.rate.String() {
 				t.Fatalf("frame rate %q %v", rate, err)
 			}
 		})

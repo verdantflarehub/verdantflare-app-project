@@ -171,7 +171,7 @@ func renderExport(ctx context.Context, t exportTimeline, aspect string, load fun
 		args = append(args, "-map", "[a]", "-c:a", "aac", "-ar", "48000")
 	}
 	dst := filepath.Join(dir, "film.mp4")
-	args = append(args, "-map_metadata", "-1", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2", "-pix_fmt", "yuv420p", "-r", t.rate.String(), "-fps_mode", "passthrough", "-movflags", "+faststart", "-fs", strconv.Itoa(filmMediaLimit), dst)
+	args = append(args, "-map_metadata", "-1", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart", "-fs", strconv.Itoa(filmMediaLimit), dst)
 	if err = exec.CommandContext(ctx, "ffmpeg", args...).Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, empty, ErrDependency
