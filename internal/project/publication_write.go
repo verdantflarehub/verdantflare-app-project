@@ -37,6 +37,11 @@ func (s *Service) publicationDocument(ctx context.Context, p Principal, projectI
 	if opened.ProjectID != projectID || opened.RevisionID != revisionID || opened.Manifest.ProjectID != projectID || opened.Manifest.Category != "ai_short_drama" {
 		return out, ErrInvalid
 	}
+	return s.readPublicationDocument(ctx, p, opened)
+}
+
+func (s *Service) readPublicationDocument(ctx context.Context, p Principal, opened OpenResult) (publicationDocument, error) {
+	var out publicationDocument
 	var file File
 	for _, document := range opened.Manifest.DomainDocuments {
 		if document.Type == "project-content" {
@@ -53,7 +58,7 @@ func (s *Service) publicationDocument(ctx context.Context, p Principal, projectI
 	if file.ID == "" {
 		return out, ErrInvalid
 	}
-	data, err := s.content.Read(ctx, p, file.Content, Access{ProjectID: projectID, RevisionID: revisionID}, MaxManifestBytes)
+	data, err := s.content.Read(ctx, p, file.Content, Access{ProjectID: opened.ProjectID, RevisionID: opened.RevisionID}, MaxManifestBytes)
 	if err != nil {
 		return out, err
 	}

@@ -330,7 +330,7 @@ func (s *Service) commitPreparedTx(ctx context.Context, p Principal, r CommitReq
 	if e != nil {
 		return Result{}, ErrInvalid
 	}
-	r, e = s.resolveImageUpdates(ctx, p, r)
+	r, take, e := s.prepareMediaUpdates(ctx, p, r)
 	if e != nil {
 		return Result{}, e
 	}
@@ -374,7 +374,12 @@ func (s *Service) commitPreparedTx(ctx context.Context, p Principal, r CommitReq
 			return Result{}, err
 		}
 		var plan preparePlan
-		if publication {
+		if take != nil {
+			if _, ordinary := original.(CommitRequest); !ordinary || publication {
+				return Result{}, ErrForbidden
+			}
+			plan, err = s.prepareDramaTake(ctx, tx, p, previous, r, *take)
+		} else if publication {
 			if err = publicationChange(previous, r); err == nil {
 				plan, err = changedWithInlineLimit(previous, r, MaxManifestBytes)
 			}

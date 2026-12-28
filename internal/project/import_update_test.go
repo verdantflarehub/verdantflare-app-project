@@ -44,9 +44,12 @@ func TestImportedFilesInRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := svc.resolveImageUpdates(t.Context(), p, decoded)
+	out, take, err := svc.resolveMediaUpdates(t.Context(), p, decoded)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if take != nil {
+		t.Fatal("import misclassified as generated")
 	}
 	for i, f := range *out.Changes.UpsertFiles {
 		if f.Content == nil || *f.Content != refs.data[files[i].MediaID].ContentRef || f.MediaID != "" || f.SHA256 != "" {
@@ -75,14 +78,14 @@ func TestImportedFilesInRevision(t *testing.T) {
 			v := original
 			bad(&v)
 			refs.data[f.MediaID] = v
-			if _, e := svc.resolveImageUpdates(t.Context(), p, decoded); !errors.Is(e, ErrForbidden) {
+			if _, _, e := svc.resolveMediaUpdates(t.Context(), p, decoded); !errors.Is(e, ErrForbidden) {
 				t.Fatal("invalid import accepted", e)
 			}
 		}
 		refs.data[f.MediaID] = original
 	}
 	files[0].Content = &ContentRef{}
-	if _, e := svc.resolveImageUpdates(t.Context(), p, r); !errors.Is(e, ErrInvalid) {
+	if _, _, e := svc.resolveMediaUpdates(t.Context(), p, r); !errors.Is(e, ErrInvalid) {
 		t.Fatal("mixed identity", e)
 	}
 }

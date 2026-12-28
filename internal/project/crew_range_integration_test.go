@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Exercise MCP and the dashboard service against PostgreSQL. Media and project
@@ -127,13 +128,19 @@ func TestCrewRangeMCP(t *testing.T) {
 		return CrewRequest{ProjectID: pid, TaskID: r.TaskID, Action: "claim", Event: newID(), Generation: send(p, r).Generation, LeaseToken: token}
 	}
 	dispatch("A", "C")
-	archive := func(run, color string) (CrewFile, ContentRef) {
+	archive := func(run, color string, single bool) (CrewFile, ContentRef) {
 		t.Helper()
 		ref := ContentRef{newID(), newID(), newID()}
 		data := synthetic(color)
 		mem.bytes[ref] = data
 		mem.versions[ref] = ContentVersion{SchemaVersion: 2, ContentRef: ref, MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: run}}
 		up := []FileUpdate{{Path: "takes/" + run + ".mp4", Role: "output", Content: &ref}}
+		if single {
+			v := mem.versions[ref]
+			v.CreatedAt = time.Now().UTC()
+			mem.versions[ref] = v
+			up[0] = FileUpdate{Path: up[0].Path, Role: "video", MediaID: "vfa1_" + v.VersionID, SHA256: v.SHA256}
+		}
 		result, err := s.Commit(ctx, p, CommitRequest{ProjectID: pid, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{UpsertFiles: &up}})
 		if err != nil {
 			t.Fatal("video", err)
@@ -160,7 +167,7 @@ func TestCrewRangeMCP(t *testing.T) {
 		}
 		run := newID()
 		sub(CrewSubmission{Kind: "run", Service: "video", Run: run, Timeout: 300})
-		file, ref := archive(run, map[string]string{"A": "red", "B": "blue"}[first])
+		file, ref := archive(run, map[string]string{"A": "red", "B": "blue", "C": "green"}[first], last == "")
 		x := CrewSubmission{Kind: "candidate", File: &file, Inputs: inputs, Service: "video", Run: run}
 		r.Submission = &x
 		r.Event = newID()
@@ -184,7 +191,7 @@ func TestCrewRangeMCP(t *testing.T) {
 	}
 	t.Run("single_wrong_source", func(t *testing.T) {
 		previous := newID()
-		existing, _ := archive(previous, "brown")
+		existing, _ := archive(previous, "brown", false)
 		r := dispatch("C", "")
 		send(worker, r)
 		r.Action, r.Event = "submit", newID()
@@ -197,7 +204,7 @@ func TestCrewRangeMCP(t *testing.T) {
 		if _, err := s.CrewTask(ctx, worker, r); !errors.Is(err, ErrConflict) {
 			t.Fatal("pre-existing take accepted", err)
 		}
-		file, _ := archive(newID(), "yellow")
+		file, _ := archive(newID(), "yellow", false)
 		r.Event = newID()
 		r.Submission = &CrewSubmission{Kind: "candidate", Service: "video", Run: registered, File: &file, Inputs: inputs}
 		expect(worker, r, ErrConflict)
@@ -221,7 +228,7 @@ func TestCrewRangeMCP(t *testing.T) {
 		current := newID()
 		r.Action, r.Event, r.Submission = "submit", newID(), &CrewSubmission{Kind: "run", Service: "video", Run: current, Timeout: 300}
 		send(worker, r)
-		now, ref := archive(current, "orange")
+		now, ref := archive(current, "orange", false)
 		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "candidate", Service: "video", Run: current, Inputs: inputs, File: &now}
 		candidate := send(worker, r).Event
 		r.Event, r.Submission = newID(), &CrewSubmission{Kind: "qc", Candidate: candidate, Note: "连续", Verdict: "pass"}
@@ -242,7 +249,7 @@ func TestCrewRangeMCP(t *testing.T) {
 		v.Source.RunID = current
 		mem.versions[ref] = v
 		expect(human, selectNow, nil)
-		file, _ := archive(original, "purple")
+		file, _ := archive(original, "purple", true)
 		late.Event, late.Submission.File = newID(), &file
 		expect(worker, late, ErrForbidden)
 		collector.RequestID = newID()
@@ -336,10 +343,14 @@ func TestCrewRangeMCP(t *testing.T) {
 		if noFFmpeg != nil || noProbe != nil {
 			t.Skip("FFmpeg unavailable")
 		}
-		single := ContentRef{newID(), newID(), newID()}
-		data := synthetic("green")
-		mem.bytes[single] = data
-		mem.versions[single] = ContentVersion{SchemaVersion: 2, ContentRef: single, MIME: "video/mp4", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), OrganizationID: p.OrganizationID, Source: Source{Kind: "task_output", ProjectID: pid, ServiceID: "video", RunID: newID()}}
+		// C already has a late take. Only another take bound to C can
+		// follow the A+B range, never a loose video from the project.
+		c := deliver("C", "")
+		expect(human, c, nil)
+		single := list(c.TaskID).SelectedFile
+		if single == nil {
+			t.Fatal("missing selected single")
+		}
 		call := func(tool string, in, out any, want int) {
 			t.Helper()
 			p.RequestID = newID()
