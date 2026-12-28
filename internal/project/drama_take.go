@@ -47,13 +47,43 @@ func originalTakeDispatch(ctx context.Context, tx pgx.Tx, org, project string, v
 	return d, nil
 }
 
+// Both the original version-based layout and the current run-based layout
+// persist the delivery receipt as the first write of a take. Read that
+// committed receipt even if a later revision renamed or removed its file.
+// Only the immutable dispatch establishes ownership, never a project path.
+func archivedTake(ctx context.Context, tx pgx.Tx, org, project string, d takeDispatch, run RunRef) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT plan#>>'{writes,0,text}' FROM studio.project_commits
+ WHERE organization_id=$1 AND project_id=$2 AND state='committed' AND created_at >= $3
+ AND strpos(plan#>>'{writes,0,text}', $4) > 0`, org, project, d.Registered, d.Event)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var receipt struct {
+			Task  string `json:"task_id"`
+			Event string `json:"run_event_id"`
+			Run   RunRef `json:"run_ref"`
+		}
+		if json.Unmarshal([]byte(raw), &receipt) == nil && receipt.Task == d.Task && receipt.Event == d.Event && receipt.Run == run {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 func (s *Service) prepareDramaTake(ctx context.Context, tx pgx.Tx, p Principal, m Manifest, r CommitRequest, v ContentVersion) (preparePlan, error) {
 	if m.Category != "ai_short_drama" {
 		return preparePlan{}, ErrForbidden
 	}
 	run := RunRef{ServiceID: "video", RunID: v.Source.RunID}
+	recordPath := fmt.Sprintf("Candidates/video/%x.json", sha256.Sum256([]byte(run.RunID)))
 	for _, f := range m.Files {
-		if f.Content.VersionID == v.VersionID {
+		if f.Content.VersionID == v.VersionID || f.Path == recordPath {
 			return preparePlan{}, ErrConflict
 		}
 	}
@@ -82,15 +112,24 @@ func (s *Service) prepareDramaTake(ctx context.Context, tx pgx.Tx, p Principal, 
 	if shot == nil {
 		return preparePlan{}, ErrConflict
 	}
-	// A pending task may already be visible on the shot. Reuse that
-	// reference only for its first result and never across shots.
+	// A pending run can already be visible beside older takes. Only its
+	// own first delivery is allowed, irrespective of those other results.
+	if a.Revision != r.ExpectedRevisionID {
+		archived, err := archivedTake(ctx, tx, p.OrganizationID, m.ProjectID, d, run)
+		if err != nil {
+			return preparePlan{}, err
+		}
+		if archived {
+			return preparePlan{}, ErrConflict
+		}
+	}
 	runs := slices.Clone(m.RunRefs)
 	linked := false
 	for _, prior := range m.RunRefs {
 		if prior.RunID != run.RunID {
 			continue
 		}
-		if prior != run || linked || len(listOf(shot["result_file_ids"])) != 0 {
+		if prior != run || linked {
 			return preparePlan{}, ErrConflict
 		}
 		linked = true
@@ -102,7 +141,7 @@ func (s *Service) prepareDramaTake(ctx context.Context, tx pgx.Tx, p Principal, 
 				return preparePlan{}, ErrConflict
 			}
 		}
-		if shot["run_ref"] != nil && objectOf(shot["run_ref"])["run_id"] != run.RunID {
+		if len(listOf(shot["result_file_ids"])) == 0 && shot["run_ref"] != nil && objectOf(shot["run_ref"])["run_id"] != run.RunID {
 			return preparePlan{}, ErrConflict
 		}
 	} else {
@@ -115,9 +154,6 @@ func (s *Service) prepareDramaTake(ctx context.Context, tx pgx.Tx, p Principal, 
 		return preparePlan{}, err
 	}
 	note := string(record)
-	// A run-only link can find its record in the current manifest without
-	// scanning every shot's attachments. The record still binds the fixed version.
-	recordPath := fmt.Sprintf("Candidates/video/%x.json", sha256.Sum256([]byte(run.RunID)))
 	// Reserve the document write during normal preparation so workbench
 	// protections and selection reconciliation see all three files. Fill
 	// in the document only after the server has assigned both new file IDs.

@@ -25,11 +25,15 @@ func TestDramaTakeMCP(t *testing.T) {
 	objectOf(f.root["ai_short_drama"])["episodes"] = []any{contentObject{"key": "E01", "title": "第一集", "scenes": []any{scene("S1"), scene("S2"), scene("S3"), scene("S4")}}}
 	const pending = "vec-20261228075351-0106"
 	refPending := RunRef{"video", pending}
-	f.source.Manifest.RunRefs = []RunRef{refPending}
+	const otherScene = "vec-20261228075351-0111"
+	originalRun := RunRef{"video", "vec-20261228075351-0112"}
+	f.source.Manifest.RunRefs = []RunRef{refPending, {"video", otherScene}, originalRun}
+	dramaOwners(objectOf(f.root["ai_short_drama"]))["episodes/E01/scenes/S1/shots/SH003"]["run_ref"] = RunRef{"video", otherScene}
 	dramaOwners(objectOf(f.root["ai_short_drama"]))["episodes/E01/scenes/S4/shots/SH003"]["run_ref"] = refPending
 	// A third scene already has an explicitly chosen and reviewed take.
 	const oldPath = "episodes/E01/scenes/S3/shots/SH003"
 	oldShot := dramaOwners(objectOf(f.root["ai_short_drama"]))[oldPath]
+	oldShot["run_ref"] = originalRun
 	oldFile := File{ID: newID(), Path: "takes/original.mp4", Role: "video", Content: ContentRef{newID(), newID(), newID()}}
 	f.data[oldFile.Content] = []byte("previous synthetic video")
 	f.source.Manifest.Files = append(f.source.Manifest.Files, oldFile)
@@ -315,6 +319,92 @@ func TestDramaTakeMCP(t *testing.T) {
 				t.Fatal("wrong source or review for returned take", i)
 			}
 		}
+	})
+	t.Run("pending_retake_after_selected_original", func(t *testing.T) {
+		dispatch(head, "S3", otherScene)
+		wrong, _ := makeResult(head, otherScene)
+		reject(p, wrong, ErrConflict)
+		const next = "vec-20261228075351-0110"
+		var before OpenResult
+		call(p, "open", OpenRequest{ProjectID: pid}, &before)
+		if before.RevisionID != head {
+			t.Fatal("stale test head")
+		}
+		job := dispatch(head, "S3", next)
+		runs := append(slices.Clone(before.Manifest.RunRefs), RunRef{"video", next})
+		var pending Result
+		call(p, "commit", CommitRequest{ProjectID: pid, ExpectedRevisionID: head, CommitID: newID(),
+			Changes: &Changes{RunRefs: &runs}}, &pending)
+		head = pending.RevisionID
+		wait := job
+		wait.Event = newID()
+		wait.Submission = &CrewSubmission{Kind: "wait_external", Service: "video", Run: next}
+		var receipt crewReceipt
+		call(worker, "crew_task", wait, &receipt)
+		var progress struct {
+			Items []CrewTaskSummary `json:"items"`
+		}
+		call(p, "crew_task_list", CrewTaskListRequest{ProjectID: pid, IncludeProduction: true}, &progress)
+		if !slices.ContainsFunc(progress.Items, func(item CrewTaskSummary) bool {
+			return item.TaskID == job.TaskID && item.SceneKey == "S3" && item.WaitingRun != nil && *item.WaitingRun == (RunRef{"video", next})
+		}) {
+			t.Fatal("missing retake progress")
+		}
+		request, media := makeResult(head, next)
+		producer := newEntryWire(t, s)
+		producer.dropNext.Store(true)
+		p.RequestID = newID()
+		if _, err := producer.call(p, "project.commit", request, true, nil); err == nil || producer.dropStatus.Load() != 200 {
+			t.Fatalf("new take with a pending run: %d %v", producer.dropStatus.Load(), err)
+		}
+		var status CommitStatus
+		call(p, "commit_status", StatusRequest{ProjectID: pid, CommitID: request.CommitID}, &status)
+		var saved Result
+		call(p, "commit", request, &saved)
+		if status.State != "committed" || status.Result == nil || status.Result.RevisionID != saved.RevisionID ||
+			!slices.Equal(saved.Manifest.RunRefs, runs) || !contentEqual(saved.Manifest.Selections, before.Manifest.Selections) {
+			t.Fatal("retake lost its receipt, duplicated a task or changed the selection")
+		}
+		head = saved.RevisionID
+		drama, err := s.readDramaRevision(ctx, p, saved.Manifest, head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shot := dramaOwners(drama)[oldPath]
+		take := uniqueDramaObject(shot["versions"], "take-"+media.VersionID)
+		if take == nil || take["basis_revision_id"] != before.RevisionID || objectOf(take["review"])["state"] != "unreviewed" ||
+			!contentEqual(shot["run_ref"], originalRun) || shot["selected_result_file_id"] != oldFile.ID || !contentEqual(shot["review"], oldReview) {
+			t.Fatal("wrong source or inherited review")
+		}
+		index := slices.IndexFunc(saved.Manifest.Files, func(f File) bool { return f.Content == media.ContentRef })
+		if index < 0 {
+			t.Fatal("retake missing from manifest")
+		}
+		file := CrewFile{FileID: saved.Manifest.Files[index].ID, VersionID: media.VersionID}
+		claim := job
+		claim.Action, claim.Event, claim.Submission = "claim", newID(), nil
+		call(worker, "crew_task", claim, &receipt)
+		job.Event = newID()
+		job.Submission = &CrewSubmission{Kind: "candidate", File: &file, Inputs: inputs, Service: "video", Run: next}
+		call(worker, "crew_task", job, &receipt)
+		if receipt.OutputRevision != head || !hasString(shot["result_file_ids"], file.FileID) {
+			t.Fatal("candidate did not bind the recovered file")
+		}
+		second, _ := makeResult(head, next)
+		reject(p, second, ErrConflict)
+		// A different file from the same run must still be rejected after
+		// a project editor reorganizes the record in a later revision.
+		idx := slices.IndexFunc(saved.Manifest.Files, func(f File) bool { return f.ID == take["change_record_file_id"] })
+		if idx < 0 {
+			t.Fatal("missing take record")
+		}
+		record := saved.Manifest.Files[idx]
+		move := []FileUpdate{{ID: record.ID, Path: "notes/shot.json", Role: record.Role, Content: &record.Content}}
+		var moved Result
+		call(p, "commit", CommitRequest{ProjectID: pid, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{UpsertFiles: &move}}, &moved)
+		head = moved.RevisionID
+		second.ExpectedRevisionID, second.CommitID = head, newID()
+		reject(p, second, ErrConflict)
 	})
 	t.Run("revision_retry_after_new_take", func(t *testing.T) {
 		human := p
