@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -446,5 +448,99 @@ func TestDirectorTraceMCP(t *testing.T) {
 	call("director_trace_list", TraceQuery{ProjectID: f.source.ProjectID, Shot: event.Shot}, &result)
 	if result.Evidence != "client_report_only" || len(result.Records) != 1 || result.Records[0].Revision != saved.RevisionID || len(result.Records[0].Report.Events) != 1 || result.Records[0].Report.Events[0] != event {
 		t.Fatal("report not bound to the committed revision")
+	}
+}
+
+// Exercise both interruptions independently: a lost preview and a lost save.
+// Only the loopback provider owns the idempotency cache, not Project.
+func TestScriptRewriteAndSaveRecovery(t *testing.T) {
+	f, _, _, restart := setupPublicationIntegration(t)
+	p := f.principal
+	var mu sync.Mutex
+	var calls int
+	results := map[string]string{}
+	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		raw, err := io.ReadAll(r.Body)
+		key := r.Header.Get("Idempotency-Key")
+		if err != nil || len(key) != 64 || r.URL.Path != "/v1/chat/completions" || !strings.Contains(string(raw), "本批大纲") || strings.Contains(string(raw), "另一稿正文") {
+			t.Error("wrong rewrite scope or missing operation key")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if results[key] == "" {
+			results[key] = "第七稿原文"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": results[key]}}}})
+	}))
+	t.Cleanup(provider.Close)
+	connect := func() *entryWire {
+		t.Helper()
+		svc := restart()
+		config := map[string]string{"PROJECT_REWRITE_ENABLED": "true", "PROJECT_REWRITE_ORIGIN": provider.URL,
+			"PROJECT_REWRITE_MODEL": "test", "PROJECT_REWRITE_TOKEN": newID(), "PROJECT_REWRITE_ORGANIZATION_ID": p.OrganizationID}
+		if err := svc.ConfigureRewriter(func(k string) string { return config[k] }, entryToken); err != nil {
+			t.Fatal(err)
+		}
+		svc.rewriter.client.Transport = provider.Client().Transport
+		return newEntryWire(t, svc)
+	}
+	wire := connect()
+	call := func(name string, in any, mcp bool, out any, want int) {
+		t.Helper()
+		p.RequestID = newID()
+		status, err := wire.call(p, "project."+name, in, mcp, out)
+		if err != nil || status != want {
+			t.Fatalf("%s status %d, want %d, err %v", name, status, want, err)
+		}
+	}
+	lose := func(name string, in any, mcp bool) {
+		t.Helper()
+		p.RequestID = newID()
+		wire.dropNext.Store(true)
+		if _, err := wire.call(p, "project."+name, in, mcp, nil); err == nil || wire.dropStatus.Load() != 200 {
+			t.Fatalf("expected %s response loss after success, got %d", name, wire.dropStatus.Load())
+		}
+		wire.server.Close()
+		wire = connect()
+	}
+	var created, batch Result
+	call("create", CreateRequest{CommitID: newID(), Name: "试写恢复", Category: "script", ProductionFormat: "batch", EntryPath: "brief.md", EntryText: "测试"}, true, &created, 200)
+	prefix := "draft/" + newID() + "/script/"
+	outline, other := "本批大纲", "另一稿正文"
+	ops := []WorkbenchChange{{Object: prefix + "06", Field: "prompt", Action: "draft", Value: &other}, {Object: prefix + "07", Field: "outline", Action: "draft", Value: &outline}}
+	call("commit", CommitRequest{ProjectID: created.ProjectID, ExpectedRevisionID: created.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &ops}}, true, &batch, 200)
+	req := rewriteRequest{ProjectID: batch.ProjectID, Revision: batch.RevisionID, Operation: newID(), Instruction: "第 7 稿。站长视角"}
+	req.Target.Kind, req.Target.Key = "script_draft", prefix+"07"
+	lose("drama_rewrite", req, false)
+	var preview struct {
+		Text      string
+		Operation string `json:"operation_id"`
+	}
+	call("drama_rewrite", req, true, &preview, 200)
+	if preview.Text != "第七稿原文" || preview.Operation != req.Operation {
+		t.Fatal("wrong recovered preview")
+	}
+	draft := []WorkbenchChange{{Object: req.Target.Key, Field: "prompt", Action: "draft", Value: &preview.Text}}
+	save := CommitRequest{ProjectID: batch.ProjectID, ExpectedRevisionID: batch.RevisionID, CommitID: newID(), Changes: &Changes{Workbench: &draft}}
+	lose("commit", save, true)
+	var receipt CommitStatus
+	call("commit_status", StatusRequest{ProjectID: batch.ProjectID, CommitID: save.CommitID}, false, &receipt, 200)
+	if receipt.State != "committed" || receipt.Result == nil {
+		t.Fatal("missing commit receipt")
+	}
+	var opened OpenResult
+	call("open", OpenRequest{ProjectID: batch.ProjectID}, true, &opened, 200)
+	board, err := readWorkbench(opened.Manifest)
+	if err != nil || opened.RevisionID != receipt.Result.RevisionID || board[prefix+"06"]["prompt"].Value != other || board[req.Target.Key]["prompt"].Value != preview.Text {
+		t.Fatal("recovery did not preserve both drafts")
+	}
+	call("drama_rewrite", req, true, nil, 409)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 || len(results) != 1 {
+		t.Fatalf("provider calls %d, distinct operations %d", calls, len(results))
 	}
 }

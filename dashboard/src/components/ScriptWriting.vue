@@ -127,8 +127,9 @@ async function propose(kind: string, object: string, instruction: string, range?
     controller.signal.aborted
   )
     throw Error('本稿结果未确认，可单独重试。')
-  pending.finish()
-  return r.text
+  // A model reply is not yet a saved draft. Keep the original operation
+  // available if the editor cannot even persist its recovery record.
+  return { text: r.text, finish: pending.finish }
 }
 async function run(kind: string, batch = false) {
   if (props.disabled || working.value || !enabled.value) return
@@ -184,9 +185,9 @@ async function run(kind: string, batch = false) {
                   : '按大纲写一份独立剧本。') +
               (at ? '第 ' + at.number + ' 稿。' + (item.direction?.value || '采用独立的视角和开场。') : '')
             : '按故事起点试写分场大纲。'
-      let text: string
+      let proposal: Awaited<ReturnType<typeof propose>>
       try {
-        text = await propose(kind, object, instruction, range)
+        proposal = await propose(kind, object, instruction, range)
       } catch (e) {
         if (accessStatus(e) || (e instanceof Error && e.name === 'ProjectAccessChanged')) {
           emit('denied')
@@ -203,14 +204,17 @@ async function run(kind: string, batch = false) {
           : Error('本稿未确认，请重新读取后重试原请求。')
       }
       if (controller.signal.aborted) return
+      const { text, finish } = proposal
       const field = story ? 'scenes' : kind === 'script_outline' ? 'outline' : 'prompt'
       if (props.data[object]?.[field]) {
         preview.value = { field, text, range, revision: props.project.revision_id }
+        finish()
         message.value = '试写结果仅供比较，当前稿未变。'
         return
       }
       if (!(await props.save([{ action: 'draft', object, field, value: text }]))) break
       done++
+      finish()
     }
     const remaining = n - done
     message.value =

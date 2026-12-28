@@ -271,3 +271,65 @@ test('stopping future drafts keeps the in-flight result but sends no following r
   assert.match(writer.html(), /已停止。已保存 1 稿，19 稿未完成/)
   writer.unmount()
 })
+
+test('the seventh result survives a failed handoff to project save and reopening without a second generation', async t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const browser = session()
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: browser })
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, 'window', old)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+  const project = reactive({
+    project_id: id(1), revision_id: id(2),
+    manifest: { extensions: { 'studio.production_format': 'batch' } },
+  })
+  const data = reactive<Workbench>({ main: { outline: field('渡船'), direction: field('站长视角') } })
+  const replies = new Map<string,string>()
+  const calls: any[] = []
+  const view = renderer({
+    request: async (req: any) => {
+      const b = req.body
+      if (req.path.endsWith('_available')) return { status: 200, data: { ...b, available: true } }
+      calls.push(b)
+      if (!replies.has(b.operation_id)) replies.set(b.operation_id, '生成正文' + (replies.size + 1))
+      return { status: 200, data: { ...b, revision_id: b.expected_revision_id, text: replies.get(b.operation_id) } }
+    },
+  })
+  let rev = 20
+  let interrupted = false
+  const save = async (ops: WorkbenchChange[]) => {
+    if (!interrupted && ops.length === 1 && slot(ops[0].object)?.number === 7) {
+      interrupted = true
+      return false // browser could not create the project's recovery record
+    }
+    for (const op of ops) {
+      const row = (data[op.object] ??= {})
+      assert(!row[op.field])
+      row[op.field] = field(op.value!)
+    }
+    project.revision_id = id(++rev)
+    return true
+  }
+  const mount = (object: string) =>
+    view.mount('components/ScriptWriting.vue', { project, data, object, save, disabled: false, skill: '' })
+  const batch = await mount('main')
+  await batch.click('write-batch')
+  const deadline = Date.now() + 5000
+  while (!batch.html().includes('已保存 6 稿') && Date.now() < deadline) await batch.settle(1)
+  assert.match(batch.html(), /已保存 6 稿，14 稿未完成/)
+  batch.unmount()
+  assert.equal(calls.length, 7)
+  const seventh = calls[6].target.key
+  assert(!data[seventh].prompt)
+  assert.doesNotMatch(JSON.stringify([...browser.entries]), /渡船|站长视角|生成正文/)
+  const retry = await mount(seventh)
+  await retry.click('write-current')
+  retry.unmount()
+  assert.equal(calls.length, 8)
+  assert.deepEqual(calls[7], calls[6])
+  assert.equal(replies.size, 7)
+  assert.equal(data[seventh].prompt?.value, '生成正文7')
+  assert.equal(browser.entries.size, 0)
+  assert.equal(Object.values(data).filter(row => row.prompt).length, 7)
+})
