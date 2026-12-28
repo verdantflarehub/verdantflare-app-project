@@ -450,3 +450,30 @@ test('shooting and quality walls read selections once per page, keeping scenes a
  source.content.ai_short_drama.episodes[0].scenes[0].shots.push({...shot,key:'sh1'})
  assert.doesNotMatch(await wall('quality',[range]),/整镜已选用/)
 })
+
+test('an archived order keeps its shot locator but opens only the verified video task', async t=>{
+ const order='video_order_'+ 'a'.repeat(32), task='video_task_'+ 'b'.repeat(32)
+ const ref={service_id:'video',run_id:order}
+ const source=boundReader([{...namedShots[0],run_ref:ref}])
+ const reader={...source,project:{...source.project,manifest:{...project.manifest,run_refs:[ref]}}}
+ const opened:unknown[]=[]
+ let mapped:string|undefined=task
+ const ui=await renderer({
+   request:async()=>({status:200,data:{project_id:projectID,revision_id:'fixed',offset:0,total:1,
+      items:[{...ref,state:'completed',task_id:mapped}]}}),
+   capability:async(_,target)=>{opened.push(target)}
+ }).mount('components/ProjectShared.vue',{reader,tab:'runs'},base+'/runs?run=video:'+order)
+ t.after(ui.unmount)
+ assert.match(ui.html(),/推开窗/)
+ await ui.click('open-native-run')
+ assert.deepEqual(opened,[{appId:'video-mcp',path:'/dashboard/tasks/'+task}])
+ for(mapped of [undefined,order,'../another','video_task_wrong']){
+   await ui.click('refresh-runs')
+   assert.doesNotMatch(ui.html(),/打开原任务|已完成/)
+   assert.match(ui.html(),/暂时无法核对原任务/)
+   assert.match(ui.html(),/production\/shots\/ep\/river\/sh0/)
+ }
+ mapped=task
+ await ui.click('refresh-runs')
+ assert.match(ui.html(),/打开原任务/)
+})

@@ -2,7 +2,7 @@
 import {onMounted,computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useHost} from '../platform/host'
 import {readSingleChoice} from '../platform/shot-selection'
-import {takeForRun,runProvider,serviceLabel,runStates,runShots,runKey} from '../platform/production-runs'
+import {takeForRun,runProvider,serviceLabel,runPageItems,runShots,runKey} from '../platform/production-runs'
 import type {ProjectReader} from '../platform/project-reader'
 import type {ProjectOpen,RunRef,ProjectContent} from '../platform/project-content'
 import type {RouteLocationRaw} from 'vue-router'
@@ -31,10 +31,18 @@ function visible() {
     (typeof document === 'undefined' || document.visibilityState !== 'hidden')
 }
 const refs=computed(()=>props.project.manifest.run_refs||[])
-const offset=ref(0),busy=ref(false),error=ref(false),states=ref<string[]>([])
+const offset=ref(0),busy=ref(false),error=ref(false),results=ref<ReturnType<typeof runPageItems>>([])
+const states=computed(()=>results.value.map(item=>item.label))
 const page=computed(()=>refs.value.slice(offset.value,offset.value+6))
 const selectedIndex=computed(()=>refs.value.findIndex(r=>r.run_id===props.selected?.run_id&&r.service_id===props.selected?.service_id))
-const nativeRun = computed(() => props.selected && nativeRunTarget(props.selected.service_id, props.selected.run_id))
+const videoOrder = computed(() => props.selected?.service_id==='video' && props.selected.run_id.startsWith('video_order_'))
+const nativeRun = computed(() => {
+  const run=props.selected
+  if (!run) return
+  const task=results.value[selectedIndex.value-offset.value]?.task
+  if (videoOrder.value && !task) return null
+  return nativeRunTarget(run.service_id, task || run.run_id)
+})
 const verified = computed(() => selectedIndex.value >= 0 && !!states.value[selectedIndex.value-offset.value])
 const serviceVerified = computed(() => verified.value && states.value[selectedIndex.value-offset.value] !== '暂不可核实')
 const opening = ref(false), openError = ref(false)
@@ -100,13 +108,14 @@ async function refresh(){
       return
     }
     if(response.status!==200)throw Error()
-    states.value=runStates(response.data,project_id,revision_id,offset.value,refs.value)
-    if (!serviceVerified.value) cancelNavigation()
+    const previousTask=nativeRun.value?.path
+    results.value=runPageItems(response.data,project_id,revision_id,offset.value,refs.value)
+    if (!serviceVerified.value || nativeRun.value?.path!==previousTask) cancelNavigation()
     await readTakes(op.signal)
-  }catch{if(!op.signal.aborted){error.value=true;states.value=[];cancelNavigation()}}
+  }catch{if(!op.signal.aborted){error.value=true;results.value=[];cancelNavigation()}}
   finally{if(!op.signal.aborted)busy.value=false}
 }
-function load(index:number){offset.value=index;takes.value.clear();states.value=[];void refresh()}
+function load(index:number){offset.value=index;takes.value.clear();results.value=[];void refresh()}
 watch([() => props.project.project_id, () => props.project.revision_id, selectedIndex, () => props.invalid, () => props.version, () => props.reader], ([id,revision,index], previous) => {
   cancelNavigation()
   const backToList = previous?.[0] === id && previous[1] === revision && index === -1
@@ -118,7 +127,7 @@ function pause() {
   controller?.abort()
   busy.value=false
   takes.value.clear()
-  states.value=[]
+  results.value=[]
 }
 function resume() {
   if (visible() && !busy.value) void refresh()
@@ -193,7 +202,7 @@ onBeforeUnmount(()=>{
  </ul>
  <footer v-if="selected && verified">
    <span v-if="openError" role="alert">无法打开原任务，请确认服务可用且有访问权限。</span>
-   <span v-if="nativeRun && !serviceVerified" role="status">暂时无法核对原任务，请刷新状态后重试。</span>
+   <span v-if="(nativeRun || videoOrder) && !serviceVerified" role="status">暂时无法核对原任务，请刷新状态后重试。</span>
    <button v-else-if="nativeRun" type="button" class="btn" data-testid="open-native-run" :disabled="opening" @click="openRun">{{ opening ? '正在打开原任务…' : '打开原任务' }}</button>
    <span v-else>当前服务未提供原任务入口。</span>
  </footer>

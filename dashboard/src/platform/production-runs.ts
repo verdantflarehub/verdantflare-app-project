@@ -141,13 +141,26 @@ export function selectedRun(refs:RunRef[], locator:string) {
 }
 const states:Record<string,string>={running:'进行中',queued:'排队中',failed:'未成功',completed:'已完成',cancelled:'已取消'}
 export function statusLabel(key:string){return Object.hasOwn(states,key)?states[key]:'暂不可核实'}
-export function runStates(data:unknown,project:string,revision:string,offset:number,refs:RunRef[]) {
-  const v=data as {project_id:string;revision_id:string;offset:number;total:number;items:(RunRef&{state:string})[]}
+export function runPageItems(data:unknown,project:string,revision:string,offset:number,refs:RunRef[]) {
+  const v=data as {project_id:string;revision_id:string;offset:number;total:number;items:(RunRef&{state:string;task_id?:string})[]}
   if (v?.project_id!==project||v.revision_id!==revision||v.offset!==offset||v.total!==refs.length||
     !Array.isArray(v.items)||v.items.length!==Math.min(6,refs.length-offset)) throw Error('任务范围不一致')
   return v.items.map((item,i)=>{
     const ref=refs[offset+i]
     if (item.service_id!==ref.service_id||item.run_id!==ref.run_id)throw Error('任务范围不一致')
-    return statusLabel(item.state)
+    const label=statusLabel(item.state)
+    if (ref.service_id==='video' && ref.run_id.startsWith('video_order_')) {
+      const task=item.task_id
+      if (!/^video_order_[0-9a-f]{32}$/.test(ref.run_id) || item.state!=='completed' ||
+          typeof task!=='string' || !/^video_task_[0-9a-f]{32}$/.test(task)) {
+        return {label:statusLabel('unknown'),task:''}
+      }
+      return {label,task}
+    }
+    return {label,task:ref.run_id}
   })
+}
+
+export function runStates(data:unknown,project:string,revision:string,offset:number,refs:RunRef[]) {
+  return runPageItems(data,project,revision,offset,refs).map(item=>item.label)
 }
