@@ -748,7 +748,7 @@ test('Music3 distinguishes project references from generation inputs and checks 
   assert.deepEqual(calls, ['catalog', 'catalog', 'catalog'])
 })
 
-for (const interruption of ['submit', 'result', 'save', 'other editor']) {
+for (const interruption of ['submit', 'result', 'save', 'other editor', 'rejected', 'wrong rejection', 'late rejection']) {
   test('a second generation survives interruption at ' + interruption + ' without replacing an unrelated job', async (t) => {
     const prev = globalThis.window, originalStore = globalThis.localStorage, store = new Map()
     globalThis.localStorage = {
@@ -771,7 +771,10 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
       }]
       requests.push(req)
       if (req.action === 'submit') intent = req.intentId
-      if (offline && (req.action === interruption || interruption === 'other editor')) throw Error('timeout')
+      if (offline && (req.action === interruption || ['other editor', 'rejected', 'wrong rejection'].includes(interruption))) throw Error('timeout')
+      if (interruption === 'late rejection' && offline) return { status: 'running', taskId: 'second' }
+      if (['rejected', 'wrong rejection', 'late rejection'].includes(interruption))
+        return { status: 'not_sent', intentId: interruption === 'wrong rejection' ? id(99) : intent }
       if (req.action === 'result') return { taskId: 'second', orderId: 'image_order_' + 'b'.repeat(32), outputs: [{ artifactId: 'vfa1_' + id(8), sha256: 'a'.repeat(64) }] }
       return { status: 'completed', taskId: 'second' }
     } })
@@ -789,7 +792,7 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
     assert.ok(intent)
     assert.doesNotMatch(view.html(), /data-testid="generate"|查看候选/)
     if (interruption === 'result') assert.match(view.html(), /待取回结果/)
-    assert.equal(receipts.length, interruption === 'save' ? 1 : 0)
+    assert.equal(receipts.length, ['save', 'late rejection'].includes(interruption) ? 1 : 0)
     view.unmount()
     offline = false
     receipts.length = 0
@@ -798,6 +801,18 @@ for (const interruption of ['submit', 'result', 'save', 'other editor']) {
     view = await mount()
     assert.doesNotMatch(view.html(), /data-testid="generate"|查看候选/)
     await view.click('query-generation')
+    if (['rejected', 'wrong rejection', 'late rejection'].includes(interruption)) {
+      assert.deepEqual(requests.map(r => r.action), ['submit', 'status'])
+      assert.equal(receipts.length, 0)
+      assert.equal(store.size, interruption === 'rejected' ? 0 : 1)
+      if (interruption === 'rejected') {
+        assert.match(view.html(), /未提交/)
+        assert.match(view.html(), /已保存4/)
+        assert.match(view.html(), /data-testid="generate"/)
+      } else assert.doesNotMatch(view.html(), /data-testid="generate"/)
+      view.unmount()
+      return
+    }
     assert.deepEqual(requests.slice(-2).map(r => r.action), ['status', 'result'])
     assert.ok(requests.every(r => r.intentId === intent))
     assert.equal(requests.filter(r => r.action === 'submit').length, 1)

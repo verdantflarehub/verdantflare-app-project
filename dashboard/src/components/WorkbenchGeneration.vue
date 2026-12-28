@@ -439,8 +439,11 @@ async function run(submit: boolean) {
       !submit && music.value && result.value.status === 'completed' && result.value.taskId
         ? result.value
         : ((await call(request)) as unknown as Receipt)
-    if (submit && raw?.status === 'not_sent' && raw.intentId === intentId) {
-      result.value = previous
+    if (raw?.status === 'not_sent') {
+      const saved = parseReceipt(props.fields.generation?.value)
+      if (raw.intentId !== intentId || raw.taskId || result.value.taskId ||
+          result.value.status !== 'unknown' || saved?.intentId === intentId) throw Error()
+      result.value = saved
       message.value = '未提交。请核对当前稿、权限和模型规格后再生成。'
       clearLocal(intentId)
       return
