@@ -236,28 +236,84 @@ func TestDramaTakeMCP(t *testing.T) {
 		}
 	})
 	t.Run("keep_review_and_selection", func(t *testing.T) {
-		const next = "vec-20261228075351-0104"
-		dispatch(head, "S3", next)
-		q, second := makeResult(head, next)
-		if second.SHA256 != v.SHA256 {
-			t.Fatal("fixture must reuse bytes under another task")
+		// Two shoots start from the same reviewed shot. The second one
+		// returns first and loses its receipt while the earlier one finishes.
+		const first, last = "vec-20261228075351-0107", "vec-20261228075351-0108"
+		previousWire := wire
+		defer func() { wire = previousWire }()
+		wire = newEntryWire(t, s)
+		basis := head
+		earlyJob := dispatch(basis, "S3", first)
+		lateJob := dispatch(basis, "S3", last)
+		b, vb := makeResult(basis, last)
+		a, va := makeResult(basis, first)
+		if va.SHA256 != vb.SHA256 || va.SHA256 != v.SHA256 {
+			t.Fatal("fixture must reuse bytes under different tasks")
 		}
-		out, err := s.Commit(ctx, p, q)
+		wire.dropNext.Store(true)
+		p.RequestID = newID()
+		if _, err := wire.call(p, "project.commit", b, true, nil); err == nil || wire.dropStatus.Load() != 200 {
+			t.Fatalf("lost response: %d %v", wire.dropStatus.Load(), err)
+		}
+		reject(p, a, ErrConflict)
+		var prior OpenResult
+		call(p, "open", OpenRequest{ProjectID: pid}, &prior)
+		a.CommitID, a.ExpectedRevisionID = newID(), prior.RevisionID
+		var saved Result
+		call(p, "commit", a, &saved)
+		head = saved.RevisionID
+
+		// Neither recovery nor replay should need the media resolver.
+		wire = previousWire
+		for _, test := range []struct {
+			request  CommitRequest
+			revision string
+		}{{b, prior.RevisionID}, {a, head}} {
+			var status CommitStatus
+			call(p, "commit_status", StatusRequest{ProjectID: pid, CommitID: test.request.CommitID}, &status)
+			var replay Result
+			call(p, "commit", test.request, &replay)
+			if status.State != "committed" || status.Result == nil || status.Result.RevisionID != test.revision || replay.RevisionID != test.revision {
+				t.Fatal("recovered another take")
+			}
+		}
+		var current OpenResult
+		call(p, "open", OpenRequest{ProjectID: pid}, &current)
+		d, err := s.readDramaRevision(ctx, p, current.Manifest, head)
 		if err != nil {
 			t.Fatal(err)
 		}
-		head = out.RevisionID
-		d, err := s.readDramaRevision(ctx, p, out.Manifest, head)
-		if err != nil {
-			t.Fatal(err)
+		shot := dramaOwners(d)[oldPath]
+		versions := listOf(shot["versions"])
+		if current.RevisionID != head || len(versions) != 3 || len(listOf(shot["result_file_ids"])) != 3 ||
+			!contentEqual(shot["selected_versions"], oldShot["selected_versions"]) ||
+			!contentEqual(shot["review"], oldReview) || shot["selected_result_file_id"] != oldFile.ID ||
+			!contentEqual(current.Manifest.Selections, fixture.source.Manifest.Selections) {
+			t.Fatal("replay changed the shot or its selection")
 		}
-		saved := dramaOwners(d)[oldPath]
-		versions := listOf(saved["versions"])
-		if len(versions) != 2 || !contentEqual(saved["selected_versions"], oldShot["selected_versions"]) ||
-			!contentEqual(saved["review"], oldReview) || saved["selected_result_file_id"] != oldFile.ID ||
-			!contentEqual(out.Manifest.Selections, fixture.source.Manifest.Selections) ||
-			objectOf(objectOf(versions[1])["review"])["state"] != "unreviewed" {
-			t.Fatal("changed old choice or carried review into next take")
+		for i, want := range []struct {
+			job   CrewRequest
+			media ContentVersion
+		}{{lateJob, vb}, {earlyJob, va}} {
+			version := objectOf(versions[1+i])
+			var rec contentObject
+			for _, f := range current.Manifest.Files {
+				if f.ID == version["change_record_file_id"] {
+					if err := json.Unmarshal(mem.bytes[f.Content], &rec); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if len(listOf(version["file_refs"])) != 1 {
+				t.Fatal("expected one primary video per take")
+			}
+			ref := objectOf(listOf(version["file_refs"])[0])
+			if rec["task_id"] != want.job.TaskID || rec["run_event_id"] != want.job.Event ||
+				objectOf(rec["run_ref"])["run_id"] != want.media.Source.RunID || rec["version_id"] != want.media.VersionID ||
+				version["basis_revision_id"] != basis || objectOf(version["review"])["state"] != "unreviewed" ||
+				!contentEqual(ref["content_ref"], want.media.ContentRef) || ref["file_id"] != listOf(shot["result_file_ids"])[1+i] {
+				t.Fatal("wrong source or review for returned take", i)
+			}
 		}
 	})
 	t.Run("deleted_target", func(t *testing.T) {
