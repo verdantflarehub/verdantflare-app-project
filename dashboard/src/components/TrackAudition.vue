@@ -148,6 +148,7 @@ function toggleLoop() {
       <audio
         :key="file"
         ref="audio"
+        data-testid="track-audio"
         :src="source"
         controls
         preload="metadata"
@@ -163,6 +164,7 @@ function toggleLoop() {
           >从
           <input
             v-model.number="start"
+            data-testid="track-start"
             aria-label="循环起点"
             type="number"
             min="0"

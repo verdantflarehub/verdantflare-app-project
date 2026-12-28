@@ -365,7 +365,7 @@ test('a new selection in the same revision stops handoff and keeps the saved ret
 test('continuity recognises the chosen combined take and skips its tail in playback and handoff',async t=>{
   const copies = captureCopy(t)
   const range = {...shooting('combined'), target_kind:'shot_range', shot_keys:['SH003','SH004']}
-  const reply = {...advice, input_count:1, input_files:[range.selected_file]}
+  const reply = {...advice, input_count:2, input_files:[range.selected_file,shooting('last','SH005').selected_file]}
   const view = await workbenchView(t, ()=>({items:[range,shooting('last','SH005'),reply]}), undefined, checkFootage)
   await openCheck(view)
   assert.match(view.html(), /本镜 SH003.*combined.mp4/)
@@ -391,7 +391,8 @@ test('divergent project and crew choices never supply a handoff',async t=>{
 
 test('same opinion cannot prefill a retake when the selected clip changes during confirmation',async t=>{
   let chosen = 'first'
-  const view = await workbenchView(t, ()=>({items:[shooting(chosen),advice]}), undefined, checkFootage)
+  const view = await workbenchView(t, ()=>({items:[shooting(chosen),
+    {...advice, input_count:1, input_files:[shooting(chosen).selected_file]}]}), undefined, checkFootage)
   await openCheck(view)
   chosen='second'
   await view.click('prepare-retake')
@@ -425,4 +426,17 @@ test('a conflicting manual video choice blocks automatic use of the crew choice'
   await view.click('copy-handoff')
   assert.deepEqual(copies,[])
   assert.match(view.html(),/不同选用记录/)
+})
+
+test('only opinions covering every distinct selected video may fill a retake', async t=>{
+  const first = shooting('first'), last = shooting('last','SH004')
+  const rows = [first,last,advice,
+    {...advice, task_id:'partial', input_count:1, input_files:[last.selected_file]},
+    {...advice, task_id:'all', input_count:2, input_files:[last.selected_file,first.selected_file],
+      opinion:{generation:'round',note:'核对过两个镜头'}}]
+  const view = await workbenchView(t,()=>({items:rows}),undefined,checkFootage)
+  await openCheck(view)
+  assert.match(view.html(),/旧版意见 · 2/)
+  await view.click('prepare-retake')
+  assert.match(view.html(),/value="核对过两个镜头"/)
 })

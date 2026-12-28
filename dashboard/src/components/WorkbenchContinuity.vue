@@ -42,12 +42,13 @@ function currentInputs(row: WorkItem, files: Map<string, ProjectFile>) {
     new Set(inputs.map(input => input?.file_id)).size !== inputs.length) return false
   const { previous, current, next } = props.shots || {}
   if ([previous,current,next].some(clip => clip?.issue)) return false
-  const clips = [previous?.file, current?.file, next?.file]
-  return inputs.every(input => {
+  const required = new Set([previous, current, next].flatMap(clip => clip?.file ? [clip.file.file_id] : []))
+  for (const input of inputs) {
     const file = files.get(input?.file_id)
-    return file && file.content_ref.version_id === input.version_id &&
-      (mediaKind(file.path) !== 'video' || clips.some(clip => clip?.file_id === file.file_id))
-  })
+    if (!file || file.content_ref.version_id !== input.version_id) return false
+    if (mediaKind(file.path) === 'video' && !required.delete(file.file_id)) return false
+  }
+  return required.size === 0
 }
 
 async function load() {

@@ -999,40 +999,44 @@ async function copyHandoff() {
   if (redraw.value && (!rangeState.value?.ready || conflict.value || !storedRange.value)) return
   if (extractLook.value && !lookSource.value) return
   if (!writer.value || dirty.value || busy.value || generating.value || recovery.value || !read(requestField.value).trim()) return
-  if (video.value) {
-    if (conflict.value || unresolved.value) return
-    const { project_id:id, revision_id:revision } = project.value
-    const key = current.value.key, mode = skill.value
-    const seen = handoff.value
-    busy.value = true
-    try {
-      const head = await callTool<{ project_id:string; revision_id:string; head_revision_id:string; can_write:boolean }>(
-        'project.open', { project_id:id }, id,
-      )
-      if (!alive || project.value.project_id !== id || project.value.revision_id !== revision ||
-          current.value.key !== key || skill.value !== mode || dirty.value || !writer.value) return
-      if (head.project_id !== id || head.head_revision_id !== revision || head.revision_id !== revision || !head.can_write) {
-        conflict.value = true
-        note.value = '项目已变化，请读取当前稿并核对后再委托。'
+  if (conflict.value || unresolved.value || reviewConflict.value) return
+  const { project_id:id, revision_id:revision } = project.value
+  const key = current.value.key, mode = skill.value, seen = handoff.value
+  const stillHere = () => alive && project.value.project_id === id && project.value.revision_id === revision &&
+    current.value.key === key && skill.value === mode && !dirty.value && writer.value && !conflict.value && !recovery.value
+  busy.value = true
+  try {
+    const head = await callTool<{ project_id:string; revision_id:string; head_revision_id:string; can_write:boolean; production_phase?:string }>(
+      'project.open', { project_id:id }, id,
+    )
+    if (!stillHere()) return
+    if (head.project_id !== id || head.head_revision_id !== revision || head.revision_id !== revision ||
+        head.can_write !== true || head.production_phase) {
+      conflict.value = true
+      note.value = '项目已变化，请读取当前稿并核对后再委托。'
+      return
+    }
+    if (checkDrama.value) {
+      const ok = await continuity.value?.refresh()
+      if (!stillHere()) return
+      if (!ok || !reviewRows.value || reviewConflict.value || handoff.value !== seen) {
+        note.value = ok ? '用片已变化，请核对后再复制委托。' : '暂时无法核对用片，未复制委托。'
         return
       }
-      if (checkDrama.value) {
-        const ok = await continuity.value?.refresh()
-        if (!alive || current.value.key !== key || skill.value !== mode || dirty.value || !writer.value) return
-        if (!ok || !reviewRows.value || reviewConflict.value || handoff.value !== seen) {
-          note.value = ok ? '用片已变化，请核对后再复制委托。' : '暂时无法核对用片，未复制委托。'
-          return
-        }
-      }
-    } catch {
-      if (alive) note.value = '暂时无法核对当前稿，未复制委托。'
-      return
-    } finally {
-      busy.value = false
     }
+    // Playback controls remain live while the project is being checked.
+    if (handoff.value !== seen) {
+      note.value = '委托内容已变化，请核对后再复制。'
+      return
+    }
+  } catch {
+    if (stillHere()) note.value = '暂时无法核对当前稿，未复制委托。'
+    return
+  } finally {
+    busy.value = false
   }
   try {
-    await navigator.clipboard.writeText(handoff.value)
+    await navigator.clipboard.writeText(seen)
     note.value = '已复制委托内容，可交给有项目权限的 VF 智能体。尚未派发。'
   } catch {
     note.value = '暂时无法复制，请检查剪贴板权限。'

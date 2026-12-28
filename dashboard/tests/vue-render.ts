@@ -9,7 +9,7 @@ const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(resolve(frontend, 'package.json'))
 const { parse, compileScript, compileStyle } = require('vue/compiler-sfc')
 const ts = require('typescript')
-const { createSSRApp, createRenderer, h } = require('vue')
+const { createSSRApp, createRenderer, h, markRaw } = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { createMemoryHistory, createRouter } = require('vue-router')
 const context = { userId: 'test-user', organizationId: 'test-org', stationId: 'test-station', appId: 'project', installationId: 'test-installation', contextRevision: 1 }
@@ -20,7 +20,8 @@ interface Node { tag: string; text?: string; children: Node[]; parent?: Node; pr
 
 /** Minimal in-memory DOM for client-mode mounts: lets async loads settle and re-render without a browser. */
 function memoryOps() {
-  const node = (tag: string, text?: string): Node => ({ tag, text, children: [], props: {} })
+  // Native DOM nodes keep their identity when assigned to template refs.
+  const node = (tag: string, text?: string): Node => markRaw({ tag, text, children: [], props: {} })
   const remove = (child: Node) => { const parent = child.parent; if (parent) { parent.children.splice(parent.children.indexOf(child), 1); child.parent = undefined } }
   return {
     // Element refs may call common DOM methods during mount/unmount (e.g. dialog.close()); keep them inert.
@@ -123,7 +124,7 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         el.props.onLoadedmetadata({ currentTarget: el })
         await settle(2)
       }
-      async function fill(testid: string, value: string) {
+      async function fill(testid: string, value: string | number) {
         const target = find(testid)
         const update = target?.props['onUpdate:modelValue']
         if (typeof update !== 'function' || target?.props.disabled) throw Error('Missing writable input: ' + testid)
