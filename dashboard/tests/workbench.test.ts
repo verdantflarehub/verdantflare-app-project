@@ -137,6 +137,39 @@ test('real project components render all 18 formats, retain retake text and isol
   )
 })
 
+test('ChatGPT images skip the cost dialog and retain the intent on a lost response', async (t) => {
+  const previous = globalThis.localStorage, store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  }
+  t.after(() => {
+    if (previous) globalThis.localStorage = previous
+    else delete globalThis.localStorage
+  })
+  const actions = []
+  const ui = renderer({ capability: async (_, req) => {
+    actions.push(req.action)
+    if (req.action === 'catalog') return [{
+      label: 'ChatGPT', model: 'gpt-image-2.6-sunburst', path: 'codex', mode: 'text_to_image',
+      personalBlockers: [], aspectRatios: ['1:1'], resolutions: [], qualityProfiles: [],
+    }]
+    throw Error('timeout')
+  } })
+  const view = await ui.mount('components/WorkbenchGeneration.vue', {
+    project: { project_id: id(1), revision_id: id(2), manifest: { category: 'image', files: [] } },
+    object: 'main', medium: 'image', disabled: false,
+    fields: { prompt: { value: '试拍', version: id(3) } },
+  })
+  t.after(() => view.unmount())
+  assert.match(view.html(), /生成图片/)
+  await view.click('generate')
+  assert.deepEqual(actions, ['catalog','submit'])
+  assert.equal(store.size, 1)
+  assert.doesNotMatch(view.html(), /data-testid="(generate|confirm-cost)"/)
+})
+
 test('preflight rejection releases the button but a lost reply keeps only the original query', async (t) => {
   const prev = globalThis.window,
     store = new Map()

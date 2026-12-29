@@ -88,6 +88,7 @@ const videoModes = new Map([
   ['reference_to_video', '参考生视频'],
 ])
 const option = computed(() => choices.value[selected.value])
+const exempt = computed(() => props.medium === 'image' && option.value?.path === 'codex')
 const message = ref(''),
   busy = ref(false),
   loading = ref(true),
@@ -395,8 +396,10 @@ function signature() {
 }
 watch([option,aspect,resolution,quality,seconds,versions,prompt,selecting,() => props.unsaved,() => props.disabled,
   () => props.project.revision_id,() => props.object,() => props.fields.generation?.version],cancelQuote,{flush:'sync'})
-const stopQuote = appSDK.lifecycle.subscribe(event => { if (event !== 'active') cancelQuote() })
-const stopIdentity = appSDK.context.subscribe(cancelQuote)
+let session = 0
+function invalidateSession() { session++; cancelQuote() }
+const stopQuote = appSDK.lifecycle.subscribe(event => { if (event !== 'active') invalidateSession() })
+const stopIdentity = appSDK.context.subscribe(invalidateSession)
 onBeforeUnmount(() => { cancelQuote(); stopIdentity(); stopQuote() })
 async function run(submit: boolean, confirmCost = false) {
   if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : props.unsaved && !frame.value)) return
@@ -409,8 +412,14 @@ async function run(submit: boolean, confirmCost = false) {
       : selecting.value ? modelLabel(m) : [video.value ? modelLabel(m) : m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
           .filter(Boolean)
           .join(' · ')
-    if (props.unsaved && (confirmCost || !window.confirm('先保存修改，再查询 ' + detail + ' 的消耗？本次不会生成。'))) return
+    const directImage = exempt.value
+    if (directImage && confirmCost) return
+    if (props.unsaved && (confirmCost || !window.confirm(directImage
+      ? '保存修改并使用 ' + detail + ' 生成图片？'
+      : '先保存修改，再查询 ' + detail + ' 的消耗？本次不会生成。'))) return
     if (props.unsaved) {
+      const currentSession = session
+      const draft = JSON.stringify([props.project.project_id, props.object, versions.value, draftRequest('submit','')])
       busy.value = true
       try {
         if (!(await props.prepare?.())) return
@@ -419,9 +428,11 @@ async function run(submit: boolean, confirmCost = false) {
       }
       if (!active || props.unsaved || !ready.value || outstanding.value || option.value !== m ||
           props.fields.generation?.version !== startingVersion) return
+      if (directImage && (session !== currentSession || !exempt.value ||
+          draft !== JSON.stringify([props.project.project_id, props.object, versions.value, draftRequest('submit','')]))) return
     }
     const snapshot = signature()
-    if (!confirmCost) {
+    if (!directImage && !confirmCost) {
       cancelQuote()
       const current = epoch
       busy.value = true
@@ -440,7 +451,7 @@ async function run(submit: boolean, confirmCost = false) {
       } finally { busy.value = false }
       return
     }
-    if (!cost.value || snapshot !== cost.value.signature) { cancelQuote(); return }
+    if (!directImage && (!cost.value || snapshot !== cost.value.signature)) { cancelQuote(); return }
     cancelQuote()
     checks = 0
     baseVersion = props.fields.generation?.version ?? ''
@@ -609,7 +620,7 @@ async function run(submit: boolean, confirmCost = false) {
       data-testid="generate"
       @click="run(true)"
     >
-      {{ unsaved ? '保存并查看消耗' : '查看消耗' }}
+      {{ exempt ? (unsaved ? '保存并生成图片' : '生成图片') : (unsaved ? '保存并查看消耗' : '查看消耗') }}
     </button>
     <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}
