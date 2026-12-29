@@ -168,6 +168,7 @@ test('preflight rejection releases the button but a lost reply keeps only the or
             qualityProfiles: [],
           },
         ]
+      if (req.action === 'quote') return {status:'quoted', projectId:req.projectId, revisionId:req.revisionId, lines:['费用未知（USD）'], uncertain:true}
       if (req.action === 'submit') {
         sends++
         if (sends === 1) return { status: 'not_sent', intentId: req.intentId }
@@ -188,9 +189,11 @@ test('preflight rejection releases the button but a lost reply keeps only the or
   const view = await ui.mount('components/WorkbenchGeneration.vue', props)
   t.after(() => view.unmount())
   await view.click('generate')
+  await view.click('confirm-cost')
   assert.match(view.html(), /未提交/)
   assert.equal(store.size, 0)
   await view.click('generate')
+  await view.click('confirm-cost')
   assert.doesNotMatch(view.html(), /data-testid="generate"/)
   assert.equal(JSON.parse([...store.values()][0]).intentId, original)
   await view.click('query-generation')
@@ -626,6 +629,7 @@ test('VF skill mode retains the model and settings and cannot send a direct gene
         aspectRatios: ['16:9','9:16'], resolutions: ['720p','1080p'], qualityProfiles: [], durations: [5,10],
       }))
     }
+    if (args.action === 'quote') return {status:'quoted', projectId:args.projectId, revisionId:args.revisionId, lines:['费用未知（USD）'], uncertain:true}
     sent.push(args)
     return { status: 'not_sent', intentId: args.intentId }
   }})
@@ -647,6 +651,7 @@ test('VF skill mode retains the model and settings and cannot send a direct gene
   await view.fill('choose-skill','')
   assert.equal(catalogs, 1)
   await view.click('generate')
+  await view.click('confirm-cost')
   assert.equal(sent.length, 1)
   assert.deepEqual([sent[0].model,sent[0].aspectRatio,sent[0].resolution,sent[0].durationSeconds],['two','9:16','1080p',10])
 })
@@ -769,6 +774,7 @@ for (const interruption of ['submit', 'result', 'save', 'other editor', 'rejecte
         label: '第二单', model: 'test', path: 'test', mode: 'text_to_image',
         personalBlockers: [], aspectRatios: ['1:1'], resolutions: [], qualityProfiles: [],
       }]
+      if (req.action === 'quote') return {status:'quoted', projectId:req.projectId, revisionId:req.revisionId, lines:['费用未知（USD）'], uncertain:true}
       requests.push(req)
       if (req.action === 'submit') intent = req.intentId
       if (offline && (req.action === interruption || ['other editor', 'rejected', 'wrong rejection'].includes(interruption))) throw Error('timeout')
@@ -789,6 +795,7 @@ for (const interruption of ['submit', 'result', 'save', 'other editor', 'rejecte
     const mount = () => ui.mount('components/WorkbenchGeneration.vue', props)
     let view = await mount()
     await view.click('generate')
+    await view.click('confirm-cost')
     assert.ok(intent)
     assert.doesNotMatch(view.html(), /data-testid="generate"|查看候选/)
     if (interruption === 'result') assert.match(view.html(), /待取回结果/)
@@ -906,6 +913,7 @@ test('video modes on the same model and channel stay distinct through confirmati
       label: '同名', model: 'same', path: 'channel', mode, revision: id(i + 10), referenceCount: i ? 1 : 0,
       personalBlockers: [], aspectRatios: ['16:9'], resolutions: [], qualityProfiles: [], durations: [5],
     }))
+    if (req.action === 'quote') return {status:'quoted', projectId:req.projectId, revisionId:req.revisionId, lines:['费用未知（USD）'], uncertain:true}
     requests.push(req)
     return { status: 'queued', taskId: 'example' }
   } })
@@ -926,11 +934,13 @@ test('video modes on the same model and channel stay distinct through confirmati
   assert.match(ref.html(), /图生视频 · 同名 · channel/)
   assert.match(ref.html(), /参考生视频 · 同名 · channel/)
   await ref.click('generate')
-  assert.match(confirmations[0], /图生视频 · 同名 · channel/)
+  assert.match(ref.html(), /费用未确定，仍确认生成/)
   assert.equal(requests.length, 0)
   await ref.fill('generation-model', 1)
+  assert.doesNotMatch(ref.html(), /confirm-cost/)
   await ref.click('generate')
-  assert.match(confirmations[1], /参考生视频 · 同名 · channel/)
+  assert.match(ref.html(), /参考生视频 · 同名 · channel/)
+  await ref.click('confirm-cost')
   assert.deepEqual(requests.map(r => r.revision), [id(12)])
   assert.equal(JSON.parse(receipts[0].value).model, '参考生视频 · 同名 · channel · 16:9 · 5 秒')
   ref.unmount()
@@ -1127,6 +1137,7 @@ test('direct generation waits for the saved draft, cancels without writing and i
       label: '模型', path: 'test', model: 'one', mode: 'text_to_video', personalBlockers: [],
       aspectRatios: ['16:9'], durations: [5], resolutions: [], qualityProfiles: [],
     }]
+    if (args.action === 'quote') return {status:'quoted', projectId:args.projectId, revisionId:args.revisionId, lines:['费用未知（USD）'], uncertain:true}
     sent.push(args)
     return { status: 'not_sent', intentId: args.intentId }
   } })
@@ -1158,6 +1169,9 @@ test('direct generation waits for the saved draft, cancels without writing and i
   assert.equal(saves, 2)
   assert.equal(sent.length, 0)
   finish()
+  await view.settle()
+  assert.equal(sent.length, 0)
+  await view.click('confirm-cost')
   await view.settle()
   assert.equal(sent.length, 1)
   assert.equal(sent[0].revisionId, id(5))

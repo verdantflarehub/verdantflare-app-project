@@ -357,7 +357,48 @@ function useOutput(artifactId: string, sha256: string) {
     },
   ])
 }
-async function run(submit: boolean) {
+function draftRequest(action: 'quote'|'submit', intentId: string) {
+  const m = option.value
+  return music.value
+        ? {
+            action,
+            intentId,
+            lyrics: props.fields.lyrics.value,
+            style: prompt.value,
+            seconds: seconds.value,
+            candidate: 1,
+          }
+        : {
+            action,
+            intentId,
+            prompt: prompt.value,
+            model: m.model,
+            path: m.path,
+            revision: m.revision,
+            ...(selecting.value ? {inpaint:true} : editing(m) ? {edit:true} : {}),
+            ...(selecting.value || (editing(m) && m.edit?.inheritAspect) ? {} : {aspectRatio: aspect.value}),
+            ...(resolution.value && m.path !== 'midjourney' ? { resolution: resolution.value } : {}),
+            ...(video.value
+              ? {
+                  durationSeconds: seconds.value,
+                  ...(quality.value ? { qualityProfile: quality.value } : {}),
+                }
+              : {}),
+          }
+}
+const cost = ref<{ detail:string; lines:string[]; uncertain:boolean; signature:string }>()
+let epoch = 0
+function cancelQuote() { epoch++; cost.value = undefined }
+function signature() {
+  return JSON.stringify([props.project.project_id, props.project.revision_id, props.medium, props.object, versions.value,
+    props.fields.generation?.version, draftRequest('quote','')])
+}
+watch([option,aspect,resolution,quality,seconds,versions,prompt,selecting,() => props.unsaved,() => props.disabled,
+  () => props.project.revision_id,() => props.object,() => props.fields.generation?.version],cancelQuote,{flush:'sync'})
+const stopQuote = appSDK.lifecycle.subscribe(event => { if (event !== 'active') cancelQuote() })
+const stopIdentity = appSDK.context.subscribe(cancelQuote)
+onBeforeUnmount(() => { cancelQuote(); stopIdentity(); stopQuote() })
+async function run(submit: boolean, confirmCost = false) {
   if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : props.unsaved && !frame.value)) return
   const startingVersion = props.fields.generation?.version
   const previous = result.value
@@ -368,8 +409,7 @@ async function run(submit: boolean) {
       : selecting.value ? modelLabel(m) : [video.value ? modelLabel(m) : m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
           .filter(Boolean)
           .join(' · ')
-    const action = props.unsaved ? '保存修改并提交 ' : '提交 '
-    if (!window.confirm(action + detail + '？将使用当前项目的模型额度，费用按所选服务计。')) return
+    if (props.unsaved && (confirmCost || !window.confirm('先保存修改，再查询 ' + detail + ' 的消耗？本次不会生成。'))) return
     if (props.unsaved) {
       busy.value = true
       try {
@@ -380,6 +420,26 @@ async function run(submit: boolean) {
       if (!active || props.unsaved || !ready.value || outstanding.value || option.value !== m ||
           props.fields.generation?.version !== startingVersion) return
     }
+    const snapshot = signature()
+    if (!confirmCost) {
+      cancelQuote()
+      const current = epoch
+      busy.value = true
+      message.value = ''
+      try {
+        const reply = await call(draftRequest('quote',commitID())) as Record<string,unknown>
+        if (!active || epoch !== current || signature() !== snapshot) return
+        if (reply?.status !== 'quoted' || reply.projectId !== props.project.project_id ||
+            reply.revisionId !== props.project.revision_id || typeof reply.uncertain !== 'boolean' ||
+            !Array.isArray(reply.lines) || !reply.lines.length || reply.lines.some(v => typeof v !== 'string' || !v.trim())) throw Error()
+        cost.value = { detail, signature:snapshot, lines:reply.lines, uncertain:reply.uncertain }
+      } catch {
+        if (active && current === epoch) message.value = '未能核对本次消耗，请重新查询。尚未提交。'
+      } finally { busy.value = false }
+      return
+    }
+    if (!cost.value || snapshot !== cost.value.signature) { cancelQuote(); return }
+    cancelQuote()
     checks = 0
     baseVersion = props.fields.generation?.version ?? ''
     result.value = {
@@ -407,34 +467,7 @@ async function run(submit: boolean) {
         return
       }
     }
-    const request = submit
-      ? music.value
-        ? {
-            action: 'submit',
-            intentId,
-            lyrics: props.fields.lyrics.value,
-            style: prompt.value,
-            seconds: seconds.value,
-            candidate: 1,
-          }
-        : {
-            action: 'submit',
-            intentId,
-            prompt: prompt.value,
-            model: m.model,
-            path: m.path,
-            revision: m.revision,
-            ...(selecting.value ? {inpaint:true} : editing(m) ? {edit:true} : {}),
-            ...(selecting.value || (editing(m) && m.edit?.inheritAspect) ? {} : {aspectRatio: aspect.value}),
-            ...(resolution.value && m.path !== 'midjourney' ? { resolution: resolution.value } : {}),
-            ...(video.value
-              ? {
-                  durationSeconds: seconds.value,
-                  ...(quality.value ? { qualityProfile: quality.value } : {}),
-                }
-              : {}),
-          }
-      : { action: 'status', intentId }
+    const request = submit ? draftRequest('submit',intentId) : { action: 'status', intentId }
     const raw =
       !submit && music.value && result.value.status === 'completed' && result.value.taskId
         ? result.value
@@ -560,14 +593,21 @@ async function run(submit: boolean) {
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
     <small v-if="frame && fields.reference?.value && !selecting && option && !editing(option)">按原图参考生成，画面其他部分也可能变化。</small>
     <small v-if="invalid && (!music || musicBounds) && (!selecting || (option && selectionValid))" role="status">{{ invalid }}</small>
+    <template v-if="cost">
+      <p role="status">{{ cost.detail }} · {{ cost.lines.join('，') }}</p>
+      <button class="btn" data-testid="cancel-cost" @click="cancelQuote">取消</button>
+      <button class="btn primary" :disabled="!ready" data-testid="confirm-cost" @click="run(true,true)">
+        {{ cost.uncertain ? '费用未确定，仍确认生成' : '确认生成' }}
+      </button>
+    </template>
     <button
-      v-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
+      v-else-if="direct && !loading && !unavailable && !outstanding && (music ? musicBounds : option)"
       class="btn primary"
       :disabled="!ready"
       data-testid="generate"
       @click="run(true)"
     >
-      {{ frame ? '生成候选图' : (unsaved ? '保存并生成' : '生成') + (video ? '视频' : music ? '音乐' : '图像') }}
+      {{ unsaved ? '保存并查看消耗' : '查看消耗' }}
     </button>
     <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}
