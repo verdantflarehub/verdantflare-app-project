@@ -902,17 +902,19 @@ test('a denied director plan may only hand off the saved request and shows no fa
 
 test('video modes on the same model and channel stay distinct through confirmation, submission and reload', async (t) => {
   const prev = globalThis.window, storage = globalThis.localStorage, values = new Map()
-  const confirmations = [], requests = [], receipts = []
+  let unavailable = true
+  const requests = [], receipts = []
   globalThis.localStorage = {
     getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k),
   }
-  globalThis.window = { localStorage, confirm: text => { confirmations.push(text); return confirmations.length > 1 } }
+  globalThis.window = { localStorage }
   t.after(() => { globalThis.window = prev; globalThis.localStorage = storage })
   const ui = renderer({ capability: async (_, req) => {
     if (req.action === 'catalog') return ['text_to_video','image_to_video','reference_to_video'].map((mode, i) => ({
       label: '同名', model: 'same', path: 'channel', mode, revision: id(i + 10), referenceCount: i ? 1 : 0,
       personalBlockers: [], aspectRatios: ['16:9'], resolutions: [], qualityProfiles: [], durations: [5],
     }))
+    if (req.action === 'quote' && unavailable) throw Error('QUOTE_OPTION_UNAVAILABLE')
     if (req.action === 'quote') return {status:'quoted', projectId:req.projectId, revisionId:req.revisionId, lines:['费用未知（USD）'], uncertain:true}
     requests.push(req)
     return { status: 'queued', taskId: 'example' }
@@ -933,6 +935,11 @@ test('video modes on the same model and channel stay distinct through confirmati
   assert.doesNotMatch(ref.html(), /文生视频/)
   assert.match(ref.html(), /图生视频 · 同名 · channel/)
   assert.match(ref.html(), /参考生视频 · 同名 · channel/)
+  await ref.click('generate')
+  assert.match(ref.html(), /当前渠道不支持/)
+  assert.doesNotMatch(ref.html(), /confirm-cost/)
+  assert.equal(values.size, 0)
+  unavailable = false
   await ref.click('generate')
   assert.match(ref.html(), /费用未确定，仍确认生成/)
   assert.equal(requests.length, 0)

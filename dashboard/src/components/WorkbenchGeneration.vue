@@ -433,8 +433,10 @@ async function run(submit: boolean, confirmCost = false) {
             reply.revisionId !== props.project.revision_id || typeof reply.uncertain !== 'boolean' ||
             !Array.isArray(reply.lines) || !reply.lines.length || reply.lines.some(v => typeof v !== 'string' || !v.trim())) throw Error()
         cost.value = { detail, signature:snapshot, lines:reply.lines, uncertain:reply.uncertain }
-      } catch {
-        if (active && current === epoch) message.value = '未能核对本次消耗，请重新查询。尚未提交。'
+      } catch (error) {
+        if (active && current === epoch) message.value = error instanceof Error && error.message === 'QUOTE_OPTION_UNAVAILABLE'
+          ? '当前渠道不支持所选型号或规格。输入已保留，请调整后重新查询。'
+          : '未能核对本次消耗，请重新查询。尚未提交。'
       } finally { busy.value = false }
       return
     }
