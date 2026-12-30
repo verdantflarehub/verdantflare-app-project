@@ -31,10 +31,14 @@ import {
   type Proposal,
   type WorkbenchChange,
   type WorkbenchDraft,
+  type WorkObject,
 } from '../platform/workbench'
 import { shotLookSummary } from '../platform/shot-looks'
 import { firstShotChanges } from '../platform/shot-order'
 import { accessStatus } from '../platform/client'
+import { shotNavigation } from '../platform/shot-navigation'
+import { shotSummary, stagePreview } from '../platform/drama-presentation'
+import DramaShotNav from './drama/DramaShotNav.vue'
 import ProductionBoard from './drama/ProductionBoard.vue'
 import { projectContentView } from '../platform/project-content'
 import { singleFilm } from '../platform/work-structure'
@@ -62,6 +66,7 @@ const props = defineProps<{
   link: (tab: string, position?: Record<string, string>) => RouteLocationRaw
   focus: string
   suspended?: WorkbenchDraft
+  shotDrafts?: Map<string, WorkbenchDraft>
   assetView?: AssetView
   shotVersion?: string
 }>()
@@ -166,7 +171,27 @@ const visibleItems = computed(() => {
   if (!batch.value || candidateFilter.value === '全部') return objects.value
   return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
-const current = computed(() => objects.value.find((o) => o.key === props.focus) || objects.value[0])
+const navigation = computed(() =>
+  shotNavigation(props.reader.content?.ai_short_drama?.episodes || [], data.value, props.focus),
+)
+const byKey = computed(() => new Map(objects.value.map(o => [o.key, o])))
+const current = computed(() => byKey.value.get(props.focus) ||
+  byKey.value.get(navigation.value?.active.key || '') || objects.value[0])
+watch(() => navigation.value?.active.key, key => {
+  if (key && !props.focus) emit('update:focus', key)
+}, { immediate: true })
+// Legacy workbench entries such as shot/SH003 are independent drafts.
+const scopedShot = (key: string) => /^shot\/[^/]+\/[^/]+\/[^/]+$/.test(key)
+const looseDrafts = computed(() => objects.value.filter(o => !o.formal && !scopedShot(o.key)))
+const panoramaItems = computed(() => navigation.value
+  ? [...navigation.value.sample.map(item => byKey.value.get(item.key)!), ...looseDrafts.value]
+  : objects.value)
+const missingShot = computed(() =>
+  !!drama.value && scopedShot(props.focus) && !byKey.value.get(props.focus)?.formal,
+)
+const boardPosition = computed(() => ({
+  view: 'boards', ...byKey.value.get(navigation.value?.active.key || '')?.position,
+}))
 const fields = computed(() => data.value[current.value.key] || {})
 const changes = ref<Record<string, string>>({})
 const bases = ref<WorkbenchDraft['bases']>({})
@@ -387,18 +412,51 @@ const pictureViews = computed(() => {
   return new Map(objects.value.map(o => [o.key, review(data.value[o.key] || {}, works.get(o.key))]))
 })
 const pictures = computed(() => pictureViews.value?.get(current.value.key))
-const cover = (item: { key: string; files: string[] }) =>
-  pictureViews.value ? pictureViews.value.get(item.key)?.initial : item.files[0]
+// Use only verified outputs of this shot. A reference may be inspected separately.
+function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPreviewOptions>) {
+  if (!options) return
+  const choices = [...options.values()]
+  const take = reviewShots(props.reader.content, item, project.value, data.value).current.file
+  const candidate = data.value[item.key]?.candidate
+  const frame = props.reader.content?.ai_short_drama?.episodes.find(ep => ep.key === item.position?.episode)
+    ?.scenes.find(scene => scene.key === item.position?.scene)?.shots.find(shot => shot.key === item.position?.shot)
+  if (!frame) return
+  const valid = new Set(choices.map(o => o.file))
+  const path = (id: string) => valid.has(id) ? fileName(id) : undefined
+  const board = stagePreview(frame, 'boards', path)
+  return take?.file_id || choices.find(o => o.selected)?.file || board.fileId ||
+    (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && candidate.value) ||
+    stagePreview(frame, 'quality', path).fileId || undefined
+}
+const covers = computed(() => new Map(panoramaItems.value.filter(o => o.formal && navigation.value).map(o => [
+  o.key, defaultShotMedia(o, shotPreviewOptions(project.value, props.reader.content, o, data.value)),
+])))
+function cover(item: WorkObject) {
+  if (pictureViews.value) return pictureViews.value.get(item.key)?.initial
+  if (navigation.value && item.formal) {
+    if (covers.value.has(item.key)) return covers.value.get(item.key)
+    return defaultShotMedia(item, shotPreviewOptions(project.value, props.reader.content, item, data.value))
+  }
+  return item.files[0]
+}
+const shotCaption = computed(() => {
+  const nav = navigation.value
+  if (!nav || !current.value.formal || !drama.value) return ''
+  const shot = nav.active.shot
+  return [read('camera'), shot.duration_seconds && shot.duration_seconds + ' 秒',
+    changes.value.board ?? fields.value.board?.value ?? shotSummary(shot.overview, drama.value)]
+    .filter(Boolean).join(' · ')
+})
 const extractLook = computed(() => category.value === 'image' && skill.value === '提取造型和光线')
 const lookSource = computed(() => extractLook.value && !dirty.value ? pictures.value?.reference : undefined)
 const visibleMedia = computed(() =>
   missingVersion.value ? undefined :
   !preview.value && (reviewConflict.value || reviewFile.value) ? reviewFile.value?.file_id :
   shownVersion.value ? shownVersion.value.file :
+  shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
   [preview.value, shotReview.value?.current.file?.file_id || '', selected.value,
-    shotOptions.value && [...shotOptions.value.values()].find(item => item.selected)?.file || '', read('candidate'),
-    ...current.value.files, read('reference'), shotOptions.value ? available.value[0] : ''].find((id) =>
+    read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
 )
@@ -508,7 +566,9 @@ async function openAssetUse(key: string, fileId?: string) {
   if (fileId && available.value.includes(fileId)) preview.value = fileId
 }
 const appearances = computed(() => shotLookSummary(props.reader.content?.ai_short_drama, current.value.position))
-const basis = computed(() => generationPrompt(category.value, read))
+const basis = computed(() => generationPrompt(category.value, key =>
+  shotCaption.value && (key === 'camera' || key === 'board') ? '' : read(key),
+).trim())
 const second = computed(() => objects.value.find((o) => o.key === compare.value))
 const secondFile = computed(() => second.value && cover(second.value))
 const generationMedium = computed(() => (video.value ? 'video' : category.value))
@@ -595,17 +655,25 @@ function captureDraft(): WorkbenchDraft | undefined {
   }
 }
 defineExpose({ captureDraft })
-const draft = props.suspended
-if (draft) {
-  if (writer.value && draft.project === project.value.project_id && draft.object === current.value.key) {
-    changes.value = { ...draft.values }
-    bases.value = { ...draft.bases }
-    fileVersions.value = { ...draft.files }
-    skill.value = draft.skill
-    note.value = '已恢复未保存的输入。'
-  }
-  emit('resumed')
+// Drafts belong to this open project only. Preserve the original bases so that
+// a collaborator's edits still require field-by-field review on return.
+const shotDrafts = props.shotDrafts || new Map<string, WorkbenchDraft>()
+function restoreDraft(draft?: WorkbenchDraft) {
+  if (!writer.value || draft?.project !== project.value.project_id || draft.object !== current.value.key) return
+  changes.value = { ...draft.values }
+  bases.value = { ...draft.bases }
+  fileVersions.value = { ...draft.files }
+  skill.value = draft.skill
+  note.value = '已恢复未保存的输入。'
 }
+restoreDraft(shotDrafts.get(current.value.key) || props.suspended)
+if (props.suspended) emit('resumed')
+watch([changes, bases, fileVersions, skill], () => {
+  if (!navigation.value || !writer.value) return
+  const draft = captureDraft()
+  if (draft) shotDrafts.set(draft.object, draft)
+  else shotDrafts.delete(current.value.key)
+}, { deep: true })
 function resolveField(k: string, keepInput: boolean) {
   if (busy.value || recovery.value || !writer.value) return
   if (keepInput) {
@@ -630,16 +698,26 @@ function edit(k: string, value: string) {
 function input(key: string, event: Event) {
   edit(key, (event.target as HTMLInputElement).value)
 }
-watch(dirty, (v) => dashboardHost.setDirty(v), { immediate: true })
+watch(() => dirty.value || !!shotDrafts.size, v => dashboardHost.setDirty(v), { immediate: true })
 watch(
   () => current.value.key,
   () => {
     preview.value = compare.value = skill.value = ''
     note.value = ''
+    if (navigation.value) {
+      changes.value = {}
+      bases.value = {}
+      fileVersions.value = {}
+      restoreDraft(shotDrafts.get(current.value.key))
+    }
   },
   { flush: 'sync' },
 )
+const switchingLocked = computed(() =>
+  !!(busy.value || generating.value || trimming.value || conflict.value || recovery.value),
+)
 function canLeave() {
+  if (navigation.value && props.shotDrafts) return !busy.value && !generating.value && !trimming.value
   if (busy.value || generating.value || trimming.value) return false
   if (!dirty.value) return true
   if (!window.confirm('还有未保存的修改，放弃这些修改并离开？')) return false
@@ -651,13 +729,14 @@ onBeforeRouteLeave(canLeave)
 onBeforeUnmount(() => {
   alive = false
   editor.dispose()
-  dashboardHost.setDirty(false)
+  dashboardHost.setDirty(!!props.shotDrafts?.size)
 })
 function choose(key: string) {
   if (category.value === 'music' && key === current.value.key) compare.value = ''
-  if (key !== current.value.key && canLeave()) emit('update:focus', key)
+  if (key !== current.value.key && (navigation.value ? !switchingLocked.value : canLeave())) emit('update:focus', key)
 }
 function reset() {
+  shotDrafts.delete(current.value.key)
   changes.value = {}
   note.value = ''
 }
@@ -1249,7 +1328,7 @@ function exportText() {
             人物 · {{ drama.globals.filter((g) => g.kind === 'character').length }} <span>›</span>
           </RouterLink>
           <RouterLink class="box stage" :to="link('location')">场景 · {{ drama.globals.filter(g=>g.kind==='location').length }} <span>›</span></RouterLink>
-          <RouterLink class="box stage" :to="link('production', { view: 'boards' })">
+          <RouterLink class="box stage" :to="link('production', boardPosition)">
             整场分镜 · {{ drama.episodes.reduce((n, e) => n + e.scenes.length, 0) }} 场 <span>›</span>
           </RouterLink>
         </div>
@@ -1277,8 +1356,14 @@ function exportText() {
           >{{ m.label }} <span>›</span></RouterLink
         >
       </div>
-      <div class="tiles">
-        <article v-for="o in objects" :key="o.key" class="box" :class="{ 'picture-card': !!pictureViews }">
+      <DramaShotNav v-if="navigation" :nav="navigation" :current="current.key" :drafts="looseDrafts"
+        :disabled="switchingLocked" :can-add="false" panorama @choose="choose">
+        <RouterLink class="btn" data-testid="scene-boards" :to="link('production', boardPosition)">
+          展开 {{ navigation.shots.length }} 镜
+        </RouterLink>
+      </DramaShotNav>
+      <div class="tiles" :class="{ 'shot-cards': navigation }">
+        <article v-for="o in panoramaItems" :key="o.key" class="box" :class="{ 'picture-card': !!pictureViews }">
           <RouterLink :to="link('desk')" @click="choose(o.key)"
             ><h3>{{ o.name }} ›</h3></RouterLink
           >
@@ -1288,10 +1373,11 @@ function exportText() {
             :file-id="cover(o)"
             :kind="mediaKind(fileName(cover(o)!))"
             :label="o.name"
+            :thumbnail="!!navigation"
             contain
             @denied="emit('denied')"
           />
-          <p v-if="o.description">{{ o.description }}</p>
+          <p v-if="o.description && !(navigation && data[o.key]?.board)">{{ navigation && drama ? shotSummary(o.description, drama) : o.description }}</p>
           <dl v-for="(v, k) in data[o.key]" :key="k">
             <dt>{{ labels[k] || k }} {{ v.human ? '· 人工确认' : '' }}</dt>
             <dd>{{ showValue(k, v.value) }}<template
@@ -1304,8 +1390,14 @@ function exportText() {
         </article>
       </div>
     </template>
+    <div v-else-if="missingShot" role="alert" class="row">
+      当前镜头已不在分镜中。
+      <RouterLink class="btn" :to="link('production', { view: 'boards' })">回分镜重选</RouterLink>
+    </div>
     <template v-else>
-      <div v-if="!song || objects.length > 1" class="row scroll">
+      <DramaShotNav v-if="navigation" :nav="navigation" :current="current.key" :drafts="looseDrafts"
+        :disabled="switchingLocked" :can-add="writer && !dirty" :panorama="false" @choose="choose" @add="add()" />
+      <div v-else-if="!song || objects.length > 1" class="row scroll">
         <select
           v-if="batch && candidates.length"
           v-model="candidateFilter"
@@ -1347,6 +1439,7 @@ function exportText() {
               :value="changes.title ?? current.name"
               @input="input('title', $event)"
             />
+            <h2 v-else-if="navigation && current.formal">{{ navigation.active.shot.title }}{{ navigation.active.first ? ' · 首拍' : '' }}</h2>
             <h2 v-else>{{ current.name }}</h2>
             <button
               v-if="batch && writer && slot(current.key) && candidateText(data, current.key)?.trim()"
@@ -1379,12 +1472,12 @@ function exportText() {
               </option>
             </select>
           </div>
-          <p v-if="current.description">{{ current.description }}</p>
+          <p v-if="current.description && !navigation">{{ current.description }}</p>
           <p v-if="otherTrack">点上方「{{ current.name }}」返回本曲，继续编辑选段或制作 MV。</p>
-          <div class="preview" :class="{ pair: showSecond || compareSelected, pictures: !!pictures }">
+          <div class="preview" :class="{ pair: showSecond || compareSelected, pictures: !!pictures, shooting: !!navigation }">
             <div>
               <h3 v-if="compareSelected" :title="fileLabel(visibleMedia!)">预览 · {{ fileLabel(visibleMedia!) }}</h3>
-              <h3 v-else-if="pictures && second">{{ current.name }}</h3>
+              <h3 v-else-if="(pictures || navigation) && second">{{ current.name }}</h3>
               <TrackAudition
                 ref="trackPlayer"
                 :track="current.key"
@@ -1421,6 +1514,7 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
+              <p v-if="shotCaption" class="shot-caption">{{ shotCaption }}</p>
               <MusicUsage v-if="listeningFile" :reader="reader" :file-id="listeningFile" />
               <p v-if="pictures && pictures.items.size && !visibleMedia">尚未指定展示版，请选择图片预览。</p>
               <div v-if="batch && slot(current.key)?.story && read('scenes') && !read('prompt')" class="copy">
@@ -1452,7 +1546,7 @@ function exportText() {
                   @input="input('lyrics', $event)"
                 />
               </label>
-              <p v-else-if="(!otherTrack || basis) && (!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
+              <p v-else-if="(!navigation || basis || (!visibleMedia && !shotCaption)) && (!otherTrack || basis) && (!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
               <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>出场人物与服装</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second && showSecond">
@@ -1918,6 +2012,33 @@ fieldset {
 .stageview {
   min-height: 52vh;
 }
+.preview.shooting { --shot-height: min(50dvh, 640px); min-height: 0; }
+.shooting.pair h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 8px; }
+.shooting :deep(.project-media.image) { height: var(--shot-height); }
+.shooting :deep(video) { max-height: var(--shot-height); object-fit: contain; }
+.shot-cards :deep(.project-media.thumbnail.contain) {
+  width: min(100%, 384px);
+  aspect-ratio: 16 / 9;
+  margin-inline: auto;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.shot-cards :deep(.media-state), .shooting :deep(.media-state) { min-height: 0; }
+.shot-cards :deep(.video-open),
+.shot-cards :deep(.image-open),
+.shooting :deep(.image-open) {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.shot-cards :deep(.video-poster),
+.shot-cards :deep(.image-open img),
+.shooting :deep(.image-open img) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  object-position: center;
+}
+.shot-caption { margin: 12px 0 0; line-height: 1.65; white-space: pre-wrap; }
 .pictures.pair {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -2060,6 +2181,7 @@ textarea {
   .pair {
     grid-template-columns: minmax(0, 1fr);
   }
+  .preview.shooting { --shot-height: min(40dvh, 360px); }
   .writing .editor {
     grid-area: auto;
   }

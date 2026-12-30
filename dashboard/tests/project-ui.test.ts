@@ -984,6 +984,43 @@ test('review and editing headers do not claim the entry shot script duration for
   }
 })
 
+test('shooting retains the scene, draft and human direction across the panorama and boards', async t => {
+  const prev = globalThis.window
+  let exits = 0
+  globalThis.window = {localStorage:{getItem:()=>null},confirm:()=>{ exits++; return false }} as unknown as Window & typeof globalThis
+  t.after(()=>{ globalThis.window = prev })
+  const {reader, r, where, sc} = storyboardFixture()
+  Object.assign(reader.project,{can_write:true, head_revision_id: reader.project.revision_id})
+  Object.assign(reader,{dispose() {}})
+  const ep = reader.content.ai_short_drama!.episodes[0]
+  reader.content.ai_short_drama!.episodes = [ep]
+  ep.scenes.push({...sc, key:'empty', shots:[]}, {...sc, key:'second', shots:[sc.shots[0]]})
+  const root = '/ai_short_drama/' + reader.project.project_id
+  const page = await r.mount('pages/ProjectBrowser.vue',{testReader:reader},root+'/desk',{routerView:true})
+  t.after(()=>page.unmount())
+  assert.doesNotMatch(page.html(), /data-testid="shot-episode"/)
+  assert.match(page.html(), /disabled[^>]*value="empty"/)
+  assert.match(page.html(), /低机位跟拍 · 接住绳子再回头/)
+  assert.doesNotMatch(page.html(), /分镜与动作 · 接住绳子再回头/)
+  assert.ok(page.html().includes('/production/shots/'+where+'SH003'))
+  await page.input('workbench-input','留住灯影')
+  await page.change('shot-scene','second')
+  assert.doesNotMatch(page.html(), /留住灯影/)
+  for (const button of ['previous','next']) assert.match(page.html(), new RegExp('data-testid="shot-'+button+'"[^>]*disabled'))
+  await page.change('shot-scene',sc.key)
+  await page.navigate(root+'/panorama')
+  assert.ok(page.html().includes('/production/boards/'+where+'SH003'))
+  await page.navigate(root+'/production/boards/'+where+'SH003')
+  await page.navigate(root+'/desk')
+  assert.match(page.html(),/留住灯影/)
+  assert.equal(exits,0)
+  await page.click('shot-next')
+  await page.navigate('/ai_short_drama')
+  assert.equal(exits,1)
+  await page.click('shot-previous')
+  assert.match(page.html(),/留住灯影/)
+})
+
 test('storyboard selection keeps scene order and human directions on both sides of the shooting link', async () => {
   const {where, sc, view, r} = storyboardFixture()
   sc.shots[1].segments = [{key:'b',order:2,label:'回头看'}, {key:'a',order:1,label:'手接绳'}]
@@ -993,7 +1030,7 @@ test('storyboard selection keeps scene order and human directions on both sides 
   assert.match(board, /关键镜[^]*首拍/)
   assert.match(board, /aria-current="true"/)
   assert.match(board, /进入拍摄/)
-  assert.ok(board.includes('production/shots/' + where + 'SH003'))
+  assert.match(board, /href="[^"]+\/desk"[^>]*>进入拍摄/)
   assert.match(board, /前镜[^]*看货[^]*后镜[^]*灯灭/)
   assert.match(board, /手接绳[^]*回头看/)
   assert.match(r.css(), /repeat\(3, minmax\(0, 1fr\)\)/)
@@ -1070,7 +1107,7 @@ test('workbench shot returns from a fixed version, scopes choices and preserves 
   assert.ok(page.html().includes(detail+'?version=v2'))
   await page.fill('preview-version','version:v3:'+recent.file_id+':'+recent.content_ref.version_id)
   assert.ok(page.html().includes(detail+'?version=v3'))
-  await page.click('object-shot/'+where+'SH002')
+  await page.change('shot-current','shot/'+where+'SH002')
   assert.match(options(),/他镜版本/)
   assert.doesNotMatch(options(),/夜景稿|同图不同方案/)
   assert.doesNotMatch(page.html(),/选用当前版本|生成视频|生成模型/)

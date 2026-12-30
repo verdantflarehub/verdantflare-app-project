@@ -31,7 +31,7 @@ const props = defineProps<{
   shotLink: (sceneKey: string, shotKey: string, tab?: string) => RouteLocationRaw
 }>()
 
-const emit = defineEmits<{saved:[];updated:[reader:ProjectReader]}>()
+const emit = defineEmits<{shoot:[key:string];saved:[];updated:[reader:ProjectReader]}>()
 const router = useRouter(), route = useRoute(), { appSDK, dashboardHost } = useHost()
 const reviewVersions = ref<Record<string, string>>({})
 const reviewTarget = (g: DramaGlobal) => spaceReviewTarget(project.value.project_id, project.value.revision_id, g, reviewVersions.value[g.key])
@@ -545,7 +545,8 @@ function onGridKeydown(e: KeyboardEvent) {
         <div class="board-controls">
         <ShotOrder :key="JSON.stringify([project.revision_id,episode.key,picked.scene.key,picked.shot.key])" :reader="reader"
           :group="{episode:episode.key,scene:picked.scene.key}" :shot="picked.shot.key" @saved="emit('saved')"/>
-        <RouterLink class="btn primary" :to="link({ view: undefined, episode: episode.key, scene: picked.scene.key, shot: picked.shot.key, status: undefined, find: undefined })">进入拍摄</RouterLink>
+        <RouterLink class="btn primary" :to="link({ tab: 'desk', view: undefined, episode: undefined, scene: undefined, shot: undefined, status: undefined, find: undefined, version: undefined })"
+          @click="emit('shoot', ['shot', episode.key, picked.scene.key, picked.shot.key].join('/'))">进入拍摄</RouterLink>
         </div>
       </header>
       <template v-if="writable">

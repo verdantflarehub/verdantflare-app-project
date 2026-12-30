@@ -68,7 +68,7 @@ function path(key:string,tab=key) {
   if (key==='bio') { view.tab='script';view.kind='character' }
   if (['boards','quality','editing'].includes(key)) { view.tab='production';view.view=key }
   if (tab==='music' || groups.materials.some(([id])=>id===tab)) view.kind=tab
-  if (['boards','quality','editing'].includes(key) && props.location.tab==='desk' && props.focus?.startsWith('shot/')) {
+  if (['boards','quality','editing'].includes(key) && ['desk','panorama'].includes(props.location.tab) && props.focus?.startsWith('shot/')) {
     const [,episode,scene,shot]=props.focus.split('/')
     if(episode && scene && shot)Object.assign(view,{episode,scene,shot})
   }

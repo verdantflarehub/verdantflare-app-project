@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, triggerRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowReactive, shallowRef, triggerRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { callTool } from '../platform/mcp'
 import { groupedFileLabels } from '../platform/file-purpose'
@@ -150,7 +150,7 @@ watch([projectID,()=>query('target')],([id,key])=>{
 // still present in the same project when leaving its professional view.
 watch(dramaLocation, (next, from) => {
   if (from?.tab === 'desk') shotVersion.value = ''
-  if (next?.tab !== 'desk' || from?.tab !== 'production' || !from.shot ||
+  if ((next?.tab !== 'desk' && next?.tab !== 'panorama') || from?.tab !== 'production' || !from.shot ||
       from.projectId !== next.projectId || project.value?.project_id !== next.projectId) return
   const scene = reader.value?.content?.ai_short_drama?.episodes.find(ep => ep.key === from.episode)
     ?.scenes.find(sc => sc.key === from.scene)
@@ -160,6 +160,10 @@ watch(dramaLocation, (next, from) => {
   }
 })
 const desk = shallowRef<InstanceType<typeof ProjectWorkbench>>()
+const shotDrafts = shallowReactive(new Map<string, WorkbenchDraft>())
+function confirmExit() {
+  return !shotDrafts.size || window.confirm('还有未保存的镜头修改，放弃这些修改并退出项目？')
+}
 let suspendedDraft: WorkbenchDraft | undefined
 function captureDraft() {
   if (!desk.value || signedOut) return
@@ -168,7 +172,13 @@ function captureDraft() {
   suspendedDraft = draft
   focusObject.value = draft.object
 }
-function forgetDraft() { suspendedDraft = undefined }
+function forgetDraft() {
+  suspendedDraft = undefined
+  if (shotDrafts.size) {
+    shotDrafts.clear()
+    dashboardHost.setDirty(false)
+  }
+}
 watch(projectID,forgetDraft)
 function acceptReader(next:ProjectReader){
   if(next.projectID!==projectID.value||hidden||signedOut||!alive){next.dispose();return}
@@ -376,10 +386,13 @@ try {
   }
 } catch { /* Navigation works without browser storage. */ }
 onBeforeRouteLeave((_to, from) => {
+  if (!confirmExit()) return false
   positions.set(from.fullPath, dashboardHost.getScroll())
   try { sessionStorage.setItem(scrollStorageKey, JSON.stringify([...positions])) } catch { /* Retain current navigation context. */ }
 })
 onBeforeRouteUpdate((to, from) => {
+  const destination = parseDramaPath(to.fullPath)?.projectId || to.query.project
+  if (destination !== projectID.value && !confirmExit()) return false
   if (!from.query.project && isCategory(String(from.query.category))) { listViews.set(String(from.query.category), { q: typeof from.query.q === 'string' ? from.query.q : undefined, sort: typeof from.query.sort === 'string' ? from.query.sort : undefined, shown: typeof from.query.shown === 'string' ? from.query.shown : undefined }); try { sessionStorage.setItem(viewsKey, JSON.stringify(Object.fromEntries(listViews))); sessionStorage.setItem(viewsKey + ':last', String(from.query.category)) } catch { /* Keep in memory. */ } }
   if (signedOut) return
   const fromDrama = parseDramaPath(from.fullPath)
@@ -544,7 +557,7 @@ function onGridKeydown(e: KeyboardEvent) {
   activeCardIndex.value = next
   cards[next]?.focus()
 }
-onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; navigationRequest?.abort(); reader.value?.dispose(); unsubscribe(); stopContext() })
+onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; listRequest++; navigationRequest?.abort(); reader.value?.dispose(); unsubscribe(); stopContext() })
 </script>
 
 <template>
@@ -631,7 +644,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           </template>
           <RouterLink v-for="tab in tabs.filter(t=>!['desk','runs','references'].includes(t.key))" :key="tab.key" :class="{active:!deskPage && activeTab?.key===tab.key}" :to="menuLink(tab.key)">{{tab.label}}</RouterLink>
         </nav>
-        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" @resumed="forgetDraft" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" :shot-version="shotVersion" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
+        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" :shot-drafts="shotDrafts" @resumed="suspendedDraft = undefined" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" :shot-version="shotVersion" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
         <template v-else>
         <nav v-if="!character&&!objectDetail" class="work-tools" aria-label="作品资料">
           <RouterLink v-if="family && activeTab?.key==='delivery'" :to="menuLink('files')">工程与文件</RouterLink>
@@ -651,7 +664,7 @@ onBeforeUnmount(() => { closeEdit(); alive = false; request++; listRequest++; na
           </section>
         </template>
         <div v-else-if="!content" class="state">暂无业务内容。</div>
-        <ShortDramaProject v-else-if="drama" @updated="acceptReader" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
+        <ShortDramaProject v-else-if="drama" @shoot="focusObject = $event" @updated="acceptReader" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
         <CreativeVideoProject v-else-if="creative" :reader="reader" :tab="activeTab?.key || 'overview'" @saved="creativeSaved" />
         <ImageProject v-else-if="image" :reader="reader" :tab="activeTab?.key || 'works'" />
         <ShortVideoProject v-else-if="video" :reader="reader" :tab="activeTab?.key || 'storyboards'" />
