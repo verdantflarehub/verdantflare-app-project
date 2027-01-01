@@ -250,14 +250,15 @@ const pendingClip=computed(()=>personal.value && recorded.value && result.value?
 const outstanding = computed(() => result.value && (!finished(result.value) || !recorded.value || pendingClip.value))
 const compared = computed(() => (frame.value || personal.value) && recorded.value && result.value?.outputs?.length === 1 &&
   (personal.value ? !pendingClip.value : props.fields.candidate?.file_version === result.value.outputs[0].artifactId.slice(5)))
-// Follow the current image task while this shot stays open. On interruption
-// or reopening, only a deliberate status lookup can resume the original task.
+// Pause the timer whenever a status lookup would discard unsaved shot edits.
+// Reopening still requires an explicit lookup before polling can resume.
+const pauseLookup = computed(() => props.unsaved && !frame.value)
 const following = ref('')
 let checks = 0
 watch(() => {
   const task = result.value
   return (frame.value || personal.value) && task && following.value === task.intentId && recorded.value &&
-    !props.disabled && !busy.value && !message.value && !finished(task) &&
+    !props.disabled && !pauseLookup.value && !busy.value && !message.value && !finished(task) &&
     ['accepted','queued','pending','processing','running','collecting'].includes(task.status)
 }, (ready, _, cleanup) => {
   if (!ready) return
@@ -501,7 +502,7 @@ const stopQuote = appSDK.lifecycle.subscribe(event => { if (event !== 'active') 
 const stopIdentity = appSDK.context.subscribe(invalidateSession)
 onBeforeUnmount(() => { cancelQuote(); stopIdentity(); stopQuote() })
 async function run(submit: boolean, confirmCost = false) {
-  if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : props.unsaved && !frame.value)) return
+  if (busy.value || props.disabled || (submit ? !ready.value || outstanding.value : pauseLookup.value)) return
   const startingVersion = props.fields.generation?.version
   const previous = result.value
   const m = option.value
@@ -726,7 +727,7 @@ async function run(submit: boolean, confirmCost = false) {
     </button>
     <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}
-      <button v-if="(!frame && !personal) || (outstanding && !pendingClip && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || (unsaved && !frame)" data-testid="query-generation" @click="run(false)">
+      <button v-if="(!frame && !personal) || (outstanding && !pendingClip && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || pauseLookup" data-testid="query-generation" @click="run(false)">
         查询原单
       </button>
     </p>

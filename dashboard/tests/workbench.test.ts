@@ -2096,3 +2096,47 @@ test('video aspect reads explicit project proportions or consistent creative del
   assert.equal(variants([1080,1920],[0,0]),undefined)
   assert.equal(variants(),undefined)
 })
+
+test('shot polling pauses during unsaved edits and resumes the same task on revert', async t => {
+  const { reactive, nextTick } = await import('vue')
+  const storage = globalThis.localStorage, previous = globalThis.document
+  globalThis.localStorage = {getItem:()=>null, setItem:()=>{}}
+  globalThis.document = {hidden:false}
+  t.after(() => {globalThis.localStorage=storage; globalThis.document=previous})
+  const task = {status:'queued', intentId:id(3), taskId:'video-A', revision:id(2), model:'A'}
+  const calls = []
+  const ui = renderer({capability:async (_,req) => {
+    if (req.action==='catalog') return []
+    calls.push([req.action,req.intentId])
+    return task
+  }})
+  const props = reactive({
+    project:{project_id:id(1),revision_id:id(2),manifest:{category:'creative_video',files:[]}},
+    object:'shot/S2',medium:'video',disabled:false,unsaved:false,frameReady:true,
+    shotFrame:{version:id(6),file_version:id(7)},
+    fields:{prompt:{value:'向前走',version:id(4)},generation:{value:JSON.stringify(task),version:id(5)}},
+  })
+  const view = await ui.mount('components/WorkbenchGeneration.vue',props)
+  try {
+    assert.deepEqual(calls,[])
+    await view.click('query-generation')
+    const lookup = ['status',task.intentId]
+    assert.deepEqual(calls,[lookup])
+    // Restart the timer under the test clock after the renderer has settled.
+    props.disabled=true
+    await nextTick()
+    t.mock.timers.enable({apis:['setTimeout']})
+    props.disabled=false
+    await nextTick()
+    props.unsaved=true
+    await nextTick()
+    t.mock.timers.tick(5000)
+    await nextTick()
+    assert.deepEqual(calls,[lookup])
+    props.unsaved=false
+    await nextTick()
+    t.mock.timers.tick(4000)
+    await nextTick()
+    assert.deepEqual(calls,[lookup,lookup])
+  } finally {view.unmount()}
+})
