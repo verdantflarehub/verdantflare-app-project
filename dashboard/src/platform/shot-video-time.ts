@@ -7,6 +7,7 @@ export type FilmSource = {
   ids: string[]
   key?: string
   fallback?: string
+  imported?: boolean
   ranges?: {file:string;label:string}[]
   run?: string
   // Includes rejected and reference files. A task receipt must not reintroduce them.
@@ -59,7 +60,7 @@ export async function resolveFilms(sdk: AppSDK, project: ProjectOpen, files: Map
       }
     } catch { /* A pending or inaccessible task must not hide an existing take. */ }
   }
-  if (signal.aborted || unique.size + Number(!!result.extra) < 2 || (result.extra && !times.get('run'))) return result
+  if (signal.aborted || source.imported || unique.size + Number(!!result.extra) < 2 || (result.extra && !times.get('run'))) return result
   const queue = [...unique.values()].filter(f => !times.get(f.file_id))
   async function readNext() {
     while (!signal.aborted && queue.length) {

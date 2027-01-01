@@ -648,7 +648,7 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
       mediaKind(fileName(candidate.value))==='video' &&
       !frame.versions?.some(v=>v.purpose==='shot_video' && v.file_refs.some(r=>r.file_id===candidate.value))) return candidate.value
   if (group?.length) return group[0].file
-  if (clips?.originals.length && !linkedVideo(project.value,frame)) return clips.originals[0]
+  if (clips?.originals.length) return clips.originals[0]
   const selectedFrame = shootingFrame(item)
   if (selectedFrame) return selectedFrame
   // Ambiguous or broken selections cannot silently turn another image into the shooting frame.
@@ -696,7 +696,12 @@ function filmSource(item: WorkObject) {
     ids.push(candidate.value)
   const combined=ranges.value.get(item.key)
   for (const take of combined ?? []) if(!ids.includes(take.file)) ids.push(take.file)
-  return {key:item.key,ids,run,excluded,fallback:cover(item),ranges:combined?.map(({file,label})=>({file,label}))}
+  const fallback = cover(item)
+  // A task ID alone must not hide an imported movie. Compare only the
+  // verified receipt, never the upload time of the personal copy.
+  const imported = !!run && !ids.length && !!fallback && fallback === clips?.originals[0]
+  if (imported) ids.push(fallback)
+  return {key:item.key,ids,run,excluded,fallback,imported,ranges:combined?.map(({file,label})=>({file,label}))}
 }
 const cardSources = computed(() => new Map(props.page === 'panorama' && video.value ?
   panoramaItems.value.filter(o => o.formal).map(o => [o.key,filmSource(o)]) : []))
@@ -756,7 +761,7 @@ const filmChoices = computed(() => {
   const ids = new Set([...(deskSource.value?.ids ?? []), ...(clips?.history ?? []), ...(clips?.originals ?? [])])
   const main = defaultRun.value ? 'run' : defaultFile.value
   const selected = shotReview.value?.current.file?.file_id
-  const newest = !checking.value && latest.value
+  const newest = !checking.value && !deskSource.value?.imported && latest.value
   const primaryRange = ranges.value.get(current.value.key)?.find(r => r.file === main)
   const fixed = (file?:string) => file && (shotFiles.value.get(file)?.content_ref.version_id || file)
   const selectedVersion = fixed(selected)
@@ -1407,7 +1412,7 @@ async function upload(event: Event, song = false, original = false) {
         savedCut.value = ''
         const id=data.value[object]?.[field]?.value || ''
         if (shot) {
-          if (id === cover(current.value)) preview.value = ''
+          if (id === cover(current.value) && !deskSource.value?.run) preview.value = ''
           else previewTake(id)
         }
         else preview.value = id

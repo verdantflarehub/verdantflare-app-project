@@ -45,6 +45,11 @@ export function useShotFilms(project: () => ProjectOpen, files: () => Map<string
     clearTimeout(timer)
     waiting.value = false
     if(!keep || before!=='run' || result.extra) extra.value = result.extra
+    if (input.imported && result.extra) {
+      // Keep the upload visible if playback or a manual edit has begun.
+      if (!held && !busy()) latest.value = 'run'
+      return
+    }
     if (!result.latest) return
     if (held || busy()) pending.value = result.latest
     else latest.value = result.latest
