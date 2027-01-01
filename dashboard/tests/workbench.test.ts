@@ -1875,6 +1875,14 @@ test('shot lookup searches the full drama, scopes repeated numbers, and retains 
   const view=await ui.mount('pages/ProjectBrowser.vue',{testReader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
   t.after(()=>view.unmount())
   const results=()=>view.html().match(/<div[^>]*role="listbox"[^>]*>(.*?)<\/div>/s)?.[1] || ''
+  // The desk now opens on the first shot with a result. Move to the
+  // empty namesake before testing search and its reference-only video.
+  assert.match(view.html(),/data-testid="shot-current"[^>]*value="shot\/E0\/S\/SH013"/)
+  assert.deepEqual(media,[id(4)])
+  await view.click('shot-current')
+  await view.click('pick-shot/E0/S/SH003')
+  assert.deepEqual(media,[id(4)])
+  media.length=0
   await view.input('workbench-input','上集留灯')
   await view.click('shot-current')
   assert.match(results(),/风灯亮起/)
@@ -1906,3 +1914,47 @@ test('shot lookup searches the full drama, scopes repeated numbers, and retains 
   assert.deepEqual(calls,[])
   assert.equal(project.manifest.extensions,undefined)
 })
+
+for (const category of ['creative_video', 'video', 'ai_short_drama']) {
+  test(category + ' opens on a movie when several later shots have one, without overriding an explicit empty shot', async t => {
+    const prior = globalThis.window
+    globalThis.window = {localStorage:{getItem:()=>null}}
+    t.after(()=>{globalThis.window=prior})
+    const drama = category === 'ai_short_drama'
+    const key = (n:number) => (drama ? 'shot/E/S/' : category==='video' ? 'board/' : 'shot/') + 'S'+n
+    const files = [2,3].map(n=>({path:'takes/'+n+'.mp4',file_id:id(n+10),
+      content_ref:{version_id:id(n+20),store_id:id(30),artifact_id:id(n+40)}}))
+    const shots = [1,2,3].map(n=>({key:'S'+n,title:'渡口'+n,versions:[],selected_versions:[],
+      planned_frames:96,duration_seconds:4,reference_file_ids:n===1?[id(12)]:[],result_file_ids:[],take_keys:[]}))
+    const board = Object.fromEntries([3,2].map(n=>[key(n),{imported_take:{
+      value:id(n+10),version:id(n+50),human:true,file_version:id(n+20)}}]))
+    const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),manifest:{
+      name:'渡口',category,files,domain_documents:[{document_type:'project-content'}],extensions:{'studio.workbench':board}}}
+    const content = {[category]:drama ? {episodes:[{key:'E',title:'夜渡',scenes:[{key:'S',title:'岸边',shots}]}],
+      globals:[],deliverables:[],usages:[],continuity:[]} : category==='video' ? {storyboards:shots,cast:[],outputs:[]} :
+      {shots,sequences:[{shot_keys:['S1','S3','S2']}],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}}
+    const ui=renderer({capability:async()=>[]})
+    async function check(focus:string, expected:number) {
+      const played:string[]=[]
+      const reader={project,content,media:async (file:string)=>{played.push(file);return 'blob:'+file}}
+      const view=await ui.mount('components/ProjectWorkbench.vue',{page:'desk',reader,focus,link:()=>'/projects'},'/projects',{routerView:true})
+      try {
+        if (drama) assert.equal(view.html().match(/data-testid="shot-current"[^>]*value="([^"]+)"/)?.[1],key(expected))
+        else assert.equal(view.html().match(/data-testid="object-([^"]+)"[^>]*aria-pressed="true"/)?.[1],key(expected))
+        if (!drama) assert.equal(view.html().match(/aria-label="有视频"/g)?.length ?? 0,Object.keys(board).length)
+        if (expected===1) assert.deepEqual(played,[])
+        else assert.deepEqual([...new Set(played)],[id(expected+10)])
+      } finally { view.unmount() }
+    }
+    await check('', category==='creative_video' ? 3 : 2)
+    await check(key(1),1)
+    await check(key(3),3)
+    if (drama) {
+      board[key(3)].first={value:'1',human:true,version:id(63)}
+      await check('',3)
+    }
+    delete board[key(2)]
+    delete board[key(3)]
+    await check('',1)
+  })
+}

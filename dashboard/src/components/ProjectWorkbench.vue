@@ -213,26 +213,22 @@ const markedShots = computed(() => {
   if (recent) marked.add(recent)
   return marked
 })
-// An attached take may have no producer time. Never move an explicit choice.
+// Imports have no cross-shot production clock. Use the displayed shot order
+// when the normal starting shot is empty, never file or upload order.
 const initialFilm = computed(() => {
-  if (props.focus || props.page !== 'desk' || !video.value) return
-  if (props.reader.content?.ai_short_drama) {
-    const {clips,recent} = dramaFilms.value
-    if (!clips.size) return recent
-    if (clips.size === 1) return clips.values().next().value
-    return
-  }
-  let key: string | undefined
-  for (const item of objects.value) {
-    if (!item.formal || !filmVideos.value.get(item.key)) continue
-    if (key) return
-    key = item.key
-  }
-  return key
+  if (props.focus || props.page !== 'desk' || !video.value || props.reader.content?.ai_short_drama) return
+  return objects.value.find(item => item.formal && filmVideos.value.get(item.key)?.length)?.key
 })
-const navigation = computed(() =>
-  shotNavigation(props.reader.content?.ai_short_drama?.episodes || [], data.value, props.focus || initialFilm.value || ''),
-)
+const navigation = computed(() => {
+  const episodes = props.reader.content?.ai_short_drama?.episodes
+  if (!episodes) return
+  const nav = shotNavigation(episodes, data.value, props.focus)
+  if (!nav || props.focus || props.page !== 'desk') return nav
+  const { clips, recent } = dramaFilms.value
+  if (clips.has(nav.active.key)) return nav
+  const target = clips.values().next().value || recent
+  return target ? shotNavigation(episodes, data.value, target) : nav
+})
 const byKey = computed(() => new Map(objects.value.map(o => [o.key, o])))
 const current = computed(() => byKey.value.get(props.focus) ||
   byKey.value.get(navigation.value?.active.key || initialFilm.value || '') || objects.value[0])
@@ -1816,7 +1812,7 @@ function exportText() {
           :aria-pressed="o.key === current.key"
           @click="choose(o.key)"
         >
-          {{ draftName(o) }}<template v-if="data[o.key]?.first?.value === '1'"> · 首拍</template>
+          <span v-if="video && o.formal && filmVideos.get(o.key)?.length" aria-label="有视频">▶ </span>{{ draftName(o) }}<template v-if="data[o.key]?.first?.value === '1'"> · 首拍</template>
           <template v-if="batch && slot(o.key)">
             {{ data[o.key]?.shortlist?.value === '入围' ? '★' : ''
             }}{{ candidateText(data, o.key)?.trim() ? '' : ' · 未完成' }}</template
