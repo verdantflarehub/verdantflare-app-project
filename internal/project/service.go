@@ -664,12 +664,14 @@ func (s *Service) checkContents(ctx context.Context, p Principal, m Manifest, ba
 func (s *Service) checkContentsWithPlan(ctx context.Context, p Principal, m Manifest, base string, plan preparePlan) ([]ContentRef, error) {
 	refs := []ContentRef{}
 	var dramaData []byte
+	var prior Manifest
 	previous := map[ContentRef]bool{}
 	if base != "" {
 		old, _, e := revision(ctx, s.db, p.OrganizationID, m.ProjectID, base)
 		if e != nil {
 			return nil, e
 		}
+		prior = old
 		for _, f := range old.Files {
 			previous[f.Content] = true
 		}
@@ -712,6 +714,11 @@ func (s *Service) checkContentsWithPlan(ctx context.Context, p Principal, m Mani
 			}
 		}
 		refs = append(refs, f.Content)
+	}
+	if p.ReviewOrigin != "human_interactive" {
+		if err := protectFilmFrames(prior, m, dramaData); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkAssetTargets(m, dramaData); err != nil {
 		return nil, err

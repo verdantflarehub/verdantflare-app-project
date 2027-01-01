@@ -280,3 +280,113 @@ func TestFrameUploadAndGuide(t *testing.T) {
 		t.Fatal("adopted wrong image", e)
 	}
 }
+
+// Exercise both single-film document shapes through the same dashboard
+// writes, including a second edit whose source is the first candidate.
+func TestFilmBoard(t *testing.T) {
+	for _, category := range []string{"creative_video", "video"} {
+		t.Run(category, func(t *testing.T) {
+			ctx := t.Context()
+			f := newPublicationFixture(t)
+			m := &f.source.Manifest
+			m.Category = category
+			m.Selections = []Selection{}
+			m.Files[1].Path = "boards/original.png"
+			m.Files[2].Path = "boards/other.png"
+			a, b := m.Files[1], m.Files[2]
+			if category == "creative_video" {
+				f.root, _ = creativeFixture(t)
+				film := objectOf(f.root[category])
+				film["shots"] = []any{
+					contentObject{"key": "A", "storyboard_file_id": a.ID, "planned_frames": 96, "take_keys": []any{}},
+					contentObject{"key": "B", "storyboard_file_id": b.ID, "planned_frames": 120, "take_keys": []any{}},
+				}
+				film["sequences"] = []any{contentObject{"key": "seq", "shot_keys": []any{"A", "B"}}}
+			} else {
+				f.root = contentObject{"schema_version": 1, "kind": "project-content", "category": "video", "video": contentObject{"storyboards": []any{
+					contentObject{"key": "A", "title": "One", "image_file_id": a.ID}, contentObject{"key": "B", "title": "Two", "image_file_id": b.ID},
+				}}}
+			}
+			f, content, _, start := setupPublicationSource(t, f)
+			s := start()
+			p := f.principal
+			p.ReviewOrigin = "human_interactive"
+			const object = "frame/A"
+			head := f.source.RevisionID
+			row := map[string]workField{}
+			op := func(field, value string) WorkbenchChange {
+				return WorkbenchChange{Object: object, Field: field, Action: "edit", Value: &value, Base: row[field].Version}
+			}
+			edit := func(ops ...WorkbenchChange) error {
+				r := CommitRequest{ProjectID: f.source.ProjectID, ExpectedRevisionID: head, CommitID: newID(), Changes: &Changes{Workbench: &ops}}
+				result, e := s.DashboardEdit(ctx, p, r)
+				if e != nil {
+					return e
+				}
+				w, e := readWorkbench(result.Manifest)
+				head, row = result.RevisionID, w[object]
+				return e
+			}
+			prepare := func(file string) error {
+				return edit(op("reference", file), op("prompt", "调整天色"), op("source", m.Files[0].Content.VersionID))
+			}
+			if err := prepare(b.ID); !errors.Is(err, ErrConflict) {
+				t.Fatal("foreign board", err)
+			}
+			source := a.ID
+			for i, task := range []string{"imgtask-1234567890abcdef", "imgtask-2234567890abcdef"} {
+				if err := prepare(source); err != nil {
+					t.Fatal("prepare", i, err)
+				}
+				ref := ContentRef{newID(), newID(), newID()}
+				media := "vfa1_" + ref.VersionID
+				v := ContentVersion{ContentRef: ref, SchemaVersion: 2, Size: 9, MIME: "image/png", SHA256: strings.Repeat("a", 64), CreatedBy: p.SubjectID, OrganizationID: p.OrganizationID, Source: Source{ProjectID: f.source.ProjectID, Kind: "task_output", RunID: task, ServiceID: "image"}}
+				content.versions[ref] = v
+				content.bytes[ref] = []byte("candidate")
+				receipt := filmJSON(contentObject{"revision": head, "versions": generationInputs(category, row), "taskId": task, "status": "completed", "outputs": []any{contentObject{"artifactId": media, "sha256": v.SHA256}}})
+				if err := edit(op("generation", receipt)); err != nil {
+					t.Fatal("receipt", i, err)
+				}
+				attach := op("candidate", media)
+				attach.Action, attach.SHA256, attach.TaskID = "attach", v.SHA256, task
+				if err := edit(attach); err != nil {
+					t.Fatal("candidate", i, err)
+				}
+				source = row["candidate"].Value
+			}
+			req := frameRequest{Project: f.source.ProjectID, Expected: head, Commit: newID()}
+			req.Changes.Frame = &frameChoice{object, b.ID, b.Content.VersionID}
+			if _, err := s.dashboardFrame(ctx, p, req); !errors.Is(err, ErrConflict) {
+				t.Fatal("foreign choice", err)
+			}
+			req.Commit = newID()
+			req.Changes.Frame = &frameChoice{object, source, row["candidate"].FileVersion}
+			result, err := s.dashboardFrame(ctx, p, req)
+			if err != nil {
+				t.Fatal("adopt", err)
+			}
+			if again, e := start().dashboardFrame(ctx, p, req); e != nil || again.RevisionID != result.RevisionID {
+				t.Fatal("replay", e)
+			}
+			body, e := s.readFrameRevision(ctx, p, result.Manifest, result.RevisionID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			shot, field := frameTarget(category, body, object)
+			other, _ := frameTarget(category, body, "frame/B")
+			if shot[field] != source || other[field] != b.ID {
+				t.Fatal("wrong shot")
+			}
+			overwrite := func() error {
+				return protectFilmFrames(result.Manifest, result.Manifest, publicationJSON(t, contentObject{category: body}))
+			}
+			if err := overwrite(); err != nil {
+				t.Fatal("preserved choice", err)
+			}
+			shot[field] = a.ID
+			if err := overwrite(); !errors.Is(err, ErrForbidden) {
+				t.Fatal("director overwrote user", err)
+			}
+		})
+	}
+}

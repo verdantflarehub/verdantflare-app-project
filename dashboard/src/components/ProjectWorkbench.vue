@@ -175,14 +175,36 @@ const visibleItems = computed(() => {
   if (!batch.value || candidateFilter.value === '全部') return objects.value
   return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
+const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
+// A lone playable shot is unambiguous. Never infer completion order from
+// file names, manifest order, or a user's approval date.
+const onlyFilm = computed(() => {
+  if (props.focus || props.page !== 'desk' || !video.value) return
+  const drama = props.reader.content?.ai_short_drama
+  let key: string | undefined
+  if (drama) {
+    for (const ep of drama.episodes) for (const sc of ep.scenes) for (const sh of sc.shots) {
+      if (!shotVideo(sh, shotFiles.value)) continue
+      if (key) return
+      key = ['shot',ep.key,sc.key,sh.key].join('/')
+    }
+  } else {
+    for (const item of objects.value) {
+      if (!item.formal || !creativeTake(item)) continue
+      if (key) return
+      key = item.key
+    }
+  }
+  return key
+})
 const navigation = computed(() =>
-  shotNavigation(props.reader.content?.ai_short_drama?.episodes || [], data.value, props.focus),
+  shotNavigation(props.reader.content?.ai_short_drama?.episodes || [], data.value, props.focus || onlyFilm.value || ''),
 )
 const byKey = computed(() => new Map(objects.value.map(o => [o.key, o])))
 const current = computed(() => byKey.value.get(props.focus) ||
-  byKey.value.get(navigation.value?.active.key || '') || objects.value[0])
+  byKey.value.get(navigation.value?.active.key || onlyFilm.value || '') || objects.value[0])
 watch(() => navigation.value?.active.key, key => {
-  if (key && !props.focus) emit('update:focus', key)
+  if (key && !props.focus && props.page === 'desk') emit('update:focus', key)
 }, { immediate: true })
 // Legacy workbench entries such as shot/SH003 are independent drafts.
 const scopedShot = (key: string) => /^shot\/[^/]+\/[^/]+\/[^/]+$/.test(key)
@@ -236,6 +258,7 @@ const references = computed(() =>
       )
     : media.value,
 )
+function fileNameForMedia(id: string) { return shotFiles.value.get(id)?.path || '' }
 const fileName = (id: string) =>
   project.value.manifest.files.find((f) => f.file_id === id)?.path || '原版本已移出当前修订'
 const preview = ref(''),
@@ -400,9 +423,12 @@ function previewTake(file: string) {
 }
 const shownVersion = computed(() => shotOptions.value?.get(preview.value))
 const missingVersion = computed(() => !!shotOptions.value && preview.value.startsWith('version:') && !shownVersion.value)
+const filmShot = computed(() => video.value && !navigation.value && !!current.value.formal)
+const shooting = computed(() => !!navigation.value || filmShot.value)
 const available = computed(() => {
   if (shotOptions.value) return [...new Set([...shotOptions.value.values()].map(item => item.file))]
   const ids = new Set(media.value.map(f => f.file_id))
+  if (filmShot.value) return current.value.files.filter(id => ids.has(id))
   return [...new Set([...current.value.files.filter(id => ids.has(id)), ...ids])]
 })
 const continuePosition = computed(() => {
@@ -417,7 +443,6 @@ const pictureViews = computed(() => {
 })
 const pictures = computed(() => pictureViews.value?.get(current.value.key))
 // Use only verified outputs of this shot. A reference may be inspected separately.
-const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
 function shotFor(item: WorkObject){
   return props.reader.content?.ai_short_drama?.episodes.find(ep => ep.key === item.position?.episode)
     ?.scenes.find(scene => scene.key === item.position?.scene)?.shots.find(shot => shot.key === item.position?.shot)
@@ -429,15 +454,20 @@ const firstFrame=computed(()=>{
     const frames=shotFrames(shot,shotFiles.value,pin)
     return frames.length===1 ? frames[0].file : undefined
   }
-  return props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.storyboard_file_id
+  return props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.storyboard_file_id ??
+    props.reader.content?.video?.storyboards.find(t=>t.key===item.position?.item)?.image_file_id
 })
 function creativeTake(item:WorkObject){
+  const board = props.reader.content?.video?.storyboards.find(t => t.key === item.position?.item)
+  if (board) return board.result_file_ids?.find(id => mediaKind(fileNameForMedia(id)) === 'video')
   const film=props.reader.content?.creative_video
   const shot=film?.shots.find(s=>s.key===item.position?.shot)
   if(!shot || !film)return
-  for(const key of [...shot.take_keys].reverse()){
+  const selected = film.takes.find(t => t.shot_key === shot.key && shot.take_keys.includes(t.key) && t.status === 'selected')
+  if (selected?.file_id && mediaKind(fileNameForMedia(selected.file_id)) === 'video') return selected.file_id
+  for(const key of shot.take_keys){
     const take=film.takes.find(t=>t.key===key && t.shot_key===shot.key)
-    if(take?.file_id && ['selected','candidate','approved'].includes(take.status) && mediaKind(fileName(take.file_id))==='video')return take.file_id
+    if(take?.file_id && ['selected','candidate','approved'].includes(take.status) && mediaKind(fileNameForMedia(take.file_id))==='video')return take.file_id
   }
 }
 const reviewedProject=computed(()=>category.value==='creative_video' && /^shot\/[^/]+$/.test(current.value.key) &&
@@ -510,7 +540,8 @@ function cover(item: WorkObject) {
     if (covers.value.has(item.key)) return covers.value.get(item.key)
     return defaultShotMedia(item, shotPreviewOptions(project.value, props.reader.content, item, data.value))
   }
-  return creativeTake(item) || item.files[0]
+  return creativeTake(item) || (item.formal && video.value
+    ? item.files.find(id => mediaKind(fileName(id)) === 'image') : item.files[0])
 }
 const shotCaption = computed(() => {
   const nav = navigation.value
@@ -527,12 +558,37 @@ const visibleMedia = computed(() =>
   !preview.value && (reviewConflict.value || reviewFile.value) ? reviewFile.value?.file_id :
   shownVersion.value ? shownVersion.value.file :
   shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
+  filmShot.value ? (available.value.includes(preview.value) ? preview.value : cover(current.value)) :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
   [preview.value, creativeTake(current.value) || '', shotReview.value?.current.file?.file_id || '', selected.value,
     read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
 )
+// The task may have returned an additional film before it was attached.
+// Keep a playable project take visible until the user chooses the other one.
+const extraFilm = ref<{run:string;artifact:string}>()
+const linkedRun = computed(() => linkedVideo(project.value,shotFor(current.value)))
+const attachedFilm = computed(() => shotOptions.value && defaultShotMedia(current.value, shotOptions.value))
+watch([project, linkedRun, attachedFilm, () => current.value.key, () => props.page], async (_, __, cleanup) => {
+  extraFilm.value = undefined
+  const run = linkedRun.value
+  if (props.page !== 'desk' || !run || !attachedFilm.value || mediaKind(fileName(attachedFilm.value)) !== 'video') return
+  const op = new AbortController()
+  cleanup(() => op.abort())
+  try {
+    const r = await appSDK.capabilities.call('artifact.read', {
+      mode: 'metadata', project_video_run_id: run, project_id: project.value.project_id,
+      project_revision_id: project.value.revision_id,
+    }, {signal: op.signal}) as Record<string, unknown>
+    if (op.signal.aborted || r?.status !== 'hit' || r.mime !== 'video/mp4' ||
+        typeof r.artifact_id !== 'string' || !/^vfa1_[0-9a-f-]{36}$/.test(r.artifact_id)) return
+    if (!available.value.some(id => 'vfa1_' + fileVersion(id) === r.artifact_id))
+      extraFilm.value = {run,artifact:r.artifact_id}
+  } catch { /* A pending or inaccessible task must never hide a playable take. */ }
+}, {immediate:true})
+const playingRun = computed(() => !checking.value && (preview.value === 'run' ? extraFilm.value?.run :
+  !preview.value ? runFor(current.value,visibleMedia.value) : undefined))
 const chosenFile = computed(() => {
   const chosen = fields.value.selected
   if (!chosen?.value || !chosen.file_version || !chosen.human) return
@@ -701,7 +757,7 @@ const playableFile = ref('')
 const playerChoice = computed(() => {
   const pos = current.value.position
   const shot = shotFor(current.value)
-  if (!shot || !pos?.episode || !pos.scene || !writer.value || checking.value || inSequence.value ||
+  if (playingRun.value || !shot || !pos?.episode || !pos.scene || !writer.value || checking.value || inSequence.value ||
       !visibleMedia.value || playableFile.value!==visibleMedia.value || !shot.result_file_ids.includes(visibleMedia.value) || !playback.value) return
   return {target:{kind:'shot' as const,episode:pos.episode,scene:pos.scene,key:shot.key},label:shot.title,original:shot.overview || ''}
 })
@@ -1545,6 +1601,19 @@ function exportText() {
             >
               {{ read('shortlist') === '入围' ? '取消入围' : '入围' }}
             </button>
+            <select v-if="shotOptions && (shotOptions.size || missingVersion || extraFilm)" v-model="preview" data-testid="preview-version" aria-label="预览版本">
+              <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
+              <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : '本镜预览' }}</option>
+              <option v-if="extraFilm && !checking" value="run">本镜回片 · 未归档</option>
+              <option v-for="[key, item] in shotOptions" :key="key" :value="key">{{ item.label }}</option>
+            </select>
+            <select v-else-if="filmShot && available.length > 1" v-model="preview" data-testid="preview-version" aria-label="本镜版本">
+              <option value="">本镜预览</option>
+              <option v-for="(id,i) in available" :key="id" :value="id">
+                {{ mediaKind(fileName(id)) === 'image' ? '分镜图' : '视频 ' + (i + (firstFrame ? 0 : 1)) }}
+              </option>
+            </select>
+            <small v-if="shooting && !preview && !playingRun && (!visibleMedia || mediaKind(fileName(visibleMedia))!=='video')">还没有拍摄视频</small>
             <select
               v-if="objects.length > 1"
               v-model="compare"
@@ -1557,9 +1626,9 @@ function exportText() {
               </option>
             </select>
           </div>
-          <p v-if="current.description && !navigation">{{ current.description }}</p>
+          <p v-if="current.description && !shooting">{{ current.description }}</p>
           <p v-if="otherTrack">点上方「{{ current.name }}」返回本曲，继续编辑选段或制作 MV。</p>
-          <div class="preview" :class="{ pair: showSecond || compareSelected, pictures: !!pictures, shooting: !!navigation }">
+          <div class="preview" :class="{ pair: showSecond || compareSelected, pictures: !!pictures, shooting }">
             <div>
               <h3 v-if="compareSelected" :title="fileLabel(visibleMedia!)">预览 · {{ fileLabel(visibleMedia!) }}</h3>
               <h3 v-else-if="(pictures || navigation) && second">{{ current.name }}</h3>
@@ -1577,9 +1646,9 @@ function exportText() {
                 @preview="preview = $event"
                 @denied="emit('denied')"
               />
-              <ShotRunVideo v-else-if="!preview && !checking && runFor(current,visibleMedia)" :project="project"
-                  :task="runFor(current,visibleMedia)!" :label="current.name">
-                <ProjectMedia v-if="visibleMedia" :reader="reader" :file-id="visibleMedia" kind="image" contain :label="current.name"/>
+              <ShotRunVideo v-else-if="playingRun" :project="project"
+                  :task="playingRun" :artifact="extraFilm?.artifact" :label="current.name">
+                <ProjectMedia v-if="visibleMedia && mediaKind(fileName(visibleMedia))==='image'" :reader="reader" :file-id="visibleMedia" kind="image" contain :label="current.name"/>
               </ShotRunVideo>
               <ShotPlayback
                 v-else-if="playback && visibleMedia"
@@ -1607,7 +1676,7 @@ function exportText() {
               <DramaEditPanel v-if="playerChoice && reviewHost && !dirty && !busy && !generating && !recovery && !conflict"
                 :key="JSON.stringify([project.revision_id,current.key,visibleMedia])" :reader="reader" player-only shot-detail
                 :choices="[playerChoice]" :review-host="reviewHost" :playing-take="visibleMedia" @saved="refresh"/>
-              <p v-if="shotCaption" class="shot-caption">{{ shotCaption }}</p>
+              <p v-if="shotCaption && !visibleMedia && !playingRun" class="shot-caption">{{ shotCaption }}</p>
               <MusicUsage v-if="listeningFile" :reader="reader" :file-id="listeningFile" />
               <p v-if="pictures && pictures.items.size && !visibleMedia">尚未指定展示版，请选择图片预览。</p>
               <div v-if="batch && slot(current.key)?.story && read('scenes') && !read('prompt')" class="copy">
@@ -1639,7 +1708,7 @@ function exportText() {
                   @input="input('lyrics', $event)"
                 />
               </label>
-              <p v-else-if="(!navigation || basis || (!visibleMedia && !shotCaption)) && (!otherTrack || basis) && (!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
+              <p v-else-if="(!shooting || (!visibleMedia && !playingRun && !shotCaption)) && (!otherTrack || basis) && (!pictures || (!visibleMedia && !pictures.items.size)) && (!checkDrama || !visibleMedia || basis)" class="copy">{{ basis || '输入创作要求后，这里会显示最新预览。' }}</p>
               <p v-if="appearances" data-testid="shot-appearances" class="copy"><strong>出场人物与服装</strong><br />{{ appearances }}</p>
             </div>
             <div v-if="second && showSecond">
@@ -1686,12 +1755,7 @@ function exportText() {
           </nav>
           <p v-if="missingVersion" role="alert">当前修订没有此版原件，请重新选择本镜版本。</p>
           <div v-if="(available.length || missingVersion) && !script && !otherTrack" class="row">
-            <select v-if="shotOptions" v-model="preview" data-testid="preview-version" aria-label="预览版本">
-              <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
-              <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : '本镜默认预览' }}</option>
-              <option v-for="[key, item] in shotOptions" :key="key" :value="key">{{ item.label }}</option>
-            </select>
-            <select v-else v-model="preview" data-testid="preview-version" aria-label="预览版本">
+            <select v-if="!shotOptions && !filmShot" v-model="preview" data-testid="preview-version" aria-label="预览版本">
               <option value="">
                 {{ chosenFile ? '已选用 · ' + fileLabel(chosenFile.file_id) : '预览项目原件' }}
               </option>
@@ -1745,7 +1809,7 @@ function exportText() {
         </div>
         <div class="box editor">
           <div class="row">
-            <h3>{{ skill ? '本次要求' : script ? '故事起点' : navigation ? '拍摄要求' : config.prompt }}</h3>
+            <h3>{{ skill ? '本次要求' : script ? '故事起点' : shooting ? '拍摄要求' : config.prompt }}</h3>
             <select :disabled="generating" v-model="skill" data-testid="choose-skill" aria-label="VF 技能">
               <option value="">VF 技能</option>
               <option v-for="[name] in config.skills" :key="name">{{ name }}</option>
@@ -1771,7 +1835,7 @@ function exportText() {
               :rows="script ? 14 : 6"
               :value="read(skill ? requestField : 'prompt')"
               @input="input(skill ? requestField : 'prompt', $event)"
-              :placeholder="skill ? '说明希望处理的范围和要求' : navigation ? (read('board') || current.description || placeholder) : placeholder"
+              :placeholder="skill ? '说明希望处理的范围和要求' : shooting ? (read('board') || current.description || placeholder) : placeholder"
             />
             <div v-if="skill" class="help">
               {{ config.skills.find((x) => x[0] === skill)?.[1] }} · {{ current.name
@@ -1848,17 +1912,6 @@ function exportText() {
                   :disabled="unresolved || conflict"
                   @change="upload"
               /></label>
-              <label v-if="category === 'creative_video' && writer" class="btn"
-                >导入原片
-                <input
-                  type="file"
-                  hidden
-                  accept="video/mp4"
-                  data-testid="import-original"
-                  :disabled="dirty"
-                  @change="upload($event, false, true)"
-                />
-              </label>
               <details :open="script || category === 'music'">
                 <summary>
                   {{
@@ -1871,6 +1924,17 @@ function exportText() {
                           : '词曲与编配'
                   }}
                 </summary>
+              <label v-if="category === 'creative_video' && writer" class="btn"
+                >导入原片
+                <input
+                  type="file"
+                  hidden
+                  accept="video/mp4"
+                  data-testid="import-original"
+                  :disabled="dirty"
+                  @change="upload($event, false, true)"
+                />
+              </label>
                 <label v-if="script && (batch || read('outline').trim())"
                   >固定条件与可变方向
                   <textarea

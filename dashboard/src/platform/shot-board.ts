@@ -3,7 +3,7 @@ import type {WorkField} from './workbench.ts'
 import {shotDisplayFiles} from './drama-presentation.ts'
 
 // Construct the gallery from one shot, never from the scene's thumbnail list.
-export function boardImages(shot:DramaShot,files:Map<string,ProjectFile>,row:Record<string,WorkField>={}) {
+export function boardImages(shot:Pick<DramaShot,'image_file_id'|'versions'>,files:Map<string,ProjectFile>,row:Record<string,WorkField>={}) {
   const images=new Map<string,string>()
   function add(id?:string|null,version?:string) {
     const file=id && files.get(id)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FilmBoardDetail from '../creative/FilmBoardDetail.vue'
 import ObjectTextEdit from "../ObjectTextEdit.vue"
 import UnassignedSources from "../UnassignedSources.vue"
 import MaterialSource from "../MaterialSource.vue"
@@ -13,6 +14,7 @@ import CreativeCraftConsultation from '../creative/CreativeCraftConsultation.vue
 import { useRouter } from 'vue-router'
 
 const props = defineProps<{ reader: ProjectReader; tab: string }>()
+const emit=defineEmits<{updated:[reader:ProjectReader]}>()
 const route = useRoute(), router = useRouter()
 const editing = ref<'cast' | 'remove-cast'>()
 const reloadProject = inject<(() => void) | undefined>('reloadProject', undefined)
@@ -65,7 +67,12 @@ function castLink(cast: Cast) {
     </template>
     <template v-else-if="item">
       <p v-if="!board" class="empty">当前项目修订中没有这项故事板。</p>
-      <article v-else class="short-video-detail">
+      <template v-else>
+      <FilmBoardDetail v-if="tab==='storyboards'" :reader="reader" :shot="board.key" :title="board.title"
+        :description="board.prompt || board.overview" :adopted="board.image_file_id"
+        @updated="emit('updated',$event)" @saved="reloadProject?.()"/>
+      <details :open="tab!=='storyboards'"><summary>镜头资料与视频</summary>
+      <article class="short-video-detail">
         <section class="panel">
           <h2>概述</h2><ObjectTextEdit :reader="reader" :target="{kind:'board',key:board.key,title:board.title+' · 分镜说明',before:board.overview||''}"/><p class="overview">{{ value(board.overview) }}</p>
           <dl class="fields"><dt>时长</dt><dd>{{ duration(board.duration_seconds) }}</dd><template v-for="(field, i) in board.fields" :key="i"><dt>{{ field.label }}</dt><dd>{{ value(field.value) }}</dd></template></dl>
@@ -85,6 +92,8 @@ function castLink(cast: Cast) {
         <section v-if="board.file_ids.length" class="panel"><h2>相关文件</h2><ProjectAttachment v-for="id in board.file_ids" :key="`${board.key}:${id}`" :reader="reader" :file-id="id" /></section>
         <section class="panel"><CreativeCraftConsultation :key="board.key" :reader="reader" :shot-key="board.key" /></section>
       </article>
+      </details>
+      </template>
     </template>
     <template v-else-if="tab === 'cast'">
       <header class="section-heading"><h2>角色创作</h2>
@@ -134,7 +143,7 @@ function castLink(cast: Cast) {
           <li v-for="(entry, index) in video.storyboards" :key="entry.key">
             <RouterLink class="short-video-board" :to="boardLink(entry.key)">
               <ProjectMedia v-if="tab==='quality' && entry.result_file_ids.length" :reader="reader" :file-id="entry.result_file_ids[0]" kind="video" :label="entry.title"/>
-              <ProjectMedia v-else :reader="reader" :file-id="entry.image_file_id" kind="image" :label="entry.title" thumbnail :edge="640" />
+              <ProjectMedia v-else :reader="reader" :file-id="entry.image_file_id" inert contain kind="image" :label="entry.title" thumbnail :edge="640" />
               <div class="short-video-board-caption"><small>{{ String(index + 1).padStart(2, '0') }}</small><h3>{{ entry.title }}</h3><small v-if="tab==='storyboards'">{{ duration(entry.duration_seconds) }}</small><small v-else>{{entry.result_file_ids.length?entry.result_file_ids.length+' 条素材':'待拍摄'}}</small></div>
             </RouterLink>
           </li>

@@ -1290,3 +1290,39 @@ test('first frame can submit on the confirmed save click, but never if the promp
     }finally{view.unmount()}
   }
 })
+
+test('an unattached result remains accessible alongside the archived film only on its own shot', async t => {
+  const prior = globalThis.window
+  globalThis.window = { localStorage: { getItem: () => null } }
+  t.after(() => { globalThis.window = prior })
+  const run = { service_id: 'video', run_id: 'video_task_' + 'a'.repeat(32) }
+  const file = { file_id: id(3), path: 'clip.mp4', content_ref: { store_id:id(4), artifact_id:id(5), version_id:id(6) } }
+  const project = {
+    project_id: id(1), revision_id: id(2), head_revision_id: id(2),
+    manifest: { category: 'ai_short_drama', name:'试片', files:[file], run_refs:[run], domain_documents:[{document_type:'project-content'}] },
+  }
+  const shot = { key:'SH1', title:'江边', versions:[], selected_versions:[], reference_file_ids:[], result_file_ids:[file.file_id], selected_result_file_id:file.file_id, run_ref:run }
+  const episodes = [{key:'e',title:'上集',scenes:[{key:'s',title:'渡口',shots:[shot,{key:'SH2',title:'山顶',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[]}]}]}]
+  const reader = { projectID: id(1), project, content: { ai_short_drama: { episodes,globals:[],deliverables:[],usages:[],continuity:[] } },
+    media: async ()=>'blob:film', dispose(){} }
+  const requests = []
+  let artifact = 'vfa1_'+id(7)
+  const ui = renderer({capability: async (name,input)=>{
+    requests.push([name,input])
+    return {status:'hit',mime:'video/mp4',artifact_id:artifact,size:3,sha256:'a'.repeat(64)}
+  }})
+  const view = await ui.mount('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
+  t.after(()=>view.unmount())
+  assert.match(view.html(), /本镜回片 · 未归档/)
+  assert.deepEqual(requests,[['artifact.read',{mode:'metadata',project_video_run_id:run.run_id,project_id:id(1),project_revision_id:id(2)}]])
+  await view.fill('preview-version','run')
+  assert.match(view.html(), /▶ 播放视频/)
+  assert.equal(requests.length,1)
+  await view.click('shot-next')
+  assert.doesNotMatch(view.html(),/本镜回片|▶ 播放视频/)
+  artifact = 'vfa1_'+file.content_ref.version_id
+  await view.click('shot-previous')
+  assert.equal(requests.length,2)
+  assert.doesNotMatch(view.html(), /本镜回片 · 未归档/)
+  assert.equal(shot.selected_result_file_id,file.file_id)
+})

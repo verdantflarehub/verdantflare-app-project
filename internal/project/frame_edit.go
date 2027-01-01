@@ -10,11 +10,62 @@ import (
 // Keep the image edit off the shot's video workbench. A receipt can arrive
 // after the user changes the shot, but it must not replace the current image.
 func frameObject(object string) bool {
-	return strings.HasPrefix(object, "frame/") && strings.Count(object, "/") == 3
+	return strings.HasPrefix(object, "frame/") && (strings.Count(object, "/") == 3 || strings.Count(object, "/") == 1)
+}
+
+// Single-film keys are scoped by project. A drama always needs episode and
+// scene coordinates, even when the same shot number appears only once.
+func imageScope(category, object string) bool {
+	if !workObject.MatchString(object) {
+		return false
+	}
+	if category == "ai_short_drama" {
+		return lookObject(object) || frameObject(object) && strings.Count(object, "/") == 3
+	}
+	return (category == "creative_video" || category == "video") && frameObject(object) && strings.Count(object, "/") == 1
+}
+func frameTarget(category string, d contentObject, object string) (contentObject, string) {
+	if !imageScope(category, object) || !frameObject(object) {
+		return nil, ""
+	}
+	switch category {
+	case "creative_video":
+		return uniqueDramaObject(d["shots"], strings.TrimPrefix(object, "frame/")), "storyboard_file_id"
+	case "video":
+		return uniqueDramaObject(d["storyboards"], strings.TrimPrefix(object, "frame/")), "image_file_id"
+	}
+	return frameShot(d, object), "image_file_id"
+}
+
+func (s *Service) readFrameRevision(ctx context.Context, p Principal, m Manifest, revisionID string) (contentObject, error) {
+	if m.Category == "ai_short_drama" {
+		return s.readDramaRevision(ctx, p, m, revisionID)
+	}
+	if m.Category != "creative_video" && m.Category != "video" {
+		return nil, ErrForbidden
+	}
+	doc, err := s.readTypedDocument(ctx, p, OpenResult{Result: Result{ProjectID: m.ProjectID, RevisionID: revisionID, Manifest: m}}, m.Category)
+	if err != nil {
+		return nil, err
+	}
+	return objectOf(doc.Root[m.Category]), nil
+}
+
+// A film shot only supplies a single board. Do not interpret arbitrary
+// legacy fields or material references as additional candidate images.
+func frameInput(category string, shot contentObject) contentObject {
+	if shot == nil || category == "ai_short_drama" {
+		return shot
+	}
+	field := "image_file_id"
+	if category == "creative_video" {
+		field = "storyboard_file_id"
+	}
+	return contentObject{"image_file_id": shot[field]}
 }
 
 func frameShot(d contentObject, object string) contentObject {
-	if !frameObject(object) {
+	if !frameObject(object) || strings.Count(object, "/") != 3 {
 		return nil
 	}
 	k := strings.Split(object, "/")
@@ -84,7 +135,7 @@ func (f *workField) rememberFrame(previous workValue) {
 func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r CommitRequest) (preparePlan, error) {
 	ops := *r.Changes.Workbench
 	object := ops[0].Object
-	if m.Category != "ai_short_drama" || !dramaImage(object) {
+	if !imageScope(m.Category, object) {
 		return preparePlan{}, ErrForbidden
 	}
 	if len(ops) == 1 && ops[0].Field == "generation" && ops[0].Action == "edit" {
@@ -137,11 +188,11 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 	if !ok || !doc.Valid() || doc.VersionID != row["source"].Value || strings.TrimSpace(row["prompt"].Value) == "" {
 		return preparePlan{}, ErrConflict
 	}
-	d, err := s.readDramaRevision(ctx, p, m, r.ExpectedRevisionID)
+	d, err := s.readFrameRevision(ctx, p, m, r.ExpectedRevisionID)
 	if err != nil {
 		return preparePlan{}, err
 	}
-	shot := frameShot(d, object)
+	shot, _ := frameTarget(m.Category, d, object)
 	if lookObject(object) {
 		owner := lookOwner(d, object)
 		state, version := row["look_state"].Value, row["look_version"].Value
@@ -152,7 +203,7 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 		if e != nil || !fields["look_state"] || !fields["look_version"] || original != row["reference"].Value || original == "" && (row["guide"].Value != "" || row["region"].Value != "") {
 			return preparePlan{}, ErrConflict
 		}
-	} else if !frameBase(m, shot, row, row["reference"]) {
+	} else if !frameBase(m, frameInput(m.Category, shot), row, row["reference"]) {
 		return preparePlan{}, ErrConflict
 	}
 	if region := row["region"].Value; region != "" {
@@ -211,13 +262,24 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 	if err := writable(ctx, s.db, p, r.Project); err != nil {
 		return Result{}, err
 	}
-	doc, err := s.publicationDocument(ctx, p, r.Project, r.Expected)
+	opened, err := s.Open(ctx, p, r.Project, r.Expected)
+	if err != nil {
+		return Result{}, err
+	}
+	category := opened.Manifest.Category
+	if category != "ai_short_drama" && opened.ProductionPhase != "" {
+		return Result{}, ErrConflict
+	}
+	if opened.ProjectID != r.Project || opened.Manifest.ProjectID != r.Project || opened.RevisionID != r.Expected || !imageScope(category, op.Object) {
+		return Result{}, ErrInvalid
+	}
+	doc, err := s.readTypedDocument(ctx, p, opened, category)
 	if err != nil {
 		return Result{}, err
 	}
 	m := doc.Opened.Manifest
-	shot := frameShot(objectOf(doc.Root["ai_short_drama"]), op.Object)
-	if shot == nil || shot["image_file_id"] == op.File || !editableFrame(shot) {
+	shot, imageKey := frameTarget(category, objectOf(doc.Root[category]), op.Object)
+	if shot == nil || shot[imageKey] == op.File || !editableFrame(shot) {
 		return Result{}, ErrConflict
 	}
 	w, err := readWorkbench(m)
@@ -255,14 +317,24 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 			return Result{}, err
 		}
 		k := strings.Split(op.Object, "/")
-		scope := CrewAssignment{EpisodeKey: k[1], SceneKey: k[2], TargetKey: k[3]}
-		if !matches || !crewWorkCurrent(scope, previous, m, false) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || !frameBase(m, shot, row, row["reference"]) ||
+		scope := CrewAssignment{TargetKey: k[len(k)-1]}
+		if len(k) == 4 {
+			scope.EpisodeKey, scope.SceneKey = k[1], k[2]
+		}
+		if !matches || !crewWorkCurrent(scope, previous, m, false) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || !frameBase(m, frameInput(m.Category, shot), row, row["reference"]) ||
 			row["candidate"].Value != op.File || !previewSelectable(m, w, key, row["candidate"]) {
 			return Result{}, ErrConflict
 		}
 	}
-	previous, _ := pinnedValue(m, "reference", str(shot["image_file_id"]))
-	shot["image_file_id"] = op.File
+	if category != "ai_short_drama" {
+		// A project reference is not a selectable storyboard. Explicit uploads,
+		// pinned history and receipt-verified candidates can belong to this shot.
+		if !frameBase(m, frameInput(category, shot), row, workField{workValue: workValue{Value: op.File, FileVersion: op.Version}}) {
+			return Result{}, ErrConflict
+		}
+	}
+	previous, _ := pinnedValue(m, "reference", str(shot[imageKey]))
+	shot[imageKey] = op.File
 	expanded, err := doc.commit(r.Commit)
 	if err != nil {
 		return Result{}, err
@@ -355,6 +427,66 @@ func protectFrameEdits(before, after contentObject, old Manifest) error {
 			return ErrForbidden
 		}
 		if current != file && file != "" && file == row["candidate"].Value {
+			return ErrForbidden
+		}
+	}
+	return nil
+}
+
+// Reject machine replacement of a human choice, including removal of its
+// shot. An image receipt alone never authorizes a director to adopt it.
+func protectFilmFrames(old, next Manifest, data []byte) error {
+	if old.Category != "creative_video" && old.Category != "video" || len(old.Extensions[workbenchKey]) == 0 {
+		return nil
+	}
+	w, err := readWorkbench(old)
+	if err != nil {
+		return err
+	}
+	var root contentObject
+	var body contentObject
+	generated := map[string]bool{}
+	for object, row := range w {
+		if !imageScope(old.Category, object) {
+			continue
+		}
+		if body == nil {
+			if json.Unmarshal(data, &root) != nil {
+				return ErrConflict
+			}
+			body = objectOf(root[old.Category])
+			if body == nil {
+				return ErrConflict
+			}
+		}
+		for v := range row["generation"].CandidateInputs {
+			generated[v] = true
+		}
+		if choice := row["adopted"]; choice.Human {
+			shot, field := frameTarget(old.Category, body, object)
+			if shot == nil || choice.Value != str(shot[field]) {
+				return ErrForbidden
+			}
+		}
+	}
+	if body == nil {
+		return nil
+	}
+	files := map[string]File{}
+	for _, f := range next.Files {
+		files[f.ID] = f
+	}
+	list, field := "shots", "storyboard_file_id"
+	if old.Category == "video" {
+		list, field = "storyboards", "image_file_id"
+	}
+	for _, raw := range listOf(body[list]) {
+		shot := objectOf(raw)
+		file := files[str(shot[field])]
+		choice := w["frame/"+str(shot["key"])]["adopted"]
+		if strings.HasPrefix(file.Path, "workbench/mask/") ||
+			(choice.Human && (choice.Value != file.ID || choice.FileVersion != file.Content.VersionID)) ||
+			(generated[file.Content.VersionID] && !choice.Human) {
 			return ErrForbidden
 		}
 	}

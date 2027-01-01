@@ -23,7 +23,9 @@ const range=props.range, frame=props.frame
 const requirement=ref(props.draft ?? range?.requirement ?? ''), file=ref('')
 watch(requirement,value=>{if(range?.object)emit('draft',range.object,value)})
 const look=props.look
-const key=look?.default ? ['look',look.material,look.state].join('/') : frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') : frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
+const key=look?.default ? ['look',look.material,look.state].join('/') : frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') :
+  frame && frame.shot && !frame.episode && !frame.scene ? 'frame/'+frame.shot :
+  frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
 const row=computed(()=>board.value[key] || {})
 const files=computed(()=>project.value.manifest.files)
 const original=computed(()=>files.value.find(f=>f.file_id===frame?.original))

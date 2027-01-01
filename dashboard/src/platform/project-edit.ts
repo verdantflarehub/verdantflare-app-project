@@ -7,7 +7,7 @@ import type { AppSDK, Context, Json } from './types.ts'
 import { commitID, type RecoveryStorage } from './asset-import.ts'
 import { parseProjectContent, type ProjectOpen } from './project-content.ts'
 
-import { workbench, orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workbench.ts'
+import { filmFrameKey, workbench, orderWorkbench, verifyWorkbench, type WorkbenchChange } from './workbench.ts'
 
 export const exportAspects = { original:'原画幅', landscape:'横版 16:9', portrait:'竖版 9:16', square:'方形 1:1' } as const
 export type ExportAspect = keyof typeof exportAspects
@@ -48,7 +48,7 @@ export function orderedEdit(request: EditRequest): EditRequest {
   if ('set_shot_frame' in c) {
     const op=c.set_shot_frame
     if (!op || Object.keys(c).length!==1 || Object.keys(op).sort().join(',')!=='file_id,object,version_id' ||
-        typeof op.object!=='string' || !/^frame(\/[a-zA-Z0-9_-]{1,64}){3}$/.test(op.object) || !validID(op.file_id) || !validID(op.version_id))
+        typeof op.object!=='string' || !filmFrameKey.test(op.object) && !/^frame(\/[a-zA-Z0-9_-]{1,64}){3}$/.test(op.object) || !validID(op.file_id) || !validID(op.version_id))
       return fail('请核对分镜和所选图片。')
     changes.set_shot_frame={object:op.object,file_id:op.file_id,version_id:op.version_id}
   }
@@ -166,13 +166,17 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
   if (edit || source || look || splice || frame) {
     const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
     if (!doc || project.parent_revision_id !== request.expected_revision_id) fail('保存回读的修订与原稿不匹配。')
-    const body = parseProjectContent((await document(doc!.file_id)).text, project).ai_short_drama
-    if (!body)fail('保存回读的对象或正文不匹配。')
+    const content = parseProjectContent((await document(doc!.file_id)).text, project)
+    const body = content.ai_short_drama
+    if (!body && !frame)fail('保存回读的对象或正文不匹配。')
     if(frame) {
       const [,episode,scene,shot]=frame.object.split('/')
-      const actual=body!.episodes.find(e=>e.key===episode)?.scenes.find(s=>s.key===scene)?.shots.find(s=>s.key===shot)
+      const actual=filmFrameKey.test(frame.object)
+        ? content.creative_video?.shots.find(s=>s.key===episode)?.storyboard_file_id ??
+          content.video?.storyboards.find(s=>s.key===episode)?.image_file_id
+        : body?.episodes.find(e=>e.key===episode)?.scenes.find(s=>s.key===scene)?.shots.find(s=>s.key===shot)?.image_file_id
       const choice=workbench(project)[frame.object]?.adopted
-      if(actual?.image_file_id!==frame.file_id || !choice?.human || choice.version!==request.commit_id ||
+      if(actual!==frame.file_id || !choice?.human || choice.version!==request.commit_id ||
          choice.value!==frame.file_id || choice.file_version!==frame.version_id ||
          !project.manifest.files.some(f=>f.file_id===frame.file_id && f.content_ref.version_id===frame.version_id))
         return fail('回读的分镜与选用图片不一致。')

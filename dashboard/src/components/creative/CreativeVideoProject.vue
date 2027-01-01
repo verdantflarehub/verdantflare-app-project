@@ -4,6 +4,7 @@ import UnassignedSources from "../UnassignedSources.vue"
 import MaterialSource from "../MaterialSource.vue"
 import { computed, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
+import FilmBoardDetail from './FilmBoardDetail.vue'
 import ShotOrder from '../ShotOrder.vue'
 import { workbench } from '../../platform/workbench'
 import { shootingList, takeTitles } from '../../platform/shot-order'
@@ -33,6 +34,11 @@ const arranging = ref<{sequence:string;shot:string}>()
 const replay = ref(false)
 const selectedEdit = computed(() => selection('edit', work.value.edits))
 const shots = computed(()=>shootingList(work.value))
+const sections = computed(() => {
+  const grouped = new Set(work.value.sequences.flatMap(s => s.shot_keys))
+  const rest = shots.value.filter(s => !grouped.has(s.key)).map(s => s.key)
+  return rest.length ? [...work.value.sequences, {key:'',label:'其他分镜',shot_keys:rest}] : work.value.sequences
+})
 const titles = computed(() => takeTitles(work.value))
 const notes = computed(()=>workbench(props.reader.project!))
 const selectedShot = computed(() => selection('shot', shots.value))
@@ -52,7 +58,7 @@ function editTitle(key?:string|null){
   return i<0?'待选剪辑':'方案 '+(i+1)
 }
 const label = (value: string | null | undefined) => value || '未填写'
-const emit = defineEmits<{ saved: [revision: string] }>()
+const emit = defineEmits<{ saved: [revision: string]; updated: [reader: ProjectReader] }>()
 </script>
 
 <template>
@@ -76,21 +82,30 @@ const emit = defineEmits<{ saved: [revision: string] }>()
       <div class="columns"><section><h2>作品任务书</h2><ObjectTextEdit :reader="reader" :target="{kind:'brief',key:work.brief.key,title:'任务书 · '+labels.goal,before:work.brief.goal}"/><dl class="facts"><dt>目标</dt><dd>{{ work.brief.goal }}</dd><dt>委托方</dt><dd>{{ label(work.brief.client) }}</dd><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>{{labels.action}}</dt><dd>{{ label(work.brief.action) }}</dd></dl><ProjectMedia v-if="work.brief.file_id" :reader="reader" :file-id="work.brief.file_id" kind="file" label="完整任务书" /></section></div>
     </template>
 
+    <template v-else-if="(tab === 'story' || tab === 'storyboards') && route.query.shot !== undefined">
+      <FilmBoardDetail v-if="selectedShot" :reader="reader" :shot="selectedShot.key"
+        :title="row?.title?.value || '第 '+(shots.indexOf(selectedShot)+1)+' 镜'" :description="row?.board?.value"
+        :adopted="selectedShot.storyboard_file_id" @updated="emit('updated',$event)" @saved="emit('saved',revision)"/>
+      <div v-else class="empty">分镜已变化。<RouterLink replace :to="link({shot:undefined})">返回分镜</RouterLink></div>
+    </template>
     <template v-else-if="tab === 'story' || tab === 'storyboards'">
       <details v-if="writable"><summary>编辑创意与分镜</summary><CreativePlanningEditor :reader="reader" view="story" @saved="emit('saved', $event)" /></details>
-      <section><h2>创意方案</h2><p v-if="!work.concepts.length" class="empty">尚未登记创意方案。</p><div v-for="(concept,i) in work.concepts" :key="concept.key" class="line"><span>方案 {{ i+1 }} · {{ stateLabel(concept.status) }}</span><ProjectMedia v-if="concept.file_id" :reader="reader" :file-id="concept.file_id" kind="file" label="查看方案" /></div></section>
+      <section v-if="work.concepts.length"><h2>创意方案</h2><div v-for="(concept,i) in work.concepts" :key="concept.key" class="line"><span>方案 {{ i+1 }} · {{ stateLabel(concept.status) }}</span><ProjectMedia v-if="concept.file_id" :reader="reader" :file-id="concept.file_id" kind="file" label="查看方案" /></div></section>
       <ShotOrder v-if="arranging" auto-open :reader="reader" :group="{sequence:arranging.sequence}" :shot="arranging.shot" @close="arranging=undefined" @saved="emit('saved',$event)"/>
-      <section><h2>分镜顺序</h2><p v-if="!work.sequences.length" class="empty">尚未登记分镜。</p><div v-for="(sequence,i) in work.sequences" :key="sequence.key">
+      <section><h2>分镜顺序</h2><p v-if="!shots.length" class="empty">尚未登记分镜。</p><div v-for="(sequence,i) in sections" :key="sequence.key">
         <div class="line"><strong>{{ sequence.label || '段落 '+(i+1) }}</strong><span>{{ sequence.shot_keys.length }} 镜</span></div>
         <div class="film-board">
           <article v-for="(key,j) in sequence.shot_keys" :key="key">
-            <ProjectMedia v-if="byKey.get(key)?.storyboard_file_id" :reader="reader" :file-id="byKey.get(key)!.storyboard_file_id" kind="image" label="分镜" thumbnail/>
+            <RouterLink class="open-board" :to="link({shot:key})" :aria-label="'查看分镜 '+(j+1)">
+              <ProjectMedia v-if="byKey.get(key)?.storyboard_file_id" inert :reader="reader" :file-id="byKey.get(key)!.storyboard_file_id" kind="image" label="分镜" thumbnail contain :edge="640"/>
+              <span v-else>查看分镜 · 画第一张图</span>
+            </RouterLink>
             <b>第 {{ j+1 }} 镜 · {{ byKey.get(key)?.planned_frames }} 帧{{ notes['shot/'+key]?.first?.value==='1'?' · 首拍':'' }}</b>
             <span>{{ notes['shot/'+key]?.board?.value || notes['shot/'+key]?.title?.value || key }}</span>
             <small v-if="notes['shot/'+key]?.priority?.value">关键镜 · {{ notes['shot/'+key].priority.value }}</small>
             <div class="line">
-              <button v-if="writable" type="button" class="btn" @click="arranging={sequence:sequence.key,shot:key}">排镜</button>
-              <RouterLink :to="link({tab:'shots',shot:key})">进入拍摄</RouterLink>
+              <button v-if="writable && sequence.key" type="button" class="btn" @click="arranging={sequence:sequence.key,shot:key}">排镜</button>
+              <RouterLink :to="link({tab:'desk',shot:undefined,target:'shot/'+key})">进入拍摄</RouterLink>
             </div>
           </article>
         </div>
@@ -119,6 +134,9 @@ const emit = defineEmits<{ saved: [revision: string] }>()
 <style scoped>
 .film-board {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .film-board article {padding:14px;border:1px solid var(--line);border-radius:14px;display:grid;gap:10px;align-content:start;min-width:0}
+.open-board {display:grid;place-items:center;background:var(--subtle);min-height:130px;aspect-ratio:16/10;width:100%;border-radius:10px;overflow:hidden}
+.open-board :deep(.project-media),.open-board :deep(.image-open),.open-board :deep(img) {width:100%;height:100%;max-height:100%;min-height:0;object-fit:contain;pointer-events:none}
+.open-board :deep(.image-open){grid-template:minmax(0,1fr)/minmax(0,1fr)}
 .film-board small {color:var(--muted)}
 @media(max-width:1050px){.film-board {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:660px){.film-board {grid-template-columns:1fr}}

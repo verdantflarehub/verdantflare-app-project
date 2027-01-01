@@ -4,7 +4,7 @@ import { useHost } from '../../platform/host'
 import { controlledContentPath, verifiedMediaBlob } from '../../platform/project-reader'
 import type { ProjectOpen } from '../../platform/project-content'
 
-const props = defineProps<{ project: ProjectOpen; task: string; label: string; compact?: boolean }>()
+const props = defineProps<{ project: ProjectOpen; task: string; artifact?:string; label: string; compact?: boolean }>()
 const { appSDK } = useHost()
 const player = ref<HTMLVideoElement>()
 const src = ref(''), error = ref(''), busy = ref(false)
@@ -17,7 +17,7 @@ function reset() {
   src.value = error.value = ''
   busy.value = false
 }
-watch([() => props.project, () => props.task], (_, __, cleanup) => cleanup(reset), { immediate: true, flush: 'sync' })
+watch([() => props.project, () => props.task, () => props.artifact], (_, __, cleanup) => cleanup(reset), { immediate: true, flush: 'sync' })
 
 // The session handle is for a complete download. Browsers send Range requests
 // for a direct <video src>, so verify the bytes first, only on explicit play.
@@ -32,7 +32,7 @@ async function play() {
       project_revision_id: props.project.revision_id
     }, { signal }) as Record<string, unknown>
     if (signal.aborted) return
-    if (r?.status !== 'hit' || r.mime !== 'video/mp4' || typeof r.content_path !== 'string' ||
+    if (r?.status !== 'hit' || (props.artifact && r.artifact_id !== props.artifact) || r.mime !== 'video/mp4' || typeof r.content_path !== 'string' ||
         !r.content_path.startsWith('/studio/dashboards/') || typeof r.artifact_id !== 'string' ||
         !/^vfa1_[0-9a-f-]{36}$/.test(r.artifact_id) || typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256) ||
         typeof r.size !== 'number' || !Number.isSafeInteger(r.size) || r.size <= 0) throw Error()

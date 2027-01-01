@@ -8,7 +8,7 @@ import { renderer } from './vue-render.ts'
 
 const id = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`
 export function videoReader(empty = false) {
-  return { projectID: id(1), project: { project_id: id(1), revision_id: id(2), can_write: true, manifest: { name: '短视频页面测试' } }, content: { overview: '人物舞蹈与换装', video: {
+  return { projectID: id(1), project: { project_id: id(1), revision_id: id(2), can_write: true, manifest: { name: '短视频页面测试',category:'video',files:[],domain_documents:[] } }, content: { overview: '人物舞蹈与换装', video: {
     output_file_id: null, duration_seconds: 15, aspect: '9:16',
     storyboards: empty ? [] : [{ key: 'a', title: '第一段', overview: '动作说明', duration_seconds: 5, fields: [], reference_file_ids: [], result_file_ids: [], file_ids: [], prompt: '保持人物一致', image_file_id: null }],
     cast: empty ? [] : [{ key: 'hero', name: '主角甲', role: 'lead', project_id: id(3), revision_id: id(4), portrait_file_id: null }, { key: 'partner', name: '配角乙', role: 'support', project_id: null, revision_id: null, portrait_file_id: null }],
@@ -31,6 +31,9 @@ test('video overview and standalone detail render the approved hierarchy with ho
   assert.match(overview, /item=a/)
   assert.match(overview, /01/); assert.match(overview, /5 秒/); assert.match(await render.render('components/video/ShortVideoProject.vue',{reader,tab:'delivery'}), /未添加视频/)
   const detail = await render.render('components/video/ShortVideoProject.vue', { reader, tab: 'storyboards' }, '/projects?item=a')
+  assert.match(detail,/film-board-detail/)
+  assert.match(detail,/返回分镜/)
+  assert.match(detail,/target=board(?:%2F|\/)a/)
   assert(detail.indexOf('概述') < detail.indexOf('参考图'))
   assert(detail.indexOf('参考图') < detail.indexOf('提示词'))
   assert(detail.indexOf('提示词') < detail.indexOf('结果视频'))

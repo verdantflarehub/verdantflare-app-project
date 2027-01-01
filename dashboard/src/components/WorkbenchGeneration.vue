@@ -4,7 +4,7 @@ import { useHost } from '../platform/host'
 import { commitID } from '../platform/asset-import'
 import type { Json } from '../platform/types'
 import type { ProjectOpen } from '../platform/project-content'
-import { creationAccessHint, previewInputsFor, samePreviewBatch, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
+import { filmFrameKey, creationAccessHint, previewInputsFor, samePreviewBatch, generationPrompt, type WorkField, type WorkbenchChange } from '../platform/workbench'
 
 type Model = {
   promptLimit?: number
@@ -58,7 +58,9 @@ const models = ref<Model[]>([]),
 const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
 const musicBounds = ref<{ min: number; max: number }>()
-const frame = computed(()=>props.medium==='image' && props.project.manifest.category==='ai_short_drama' && /^(frame|look)\//.test(props.object))
+const frame = computed(()=>props.medium==='image' && (props.project.manifest.category==='ai_short_drama'
+  ? /^(frame|look)\//.test(props.object)
+  : ['video','creative_video'].includes(props.project.manifest.category) && filmFrameKey.test(props.object)))
 const selecting = computed(()=>frame.value && !!props.selecting)
 watch(()=>models.value.some(m=>m.inpaint && !m.personalBlockers.length),available=>emit('inpaint',available))
 const imageCount = computed(() => frame.value && props.fields.guide?.value ? 2 : 1)

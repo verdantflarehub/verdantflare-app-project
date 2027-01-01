@@ -439,7 +439,7 @@ test('cut picker numbers shots in shooting order and counts unselected takes', a
 function planningHarness(t: import('node:test').TestContext) {
   const storage = new Map<string, string>()
   const doc = Object.getOwnPropertyDescriptor(globalThis, 'document')
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null, addEventListener() {}, removeEventListener() {} } })
   t.after(() => doc ? Object.defineProperty(globalThis, 'document', doc) : Reflect.deleteProperty(globalThis, 'document'))
   const old = Object.getOwnPropertyDescriptor(globalThis, 'window')
   Object.defineProperty(globalThis, 'window', {
@@ -629,3 +629,39 @@ for (const local of [false, true]) {
     assert.deepEqual(opened, [[project, id(31)], [project, id(31)]])
   })
 }
+
+test('creative boards open just the requested shot, redraw, return and hand off to its shooting desk', async t => {
+  const { ui } = planningHarness(t)
+  const reader = reorderedFilm()
+  const manifest = reader.project.manifest
+  const work = manifest.extensions['studio.workbench']
+  for (const n of [41,42,43]) manifest.files.push({...media(n),path:'board/'+n+'.png'})
+  reader.content.creative_video.shots[0].storyboard_file_id=id(41)
+  reader.content.creative_video.shots[1].storyboard_file_id=id(42)
+  work['frame/b']={upload:{value:id(43),version:id(51),human:true,file_version:id(53)}}
+  work['shot/b']={board:{value:'蓝色手提箱',version:id(60),human:true}}
+  const page=await ui.mount(filmPage,{reader,tab:'storyboards'})
+  try {
+    assert.match(page.html(),/shot=b/)
+    assert.doesNotMatch(page.html(),/frame-prompt/)
+    await page.navigate('/projects?tab=storyboards&shot=b')
+    assert.match(page.html(),/film-board-detail/)
+    assert.match(page.html(),/target=shot(?:%2F|\/)b/)
+    assert.match(page.html(),/film-candidate-1/)
+    assert.doesNotMatch(page.html(),/film-candidate-2/)
+    assert.equal(page.inputValue('frame-prompt'),'蓝色手提箱')
+    await page.fill('frame-prompt','保持人物动作')
+    await page.click('film-candidate-1')
+    assert.match(page.html(),/用这张分镜图/)
+    await page.click('film-redraw')
+    assert.match(page.html(),/画面描述/)
+    await page.click('film-candidate-0')
+    await page.navigate('/projects?tab=storyboards&shot=a')
+    assert.doesNotMatch(page.html(),/film-candidate-|蓝色手提箱/)
+    await page.navigate('/projects?tab=storyboards&shot=gone')
+    assert.match(page.html(),/返回分镜/)
+    assert.doesNotMatch(page.html(),/frame-prompt/)
+    await page.navigate('/projects?tab=storyboards')
+    assert.match(page.html(),/分镜顺序/)
+  } finally {page.unmount()}
+})

@@ -143,6 +143,11 @@ const focusObject=ref('')
 const shotVersion=ref('')
 watch([projectID,focusObject],()=>{ shotVersion.value='' },{flush:'sync'})
 watch([projectID,()=>query('target')],([id,key])=>{
+  if (id && query('tab')==='desk' && isVideoFamily(query('category')) &&
+      (query('category')==='creative_video' ? /^shot\/[a-zA-Z0-9_-]{1,96}$/ : /^board\/[a-zA-Z0-9_-]{1,128}$/).test(key)) {
+    focusObject.value=key
+    return
+  }
   focusObject.value = id && query('tab')==='desk' && ['music','script'].includes(query('category')) &&
     /^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(key) ? key : ''
 },{immediate:true})
@@ -348,7 +353,7 @@ function characterReviewed() {
 const value = (text?: string | null) => text?.trim() ? text : '未填写'
 const duration = (seconds?: number | null) => seconds == null ? '时长未填写' : `${seconds} 秒`
 function link(change: Record<string, string | undefined>) {
-  const clean = { ...change, revision: undefined, fixed: undefined, ...(query('tab')==='desk' && ['script','music'].includes(query('category')) ? {target:undefined} : {}) }
+  const clean = { ...(query('tab')==='desk' && (isVideoFamily(query('category')) || ['script','music'].includes(query('category'))) ? {target:undefined} : {}), ...change, revision:undefined, fixed:undefined }
   const drama = dramaBrowserTarget(route.fullPath, clean)
   if (drama) return drama
   return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...clean } }
@@ -368,6 +373,25 @@ const listViews = new Map<string, { q?: string; sort?: string; shown?: string }>
 const businessViews = new Map<string, Record<string, string>>()
 const businessViewKeys = ['item', 'episode', 'scene', 'shot', 'material', 'state', 'setup', 'version', 'compare', 'deliverable', 'kind', 'find', 'fileType', 'status', 'view', 'purpose', 'segment', 'continuity', 'returnMaterial', 'file', 'fixed', 'run', 'reference', 'candidate', 'lighting', 'edit', 'variant', 'package', 'extFilter']
 function businessViewKey(project: string, tab: string) { return JSON.stringify([project, tab]) }
+const stageMenu = ref<HTMLElement>()
+watch([stageMenu, () => route.fullPath], () => {
+  const menu = stageMenu.value
+  if (!menu || menu.scrollWidth <= menu.clientWidth) return
+  const active = menu.querySelector<HTMLElement>('[aria-current="step"]')
+  if (active) menu.scrollLeft += active.getBoundingClientRect().left - menu.getBoundingClientRect().left + (active.offsetWidth - menu.clientWidth)/2
+}, {flush:'post'})
+function filmDeskLink() {
+  const legacy = project.value?.manifest.category === 'video'
+  const key = query(legacy ? 'item' : 'shot')
+  const shot = legacy ? reader.value?.content?.video?.storyboards : reader.value?.content?.creative_video?.shots
+  const target = key && shot?.some(t => t.key === key) ? (legacy ? 'board/' : 'shot/') + key : focusObject.value
+  return menuLink('desk', {target: target || ''})
+}
+function focusWork(key:string) {
+  focusObject.value = key
+  if (family.value && deskPage.value === 'desk' && key !== query('target') && /^(shot|board)\/[A-Za-z0-9_-]+$/.test(key))
+    void router.replace({path:route.path,query:{...route.query,target:key}})
+}
 function menuLink(tab: string, position?: Record<string, string>) {
   if (position) return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab, ...position })
   if (dramaLocation.value) return link({ ...Object.fromEntries(businessViewKeys.map(key => [key, undefined])), tab })
@@ -630,9 +654,9 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
         <div v-if="navigationError" class="state error" role="alert">{{ navigationError }}</div>
         <RouterLink v-if="musicReturnRoute(route.query.fromMusic)" class="btn" :to="musicReturnRoute(route.query.fromMusic)!">返回来源作品</RouterLink>
         <DramaStageNav v-if="drama && dramaLocation" :location="dramaLocation" :focus="focusObject" />
-        <nav v-else-if="family" class="business-tabs family-stages" aria-label="作品阶段">
+        <nav v-else-if="family" ref="stageMenu" class="business-tabs family-stages" aria-label="作品阶段">
           <RouterLink v-for="stage in videoStages" :key="stage.key"
-            :to="menuLink(stage.key==='shots' ? 'desk' : stage.key)"
+            :to="stage.key==='shots' ? filmDeskLink() : menuLink(stage.key)"
             :aria-current="stage.key===(deskPage==='desk'?'shots':deskPage==='panorama'?'overview':activeTab?.key)?'step':undefined"
             :class="{active:stage.key===(deskPage==='desk'?'shots':deskPage==='panorama'?'overview':activeTab?.key)}">
             <DramaIcon :kind="stage.icon"/>{{ stage.label }}</RouterLink>
@@ -644,7 +668,7 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
           </template>
           <RouterLink v-for="tab in tabs.filter(t=>!['desk','runs','references'].includes(t.key))" :key="tab.key" :class="{active:!deskPage && activeTab?.key===tab.key}" :to="menuLink(tab.key)">{{tab.label}}</RouterLink>
         </nav>
-        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" :shot-drafts="shotDrafts" @resumed="suspendedDraft = undefined" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" :shot-version="shotVersion" v-model:focus="focusObject" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
+        <ProjectWorkbench v-if="deskPage" ref="desk" :suspended="suspendedDraft" :shot-drafts="shotDrafts" @resumed="suspendedDraft = undefined" :key="project.project_id" :reader="reader" :page="deskPage" :link="menuLink" :shot-version="shotVersion" :focus="focusObject" @update:focus="focusWork" v-model:asset-view="assetView" @saved="acceptReader" @denied="logout" />
         <template v-else>
         <nav v-if="!character&&!objectDetail" class="work-tools" aria-label="作品资料">
           <RouterLink v-if="family && activeTab?.key==='delivery'" :to="menuLink('files')">工程与文件</RouterLink>
@@ -665,9 +689,9 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
         </template>
         <div v-else-if="!content" class="state">暂无业务内容。</div>
         <ShortDramaProject v-else-if="drama" @shoot="focusObject = $event" @updated="acceptReader" @saved="reloadProject" :reader="reader" :tab="dramaLocation?.tab === 'overview' ? 'overview' : (activeTab?.key || 'script')" hide-crumb />
-        <CreativeVideoProject v-else-if="creative" :reader="reader" :tab="activeTab?.key || 'overview'" @saved="creativeSaved" />
+        <CreativeVideoProject v-else-if="creative" @updated="acceptReader" :reader="reader" :tab="activeTab?.key || 'overview'" @saved="creativeSaved" />
         <ImageProject v-else-if="image" :reader="reader" :tab="activeTab?.key || 'works'" />
-        <ShortVideoProject v-else-if="video" :reader="reader" :tab="activeTab?.key || 'storyboards'" />
+        <ShortVideoProject v-else-if="video" @updated="acceptReader" :reader="reader" :tab="activeTab?.key || 'storyboards'" />
         <div v-else-if="query('item') && !detail" class="state">当前项目修订中没有这项内容。</div>
         <MusicDetail v-else-if="detail && music && (activeTab?.key === 'voice' || activeTab?.key === 'songs' || activeTab?.key === 'mvs')" :key="project.revision_id + ':' + activeTab.key + ':' + detail.key" :reader="reader" :detail="detail" :group="activeTab.key" @saved="() => { reloadProject(); router.replace(link({ version: undefined })) }" />
         <article v-else-if="detail" :key="`${project.revision_id}:${activeTab?.key}:${detail.key}`" class="sections">
@@ -727,7 +751,8 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
 <style scoped>
 .delivery-subtitle { text-wrap: balance; overflow-wrap: anywhere; }
 .family-stages a {display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
-.family-stages {flex-wrap:wrap}
+.business-tabs.family-stages {flex-wrap:nowrap;overflow-x:auto;max-width:100%}
+.family-stages a {flex:none}
 .work-tools:not(:empty){display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:8px 0 16px;font-size:14px}
 .work-tools a{color:var(--accent)}
 .project-list-tools{flex-wrap:wrap}

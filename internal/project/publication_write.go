@@ -41,6 +41,10 @@ func (s *Service) publicationDocument(ctx context.Context, p Principal, projectI
 }
 
 func (s *Service) readPublicationDocument(ctx context.Context, p Principal, opened OpenResult) (publicationDocument, error) {
+	return s.readTypedDocument(ctx, p, opened, "ai_short_drama")
+}
+
+func (s *Service) readTypedDocument(ctx context.Context, p Principal, opened OpenResult, category string) (publicationDocument, error) {
 	var out publicationDocument
 	var file File
 	for _, document := range opened.Manifest.DomainDocuments {
@@ -69,7 +73,7 @@ func (s *Service) readPublicationDocument(ctx context.Context, p Principal, open
 	var root contentObject
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	if decoder.Decode(&root) != nil || objectOf(root["ai_short_drama"]) == nil {
+	if decoder.Decode(&root) != nil || objectOf(root[category]) == nil {
 		return out, ErrInvalid
 	}
 	return publicationDocument{Opened: opened, File: file, Root: root}, nil

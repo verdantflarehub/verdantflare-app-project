@@ -419,7 +419,7 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 		row := original[op.Object]
 		if dramaImage(op.Object) {
 			doc, ok := crewDocument(source)
-			if source.Category != "ai_short_drama" || !ok || !doc.Valid() || row["source"].Value != doc.VersionID ||
+			if !imageScope(source.Category, op.Object) || !ok || !doc.Valid() || row["source"].Value != doc.VersionID ||
 				!row["source"].Human || !row["reference"].Human || !row["prompt"].Human || (!ValidID(row["reference"].FileVersion) && !(row["reference"].Value == "" && ((lookObject(op.Object) && row["look_state"].Human) ||
 				(frameObject(op.Object) && ValidID(row["source"].Version) && row["source"].Version == row["reference"].Version && row["source"].Version == row["prompt"].Version && row["guide"].Value == "" && row["region"].Value == "")))) {
 				return "", ErrConflict
@@ -543,14 +543,14 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	}
 	return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) {
 		if frameUpload {
-			if m.Category != "ai_short_drama" {
+			if !imageScope(m.Category, op.Object) {
 				return preparePlan{}, ErrForbidden
 			}
-			d, err := s.readDramaRevision(ctx, p, m, req.ExpectedRevisionID)
+			d, err := s.readFrameRevision(ctx, p, m, req.ExpectedRevisionID)
 			if err != nil {
 				return preparePlan{}, err
 			}
-			shot := frameShot(d, op.Object)
+			shot, _ := frameTarget(m.Category, d, op.Object)
 			if lookObject(op.Object) {
 				if lookOwner(d, op.Object) == nil {
 					return preparePlan{}, ErrConflict
@@ -561,7 +561,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		}
 		if generated {
 			provider := map[string]string{"music": "music", "image": "image", "creative_video": "video", "ai_short_drama": "video", "video": "video"}[m.Category]
-			if m.Category == "ai_short_drama" && dramaImage(op.Object) {
+			if imageScope(m.Category, op.Object) {
 				provider = "image"
 			}
 			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || (provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" })) || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
@@ -651,7 +651,7 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 				return preparePlan{}, ErrInvalid
 			}
 			seen[k] = true
-			if dramaImage(op.Object) && (!human || m.Category != "ai_short_drama") {
+			if dramaImage(op.Object) && (!human || !imageScope(m.Category, op.Object)) {
 				return preparePlan{}, ErrForbidden
 			}
 			if op.Object == mvAudioObject {
