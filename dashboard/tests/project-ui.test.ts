@@ -110,7 +110,7 @@ test('material version comparison excludes a different output purpose without ch
   const render = renderer()
   const html = await render.render('components/drama/DramaVersions.vue', { reader, versions, selections, materialMode: true }, '/projects?version=v2&compare=engine')
   assert.doesNotMatch(html, /与同用途版本比较/)
-  assert.match(html, /剧情状态/); assert.match(html, /未选用候选/)
+  assert.match(html, /剧情状态/); assert.match(html, /图片第二稿/); assert.doesNotMatch(html,/未审核 · 未选用候选/)
   assert.match(html, /thumb-grid/); assert.match(html, /drama-file tile/)
   assert.match(render.css(), /minmax\(340px, 1fr\)/)
   assert.equal(selections[0].version_key, 'v1')
@@ -976,7 +976,7 @@ test('review and editing headers do not claim the entry shot script duration for
   globalThis.window = {localStorage:{getItem:()=>null}} as unknown as Window & typeof globalThis
   t.after(()=>{globalThis.window=prev})
   const {reader, r, where, path} = storyboardFixture()
-  for (const [mode, title] of [['quality','质检与选用'], ['editing','剪辑'], ['shots','灯灭']]) {
+  for (const [mode, title] of [['quality','选片'], ['editing','剪辑'], ['shots','灯灭']]) {
     const html = await r.render('pages/ProjectBrowser.vue', {testReader:reader}, path + mode + '/' + where + 'SH004')
     const heading = html.match(/<div class="heading-left"[^>]*>(.*?)<\/div>/s)?.[1] || ''
     assert.ok(heading.includes(title), heading)
@@ -1025,10 +1025,14 @@ test('storyboard selection keeps scene order and human directions on both sides 
   const {where, sc, view, r} = storyboardFixture()
   sc.shots[1].segments = [{key:'b',order:2,label:'回头看'}, {key:'a',order:1,label:'手接绳'}]
   const board = await view('boards/' + where + 'SH003')
-  assert.match(board, /shot-wall-grid/)
+  const wall=await view('boards')
+  assert.match(wall, /shot-wall-grid/)
+  assert.doesNotMatch(wall,/进入拍摄|frame-prompt/)
+  assert.doesNotMatch(board,/shot-wall-grid/)
+  assert.match(board,/返回分镜/)
   assert.match(r.css(), /dialog[^{}]*\{[^}]*position:\s*fixed[^}]*margin:\s*auto/)
-  assert.match(board, /关键镜[^]*首拍/)
-  assert.match(board, /aria-current="true"/)
+  assert.match(wall, /关键镜[^]*首拍/)
+  assert.match(board, /frame-view/)
   assert.match(board, /进入拍摄/)
   assert.match(board, /href="[^"]+\/desk"[^>]*>进入拍摄/)
   assert.match(board, /前镜[^]*看货[^]*后镜[^]*灯灭/)

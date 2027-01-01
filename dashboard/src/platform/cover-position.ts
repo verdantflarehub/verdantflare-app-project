@@ -4,8 +4,8 @@ export const defaultCoverPosition = (): CoverPosition => ({ x: 50, y: 0 })
 export function coverFile(content: { cover_placeholder?: boolean; cover_file_id?: string | null; character?: { portrait_file_id: string | null } } | null | undefined): string | null {
   return content?.cover_placeholder ? null : content?.cover_file_id || content?.character?.portrait_file_id || null
 }
-export function coverMetadata(file: string | null, position: CoverPosition) {
-  return { cover_file_id: file || null, cover_position: file ? coverPosition(position) : null, cover_placeholder: !file }
+export function coverMetadata(file: string | null, position: CoverPosition | null) {
+  return { cover_file_id: file || null, cover_position: file && position ? coverPosition(position) : null, cover_placeholder: !file }
 }
 export function coverPosition(value: unknown): CoverPosition {
   if (value == null) return defaultCoverPosition()

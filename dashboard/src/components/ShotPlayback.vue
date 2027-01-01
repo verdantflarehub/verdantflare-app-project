@@ -13,7 +13,7 @@ const props = defineProps<{
   standalone?: boolean
   originals?: ReviewShots['current'][]
 }>()
-const emit = defineEmits<{ denied: []; preview: [id: string]; sequence: [playing: boolean] }>()
+const emit = defineEmits<{ ready:[file:string]; denied: []; preview: [id: string]; sequence: [playing: boolean] }>()
 const player = ref<HTMLVideoElement>()
 const source = ref(''), problem = ref(''), hint = ref('')
 const index = ref(-1)
@@ -38,6 +38,7 @@ function remember() {
   resume = !el.paused && !el.ended
 }
 function stop() {
+  emit('ready','')
   ++serial
   player.value?.pause()
   source.value = hint.value = problem.value = ''
@@ -69,6 +70,7 @@ function loaded(event: Event) {
   const el = player.value
   if (!el || el !== event.currentTarget || !Number.isFinite(el.duration) || el.duration <= 0) return
   if (!active.value) {
+    emit('ready',props.file)
     if (position >= el.duration) {
       hint.value = '此条较短，已停在片尾。'
       resume = false
@@ -114,10 +116,10 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </div>
-    <p v-if="problem" role="alert">{{ problem }}</p>
+    <p v-if="problem" role="alert">{{ problem }} <button type="button" class="btn" @click="show(index)">重试</button></p>
     <video v-else-if="source" :key="serial" ref="player" controls playsinline preload="metadata"
       :src="source" :aria-label="active?.name || label" @loadedmetadata="loaded" @ended="advance"
-      @error="($event.currentTarget === player) && (problem = '无法播放此条，请检查视频格式。')" />
+      @error="($event.currentTarget === player) && (emit('ready',''), problem = '无法播放此条，请检查视频格式。')" />
     <p v-else role="status">正在读取视频…</p>
     <small v-if="hint" role="status">{{ hint }}</small>
   </section>

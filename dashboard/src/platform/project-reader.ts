@@ -24,6 +24,26 @@ export function controlledContentPath(path: string): string {
   return url.pathname
 }
 
+export async function verifiedMediaBlob(response: Response, version: {size:number;sha256:string}, mime:string) {
+  if (!response.body) throw new Error('媒体没有可读取的内容。')
+  const stream = response.body.getReader(), chunks: BlobPart[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await stream.read()
+      if (done) break
+      size += value.byteLength
+      if (size > version.size || size > 128 * 1024 * 1024) { await stream.cancel(); throw new Error('媒体大小与声明不匹配。') }
+      chunks.push(new Uint8Array(value))
+    }
+  } finally { stream.releaseLock() }
+  const blob = new Blob(chunks, { type: mime })
+  if (blob.size !== version.size) throw new Error('媒体未完整读取，请重试。')
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+  if (Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('') !== version.sha256) throw new Error('媒体内容校验失败，请重试。')
+  return blob
+}
+
 export class ProjectReader {
   project: ProjectOpen | null = null
   content: ProjectContent | null = null
@@ -202,23 +222,7 @@ export class ProjectReader {
         }
         const response = await this.fetchOriginal(id, read)
         if (!response.ok) throw new MCPRequestError('媒体读取失败，请重试。', response.status)
-        if (!response.body) throw new Error('媒体没有可读取的内容。')
-        const stream = response.body.getReader(), chunks: BlobPart[] = []
-        let size = 0
-        try {
-          for (;;) {
-            const { done, value } = await stream.read()
-            if (done) break
-            size += value.byteLength
-            if (size > read.version.size || size > 128 * 1024 * 1024) { await stream.cancel(); throw new Error('媒体大小与声明不匹配。') }
-            chunks.push(new Uint8Array(value))
-          }
-        } finally { stream.releaseLock() }
-        const blob = new Blob(chunks, { type: mime })
-        this.active()
-        if (blob.size !== read.version.size) throw new Error('媒体未完整读取，请重试。')
-        const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
-        if (Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('') !== read.version.sha256) throw new Error('媒体内容校验失败，请重试。')
+        const blob = await verifiedMediaBlob(response, read.version, mime)
         this.active()
         const url = URL.createObjectURL(new Blob([blob], { type: mime })); this.urls.add(url); return url
       }).catch(error => { this.blobs.delete(id); throw error })

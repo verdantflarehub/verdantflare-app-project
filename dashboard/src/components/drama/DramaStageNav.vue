@@ -9,7 +9,7 @@ const stages=[
   ['materials','拍摄备料','character','character'],
   ['boards','分镜设计','boards','production'],
   ['shoot','拍摄','film','desk'],
-  ['quality','质检与选用','quality','production'],
+  ['quality','选片','quality','production'],
   ['editing','剪辑','editing','production'],
   ['delivery','成片交付','delivery','delivery']
 ]
@@ -31,7 +31,7 @@ const groups:Record<string,string[][]>={
   script:[['script','全剧剧本'],['bio','人物小传']],
   materials:[['character','人物'],['wardrobe','服装造型'],['prop','道具'],['location','场景'],['sound','声音']],
   editing:[['editing','剪辑与后期'],['music','项目配乐']],
-  quality:[['quality','镜头选用'],['continuity','镜头衔接']],
+  quality:[['quality','拍摄视频'],['continuity','镜头衔接']],
   delivery:[['delivery','成果与交付'],['files','文件'],]
 }
 const current=computed(()=>cue.value?'music':props.location.tab==='script'&&props.location.kind==='character'?'bio':
@@ -75,6 +75,10 @@ function path(key:string,tab=key) {
   if (['boards', 'quality', 'editing'].includes(key) && props.location.tab === 'production') {
     const { episode, scene, shot } = props.location
     Object.assign(view, { episode, scene, shot })
+  }
+  if (key==='boards' || key==='quality') {
+    delete view.shot
+    if (props.location.tab !== 'production' || props.location.view !== key) delete view.scene
   }
   return dramaHref(view)
 }

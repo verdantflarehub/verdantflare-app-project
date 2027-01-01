@@ -20,7 +20,7 @@ import { createProjectEditor, hasProjectEditRecovery, verifyEditReadback } from 
 import { allowsRewrite, previewChange, draftOf, checkEditAccess } from '../../platform/drama-rewrite'
 import { matchesPendingEdit, textComparison, orderedDramaEdit, type DramaChoice } from '../../platform/drama-edit'
 
-const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; reviewHost?: HTMLElement; playingTake?: string; playingRun?: RunRef | null }>()
+const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; playerOnly?: boolean; reviewHost?: HTMLElement; playingTake?: string; playingRun?: RunRef | null }>()
 const emit = defineEmits<{ saved: [] }>()
 const { appSDK, dashboardHost } = useHost()
 const project = props.reader.project!
@@ -491,7 +491,7 @@ async function reviewAction(submit: () => void) {
 function mediaDenied(){
   denyAccess('当前账号无法继续查看审核画面，请重新打开项目。')
 }
-const unavailableRanges=computed(()=>activeRanges.value.filter(r=>target?.kind==='shot' &&
+const unavailableRanges=computed(()=>props.playerOnly ? [] : activeRanges.value.filter(r=>target?.kind==='shot' &&
   r.shot_keys?.includes(target.key) && !adopted.value.some(item=>item.row.task_id===r.task_id)))
 function decide(row:WorkItem,action:Decision['action']){
   if (!active() || reviewLocked.value || decision.value || !key ||
@@ -510,7 +510,7 @@ function decide(row:WorkItem,action:Decision['action']){
     }
   }
   let request:Decision
-  try {request=newDecision(project.project_id,project.revision_id,row,action,feedback.value[candidateKey(row)]||'',previous)}
+  try {request=newDecision(project.project_id,project.revision_id,row,action,props.playerOnly?'':feedback.value[candidateKey(row)]||'',previous)}
   catch(error){reviewStatus.value=readerError(error);return}
   try {
     const storage=window.sessionStorage
@@ -690,9 +690,9 @@ function inPlayer(item:typeof reviews.value[number]) {
   return !!props.reviewHost && item.kind==='video' && item.row.stage==='shooting' && item.row.target_kind==='shot' &&
     shot.value?.result_file_ids.includes(item.file.file_id)
 }
-const separateAdopted=computed(()=>adopted.value.filter(item=>!inPlayer(item)))
+const separateAdopted=computed(()=>props.playerOnly ? [] : adopted.value.filter(item=>!inPlayer(item)))
 const visibleReviews=computed(()=>reviews.value.map(item=>({...item,inline:inPlayer(item)}))
-  .filter(item=>!item.inline || item.file.file_id===props.playingTake))
+  .filter(item=>item.inline ? item.file.file_id===props.playingTake : !props.playerOnly))
 const reviewableTakes=computed(()=>reviews.value.filter(inPlayer).map(item=>item.file.file_id))
 defineExpose({openDocument,openNewLook,stale,hasRangeReview,singleSelected,reviewableTakes})
 async function preview() {
@@ -796,6 +796,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <p v-if="playerOnly && !singleSelected?.unknown && !singleSelected?.combined && singleSelected?.file===playingTake && !reviewStatus">已选用</p>
   <p v-if="accessWarning" role="status">{{accessWarning}} <button v-if="outdated && !pending" class="btn" data-testid="refresh-project" @click="emit('saved')">读取最新项目</button></p>
   <section v-if="shot && frameVisible && !stale && frames.length" class="shot-review" aria-label="当前镜头作品">
     <header><h3>{{frame?.label||'选择镜头画面'}}</h3><button class="btn" aria-label="收起当前画面" @click="hideFrame">×</button></header>
@@ -843,15 +844,15 @@ onBeforeUnmount(() => {
       @denied="mediaDenied"/>
     <ProjectMedia @denied="mediaDenied" v-else-if="!inline" :reader="reader" :file-id="file.file_id" :kind="kind" label="当前镜头待审作品" contain />
     <div class="review-actions">
-      <p v-if="row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
-      <textarea autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" :aria-label="row.brief+' · 审核意见'" placeholder="退回时填写返修意见" :disabled="reviewLocked || !!decision" />
+      <p v-if="!playerOnly && row.last_revision_note">上次返修 · {{row.last_revision_note}}</p>
+      <textarea v-if="!playerOnly" autocomplete="off" spellcheck="false" v-model="feedback[candidateKey(row)]" data-testid="review-note" rows="2" maxlength="3000" :aria-label="row.brief+' · 审核意见'" placeholder="退回时填写返修意见" :disabled="reviewLocked || !!decision" />
       <div class="work-actions">
-        <button v-for="action in (['select','revise'] as const)" :key="action" type="button" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="reviewAction(() => decide(row,action))">{{ action==='select'?(row.target_kind==='shot_range'?'选用合拍版':'采用'):'退回返修' }}</button>
+        <button v-for="action in (playerOnly ? ['select'] as const : ['select','revise'] as const)" :key="action" type="button" :data-testid="'review-'+action" class="btn" :disabled="reviewLocked || !!decision" @click="reviewAction(() => decide(row,action))">{{ action==='select'?(row.target_kind==='shot_range'?'选用合拍版':inline?'选用这条':'采用'):'退回返修' }}</button>
       </div>
     </div>
   </section>
   </Teleport>
-  <div v-if="!stale" class="edit-trigger"><button class="btn" data-testid="toggle-text" :aria-expanded="open" @click="toggle">MCP 对话</button></div>
+  <div v-if="!playerOnly && !stale" class="edit-trigger"><button class="btn" data-testid="toggle-text" :aria-expanded="open" @click="toggle">MCP 对话</button></div>
   <aside v-if="open" ref="dialog" tabindex="-1" aria-label="当前对象对话" class="drama-dialog">
     <header><strong>{{ project.manifest.name }}</strong><button class="btn" aria-label="关闭对话" @click="toggle">×</button></header>
     <section v-if="videoSource" class="shot-work" aria-label="视频首帧草稿">

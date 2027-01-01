@@ -282,7 +282,7 @@ const objectTitle = computed(() => dramaParam('file') ? fileTitle.value
   : dramaParam('lighting') ? '环境与灯光' : dramaParam('package') ? '交付包'
   : dramaParam('setup') ? dramaSetup.value?.label || '戏份布景详情'
   : dramaParam('material') ? dramaMaterial.value?.name || '资料详情'
-  : reviewShot.value ? '质检与选用'
+  : reviewShot.value ? '选片'
   : dramaParam('view')==='editing' ? '剪辑'
   : dramaParam('shot') ? dramaShot.value?.versions.find(v => v.key === dramaParam('version'))?.label || dramaShot.value?.title || '镜头详情'
   : dramaParam('deliverable') ? dramaDeliverable.value?.title || '成果详情'

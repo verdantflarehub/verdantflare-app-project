@@ -510,7 +510,7 @@ test('shooting and quality walls read selections once per page, keeping scenes a
  assert.match(chosen,/blob:one[^]*blob:one[^]*另一场[^]*blob:two/)
  const restored=await wall('quality',[candidate,single])
  assert.equal(restored.match(/合拍待选/g)?.length,1)
- assert.match(restored,/整镜已选用[^]*合拍待选/)
+ assert.match(restored,/合拍待选[^]*整镜已选用/)
  assert.equal((await wall('quality',[{...range,inputs_changed:true}])).match(/原合拍已选用 · 参考已改/g)?.length,2)
  assert.equal((await wall('quality',[{...range,selected_file:{file_id:'one',version_id:'old'}},single])).match(/合拍待核对/g)?.length,2)
  assert.doesNotMatch(await wall('quality',[candidate,{...candidate,task_id:'other-take'}]),/合拍待选/)

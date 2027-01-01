@@ -123,6 +123,8 @@ type workSuggestion struct {
 	Impact string `json:"impact"`
 }
 type workField struct {
+	// Previously uploaded or adopted frame IDs pinned to their original versions.
+	FrameHistory map[string]string `json:"frame_history,omitempty"`
 	// Only populated on generation by the server when a result is archived.
 	CandidateInputs map[string]string `json:"candidate_inputs,omitempty"`
 	// Unlike CandidateInputs, these verified originals belong only to the current receipt.
@@ -418,7 +420,8 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 		if dramaImage(op.Object) {
 			doc, ok := crewDocument(source)
 			if source.Category != "ai_short_drama" || !ok || !doc.Valid() || row["source"].Value != doc.VersionID ||
-				!row["source"].Human || !row["reference"].Human || !row["prompt"].Human || (!ValidID(row["reference"].FileVersion) && !(lookObject(op.Object) && row["reference"].Value == "" && row["look_state"].Human)) {
+				!row["source"].Human || !row["reference"].Human || !row["prompt"].Human || (!ValidID(row["reference"].FileVersion) && !(row["reference"].Value == "" && ((lookObject(op.Object) && row["look_state"].Human) ||
+				(frameObject(op.Object) && ValidID(row["source"].Version) && row["source"].Version == row["reference"].Version && row["source"].Version == row["prompt"].Version && row["guide"].Value == "" && row["region"].Value == "")))) {
 				return "", ErrConflict
 			}
 		}
@@ -673,6 +676,9 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 			field := w[op.Object][op.Field]
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
+			}
+			if op.Field == "upload" && frameObject(op.Object) {
+				field.rememberFrame(w[op.Object][op.Field].workValue)
 			}
 			if op.Field == "generation" && field.Value != w[op.Object][op.Field].Value {
 				field.VerifiedOutputs = nil

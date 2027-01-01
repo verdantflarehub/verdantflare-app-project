@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {shotVideo,linkedVideo} from '../../platform/shot-video'
+import ShotRunVideo from './ShotRunVideo.vue'
 import ShotChanges from './ShotChanges.vue'
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
@@ -26,8 +28,9 @@ import DramaFile from './DramaFile.vue'
 import DramaVersions from './DramaVersions.vue'
 import DramaTips from './DramaTips.vue'
 
-const emit=defineEmits<{updated:[reader:ProjectReader]}>()
+const emit=defineEmits<{shoot:[key:string];updated:[reader:ProjectReader]}>()
 const props = defineProps<{
+  selectionList?: string
   hasRangeReview?: boolean
   singleSelected?: ReturnType<typeof singleChoice>
   reviewableTakes?: string[]
@@ -86,9 +89,9 @@ const results = computed(() => {
   const files = shot.value.result_file_ids.filter(id => mediaKind(paths.get(id) || '') === 'video')
     .map((id, i) => ({ id, version: versions.get(id), label: (versions.get(id)?.label || '第 ' + (i + 1) + ' 条') +
       (id === shots.current.file?.file_id ? (selectionPending.value ? ' · 选用待核对' : choice.value?.combined ? ' · 原分镜' : ' · 已选用') : props.reviewableTakes?.includes(id) ? ' · 待审' : '') }))
-  const latestVideo = [...shot.value.versions].reverse().find(v=>v.purpose === 'shot_video')?.file_refs.find(f=>f.purpose === 'video')?.file_id
-  const selected = files.find(f => f.id === take.value) || files.find(f => f.id === shots.current.file?.file_id) ||
-    files.find(f => f.id === preview.value?.fileId) || files.find(f => f.id === latestVideo) || files[0]
+  const latestVideo=shotVideo(shot.value,new Map(project.value.manifest.files.map(f=>[f.file_id,f])),shots.current.file?.file_id)
+  const selected = files.find(f => f.id === take.value) || files.find(f => f.version && f.version.key===props.q('version')) || files.find(f => f.id === latestVideo) || files.find(f => f.id === shots.current.file?.file_id) ||
+    files.find(f => f.id === preview.value?.fileId) || files[0]
   if (selected) return { files, shots, selected }
 })
 const boardFile=computed(()=>{
@@ -185,6 +188,7 @@ function usageMaterial(u: DramaUsage) {
 </script>
 
 <template>
+  <RouterLink v-if="stage==='quality' && q('shot')" class="btn" replace :to="selectionList || link({shot:undefined,version:undefined})">返回选片</RouterLink>
   <p v-if="choice?.conflict" role="alert">有不同选用记录，请核对本镜后再剪辑。</p>
   <template v-if="q('shot') && q('version')">
     <template v-if="shot && shot.versions.some(v => v.key === q('version'))">
@@ -194,10 +198,13 @@ function usageMaterial(u: DramaUsage) {
         :shots="{current:{key:shot.key,file:undefined}}" :file="fixedVideo" :label="viewed.label" />
       <DramaVersions fixed :reader="reader" :versions="shot.versions" :selections="shot.selected_versions" :selected-key="choice?.key" :combined-selected="choice?.combined" :selection-unknown="selectionPending" :playing-file="fixedVideo" />
     </template>
-    <p v-else class="empty">当前修订没有此镜头制作版本。</p>
+    <p v-else class="empty">当前修订没有此镜头制作版本。
+      <RouterLink v-if="stage==='quality' && shot && episode && scene" class="btn" :to="link({tab:'desk',view:undefined,episode:undefined,scene:undefined,shot:undefined,version:undefined})" @click="emit('shoot',['shot',episode.key,scene.key,shot.key].join('/'))">回本镜拍摄</RouterLink>
+    </p>
   </template>
 
   <template v-else-if="q('shot')">
+
     <p v-if="!shot" class="empty">当前修订没有这个镜头。</p>
     <div v-else-if="scene && episode" class="production-cols" :class="{ 'with-shots': !scoped }">
       <nav v-if="!scoped" class="scene-shots" aria-label="本场镜头">
@@ -209,7 +216,12 @@ function usageMaterial(u: DramaUsage) {
         </RouterLink>
       </nav>
       <div class="stack">
-        <ShotChanges :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
+        <template v-if="stage==='quality' && !results && !preview?.fileId && !hasRangeReview">
+          <ShotRunVideo v-if="linkedVideo(project,shot)" :project="project" :task="linkedVideo(project,shot)!" :label="shot.title"/>
+          <p v-else>尚无镜头结果。</p>
+          <RouterLink class="btn" :to="link({tab:'desk',view:undefined,episode:undefined,scene:undefined,shot:undefined,version:undefined})" @click="emit('shoot',['shot',episode.key,scene.key,shot.key].join('/'))">回本镜拍摄</RouterLink>
+        </template>
+        <ShotChanges v-if="!scoped" :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
         <section v-if="results" class="panel">
           <h2>{{ results.selected.id === results.shots.current.file?.file_id ? selectedLabel : '本镜审片' }}</h2>
           <ShotPlayback :key="scope" :reader="reader" :shots="results.shots" :file="results.selected.id"
@@ -229,8 +241,8 @@ function usageMaterial(u: DramaUsage) {
           <h2>{{ preview.badge }}</h2>
           <DramaFile :reader="reader" :file-id="preview.fileId" :label="shot.title" />
         </section>
-        <section v-else-if="scoped && !results && !hasRangeReview && !selectionPending" class="panel"><p class="empty">{{ preview?.badge }}</p></section>
-        <section v-else-if="!results && !hasRangeReview && !selectionPending" class="panel">
+        <section v-else-if="stage==='boards' && !results && !hasRangeReview && !selectionPending" class="panel"><p class="empty">{{ preview?.badge }}</p></section>
+        <section v-else-if="!scoped && !results && !hasRangeReview && !selectionPending" class="panel">
           <h2>制作准备</h2>
           <p class="empty">尚无制作候选，先核对素材选版、场景白模与灯光依据。</p>
           <div class="row">
@@ -244,15 +256,16 @@ function usageMaterial(u: DramaUsage) {
           </div>
         </section>
 
-        <section class="panel">
-          <h2>镜头说明</h2>
+        <details class="panel">
+          <summary>镜头说明</summary>
+
           <RouterLink v-if="runLink" class="related-link" :to="runLink">查看关联任务</RouterLink>
           <RouterLink :to="link({ tab: 'script', kind: 'script', shot: undefined, version: undefined })">阅读本场剧本</RouterLink>
           <DramaProse :text="shot.overview || '镜头说明尚未填写。'" :drama="drama" />
           <p class="muted">{{ shot.duration_seconds == null ? '剧本时长未填写' : `剧本预算 ${shot.duration_seconds} 秒` }}</p>
           <h3 v-if="shot.segments.length">镜内分镜</h3>
           <div v-for="s in [...shot.segments].sort((a, b) => a.order - b.order)" :key="s.key" class="row">{{ s.order }} · {{ s.label }}</div>
-        </section>
+        </details>
 
         <section v-if="legacyResults.length" class="panel">
           <h2>已有结果 · 版本关系未整理</h2>
@@ -263,7 +276,7 @@ function usageMaterial(u: DramaUsage) {
       </div>
 
       <aside class="stack">
-        <section class="panel">
+        <section v-if="!scoped" class="panel">
           <h2>出场与造型</h2>
           <ShotLook v-if="!scoped && reader.content?.ai_short_drama" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,scene.key,shot.key])" @updated="emit('updated',$event)" :reader="reader"
             :target="{episode:episode.key,scene:scene.key,shot:shot.key}"/>
@@ -308,7 +321,7 @@ function usageMaterial(u: DramaUsage) {
             <DramaDocument v-for="(r, i) in c.definition_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :title="`连续性资料 ${i + 1}`" />
           </div>
         </section>
-        <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
+        <DramaTips v-if="!scoped" :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
       </aside>
     </div>
   </template>

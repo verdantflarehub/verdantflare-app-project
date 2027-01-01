@@ -37,3 +37,23 @@ func TestCoverContentMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCreativeCoverModes(t *testing.T) {
+	root, m := creativeFixture(t)
+	root["cover_file_id"] = dramaID(10)
+	root["cover_placeholder"] = false
+	for _, pos := range []any{nil, contentObject{"x": 50, "y": 38}} {
+		root["cover_position"] = pos
+		if _, err := creativeShape(dramaBytes(t, root), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root["cover_placeholder"] = true
+	if _, err := creativeShape(dramaBytes(t, root), m); err == nil {
+		t.Fatal("accepted explicit blank and manual cover at once")
+	}
+	root["cover_file_id"], root["cover_position"] = nil, nil
+	if _, err := creativeShape(dramaBytes(t, root), m); err != nil {
+		t.Fatal(err)
+	}
+}

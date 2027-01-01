@@ -33,6 +33,7 @@ import {
   type WorkbenchDraft,
   type WorkObject,
 } from '../platform/workbench'
+import { shotFrames } from '../platform/shot-work'
 import { shotLookSummary } from '../platform/shot-looks'
 import { firstShotChanges } from '../platform/shot-order'
 import { accessStatus } from '../platform/client'
@@ -46,6 +47,9 @@ import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import WorkbenchAssets from './WorkbenchAssets.vue'
 import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
+import {linkedVideo,shotVideo} from '../platform/shot-video'
+import DramaEditPanel from './drama/DramaEditPanel.vue'
+import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
 import { imageReview } from '../platform/image-review'
 import VisibleThumbnail from './VisibleThumbnail.vue'
@@ -413,20 +417,89 @@ const pictureViews = computed(() => {
 })
 const pictures = computed(() => pictureViews.value?.get(current.value.key))
 // Use only verified outputs of this shot. A reference may be inspected separately.
+const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
+function shotFor(item: WorkObject){
+  return props.reader.content?.ai_short_drama?.episodes.find(ep => ep.key === item.position?.episode)
+    ?.scenes.find(scene => scene.key === item.position?.scene)?.shots.find(shot => shot.key === item.position?.shot)
+}
+const firstFrame=computed(()=>{
+  const item=current.value,shot=shotFor(item)
+  if(shot){
+    const pin=data.value[item.key.replace(/^shot\//,'frame/')]?.adopted
+    const frames=shotFrames(shot,shotFiles.value,pin)
+    return frames.length===1 ? frames[0].file : undefined
+  }
+  return props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.storyboard_file_id
+})
+function creativeTake(item:WorkObject){
+  const film=props.reader.content?.creative_video
+  const shot=film?.shots.find(s=>s.key===item.position?.shot)
+  if(!shot || !film)return
+  for(const key of [...shot.take_keys].reverse()){
+    const take=film.takes.find(t=>t.key===key && t.shot_key===shot.key)
+    if(take?.file_id && ['selected','candidate','approved'].includes(take.status) && mediaKind(fileName(take.file_id))==='video')return take.file_id
+  }
+}
+const reviewedProject=computed(()=>category.value==='creative_video' && /^shot\/[^/]+$/.test(current.value.key) &&
+  project.value.can_write && project.value.revision_id===project.value.head_revision_id &&
+  ['approved','submitted'].includes(project.value.production_phase||''))
+const shootStatus=ref(''),checkAttempt=ref(false)
+const approvedShoot=ref<{model:string;seconds:number;prompt:string;pending:boolean}>()
+watch([reviewedProject,()=>current.value.key,()=>project.value.revision_id,()=>props.page],async(_,__,cleanup)=>{
+  shootStatus.value=''
+  checkAttempt.value=false
+  approvedShoot.value=undefined
+  if(!reviewedProject.value || props.page!=='desk')return
+  const op=new AbortController()
+  cleanup(()=>op.abort())
+  try {
+    const info=await appSDK.capabilities.call('project.creation',{
+      action:'shoot_info',medium:'video',object:current.value.key,projectId:project.value.project_id,revisionId:project.value.revision_id
+    },{signal:op.signal}) as {model:string;seconds:number;prompt:string;pending:boolean}
+    if(op.signal.aborted || !info?.model || !info.prompt || !Number.isInteger(info.seconds))return
+    approvedShoot.value=info
+    checkAttempt.value=info.pending
+  } catch { /* Other shots retain their original workflow. */ }
+},{immediate:true})
+async function shoot(){
+  if(!approvedShoot.value || generating.value || dirty.value || busy.value)return
+  const object=current.value.key, {project_id:projectId,revision_id:revisionId}=project.value
+  const action=checkAttempt.value || project.value.production_phase==='submitted' ? 'shoot_status':'shoot'
+  generating.value=true
+  try{
+    const result=await appSDK.capabilities.call('project.creation',{projectId,revisionId,object,medium:'video',action}) as {status:string}
+    if(!alive || object!==current.value.key || revisionId!==project.value.revision_id)return
+    if(result.status==='cancelled'){shootStatus.value='已取消，未提交。';return}
+    checkAttempt.value=result.status!=='approved'
+    if(result.status==='archived' || result.status==='submitted'){await refresh();return}
+    if(result.status==='approved'){shootStatus.value='未提交，可重新核对费用。';return}
+    shootStatus.value=['accepted','submitted','running','collecting'].includes(result.status)?'已受理，正在拍摄。':
+      result.status==='failed'?'拍摄失败，请核对原任务。':'请核对原任务，未重复提交。'
+  }catch{
+    if(alive && object===current.value.key && revisionId===project.value.revision_id){
+      checkAttempt.value=true
+      shootStatus.value='未能核对拍摄结果，请查询原任务。'
+      await refresh()
+    }
+  }finally{generating.value=false}
+}
+function runFor(item:WorkObject,id?:string){
+  if(!item.formal || !item.position?.shot || (id && mediaKind(fileName(id))==='video'))return
+  return linkedVideo(project.value,shotFor(item))
+}
 function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPreviewOptions>) {
   if (!options) return
   const choices = [...options.values()]
   const take = reviewShots(props.reader.content, item, project.value, data.value).current.file
   const candidate = data.value[item.key]?.candidate
-  const frame = props.reader.content?.ai_short_drama?.episodes.find(ep => ep.key === item.position?.episode)
-    ?.scenes.find(scene => scene.key === item.position?.scene)?.shots.find(shot => shot.key === item.position?.shot)
+  const frame = shotFor(item)
   if (!frame) return
   const valid = new Set(choices.map(o => o.file))
   const path = (id: string) => valid.has(id) ? fileName(id) : undefined
   const board = stagePreview(frame, 'boards', path)
-  return take?.file_id || choices.find(o => o.selected)?.file || board.fileId ||
-    (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && candidate.value) ||
-    stagePreview(frame, 'quality', path).fileId || undefined
+  return shotVideo(frame,shotFiles.value,take?.file_id) ||
+    (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && mediaKind(fileName(candidate.value))==='video' && candidate.value) ||
+    choices.find(o => o.selected && mediaKind(fileName(o.file))==='image')?.file || board.fileId || undefined
 }
 const covers = computed(() => new Map(panoramaItems.value.filter(o => o.formal && navigation.value).map(o => [
   o.key, defaultShotMedia(o, shotPreviewOptions(project.value, props.reader.content, o, data.value)),
@@ -437,7 +510,7 @@ function cover(item: WorkObject) {
     if (covers.value.has(item.key)) return covers.value.get(item.key)
     return defaultShotMedia(item, shotPreviewOptions(project.value, props.reader.content, item, data.value))
   }
-  return item.files[0]
+  return creativeTake(item) || item.files[0]
 }
 const shotCaption = computed(() => {
   const nav = navigation.value
@@ -455,7 +528,7 @@ const visibleMedia = computed(() =>
   shownVersion.value ? shownVersion.value.file :
   shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
-  [preview.value, shotReview.value?.current.file?.file_id || '', selected.value,
+  [preview.value, creativeTake(current.value) || '', shotReview.value?.current.file?.file_id || '', selected.value,
     read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
@@ -623,6 +696,15 @@ function saveInput() {
   })
   if (ops.length) void save(ops)
 }
+const reviewHost = ref<HTMLElement>()
+const playableFile = ref('')
+const playerChoice = computed(() => {
+  const pos = current.value.position
+  const shot = shotFor(current.value)
+  if (!shot || !pos?.episode || !pos.scene || !writer.value || checking.value || inSequence.value ||
+      !visibleMedia.value || playableFile.value!==visibleMedia.value || !shot.result_file_ids.includes(visibleMedia.value) || !playback.value) return
+  return {target:{kind:'shot' as const,episode:pos.episode,scene:pos.scene,key:shot.key},label:shot.title,original:shot.overview || ''}
+})
 const inSequence = ref(false)
 const playback = computed(() =>
   visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'video'
@@ -1367,8 +1449,11 @@ function exportText() {
           <RouterLink :to="link('desk')" @click="choose(o.key)"
             ><h3>{{ o.name }} ›</h3></RouterLink
           >
+          <ShotRunVideo v-if="runFor(o,cover(o))" :project="project" :task="runFor(o,cover(o))!" :label="o.name" compact>
+            <ProjectMedia v-if="cover(o)" :reader="reader" :file-id="cover(o)" kind="image" thumbnail contain :label="o.name"/>
+          </ShotRunVideo>
           <ProjectMedia
-            v-if="cover(o) && mediaKind(fileName(cover(o)!)) !== 'file'"
+            v-else-if="cover(o) && mediaKind(fileName(cover(o)!)) !== 'file'"
             :reader="reader"
             :file-id="cover(o)"
             :kind="mediaKind(fileName(cover(o)!))"
@@ -1378,7 +1463,7 @@ function exportText() {
             @denied="emit('denied')"
           />
           <p v-if="o.description && !(navigation && data[o.key]?.board)">{{ navigation && drama ? shotSummary(o.description, drama) : o.description }}</p>
-          <dl v-for="(v, k) in data[o.key]" :key="k">
+          <dl v-for="(v, k) in (navigation ? {} : data[o.key])" :key="k">
             <dt>{{ labels[k] || k }} {{ v.human ? '· 人工确认' : '' }}</dt>
             <dd>{{ showValue(k, v.value) }}<template
               v-if="k === 'redraw_range' && !savedRange(data[o.key], selectedAudio(project, data[o.key]))"
@@ -1386,7 +1471,7 @@ function exportText() {
             <small v-if="v.suggestions?.length">{{ v.suggestions.length }} 条建议</small>
           </dl>
           <p v-if="pictureViews?.get(o.key)?.summary">{{ pictureViews.get(o.key)?.summary }}</p>
-          <p v-else-if="!data[o.key] && !o.description && !cover(o)">还没有过程稿</p>
+          <p v-else-if="!navigation && !data[o.key] && !o.description && !cover(o)">还没有过程稿</p>
         </article>
       </div>
     </template>
@@ -1492,15 +1577,19 @@ function exportText() {
                 @preview="preview = $event"
                 @denied="emit('denied')"
               />
+              <ShotRunVideo v-else-if="!preview && !checking && runFor(current,visibleMedia)" :project="project"
+                  :task="runFor(current,visibleMedia)!" :label="current.name">
+                <ProjectMedia v-if="visibleMedia" :reader="reader" :file-id="visibleMedia" kind="image" contain :label="current.name"/>
+              </ShotRunVideo>
               <ShotPlayback
                 v-else-if="playback && visibleMedia"
                 :key="JSON.stringify([project.project_id, project.revision_id, current.key])"
                 :reader="reader"
                 :shots="playback"
                 :standalone="visibleMedia !== playback.current.file?.file_id && !current.files.includes(visibleMedia)"
-                @sequence="inSequence = $event"
+                @ready="playableFile=$event" @sequence="inSequence = $event"
                 :file="visibleMedia"
-                :label="(playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
+                :label="navigation ? navigation.active.shot.title : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
                 @preview="previewTake"
                 @denied="emit('denied')"
               />
@@ -1514,6 +1603,10 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
+              <div ref="reviewHost" />
+              <DramaEditPanel v-if="playerChoice && reviewHost && !dirty && !busy && !generating && !recovery && !conflict"
+                :key="JSON.stringify([project.revision_id,current.key,visibleMedia])" :reader="reader" player-only shot-detail
+                :choices="[playerChoice]" :review-host="reviewHost" :playing-take="visibleMedia" @saved="refresh"/>
               <p v-if="shotCaption" class="shot-caption">{{ shotCaption }}</p>
               <MusicUsage v-if="listeningFile" :reader="reader" :file-id="listeningFile" />
               <p v-if="pictures && pictures.items.size && !visibleMedia">尚未指定展示版，请选择图片预览。</p>
@@ -1652,13 +1745,17 @@ function exportText() {
         </div>
         <div class="box editor">
           <div class="row">
-            <h3>{{ skill ? '本次要求' : script ? '故事起点' : config.prompt }}</h3>
+            <h3>{{ skill ? '本次要求' : script ? '故事起点' : navigation ? '拍摄要求' : config.prompt }}</h3>
             <select :disabled="generating" v-model="skill" data-testid="choose-skill" aria-label="VF 技能">
               <option value="">VF 技能</option>
               <option v-for="[name] in config.skills" :key="name">{{ name }}</option>
             </select>
           </div>
-          <fieldset :disabled="busy || generating || !writer || recovery">
+          <div v-if="firstFrame && !skill" class="shoot-frame">
+            <ProjectMedia :key="firstFrame" :reader="reader" :file-id="firstFrame" kind="image" label="本镜首帧" thumbnail contain/>
+            <span>首帧</span>
+          </div>
+          <fieldset v-if="!approvedShoot || skill" :disabled="busy || generating || !writer || recovery">
             <template v-if="script && !skill">
               <label v-if="form === 'adapt'"
                 >原作片段<textarea rows="5" :value="read('source')" @input="input('source', $event)" />
@@ -1674,7 +1771,7 @@ function exportText() {
               :rows="script ? 14 : 6"
               :value="read(skill ? requestField : 'prompt')"
               @input="input(skill ? requestField : 'prompt', $event)"
-              :placeholder="skill ? '说明希望处理的范围和要求' : placeholder"
+              :placeholder="skill ? '说明希望处理的范围和要求' : navigation ? (read('board') || current.description || placeholder) : placeholder"
             />
             <div v-if="skill" class="help">
               {{ config.skills.find((x) => x[0] === skill)?.[1] }} · {{ current.name
@@ -1877,11 +1974,19 @@ function exportText() {
             </div>
           </div>
           <div v-if="!script && !missingVersion && (writer || project.production_phase)" :hidden="!!skill">
+            <div v-if="approvedShoot" class="shoot-approved">
+              <p>{{ approvedShoot.prompt }}</p>
+              <p>{{ approvedShoot.model }} · {{ approvedShoot.seconds }} 秒 · 已审稿</p>
+              <button class="btn primary" :disabled="generating || dirty || busy" @click="shoot">
+                {{generating?'核对中…':checkAttempt || project.production_phase==='submitted'?'查询原任务':'生成视频'}}
+              </button>
+              <small role="status">{{shootStatus}}</small>
+            </div>
             <RouterLink
-              v-if="formal || project.production_phase"
+              v-else-if="formal || project.production_phase"
               class="btn"
               :to="link(category === 'ai_short_drama' ? 'production' : 'shots', continuePosition)"
-              >按原拍摄流程继续</RouterLink
+              >{{ navigation ? '本镜暂不支持直接生成，进入拍摄流程' : '按原拍摄流程继续' }}</RouterLink
             >
             <WorkbenchGeneration
               v-else
@@ -1904,6 +2009,9 @@ function exportText() {
 </template>
 
 <style scoped>
+.shoot-frame {display:flex;align-items:center;gap:10px;margin:8px 0}
+.shoot-frame :deep(.project-media){width:94px}
+.shoot-approved {display:grid;gap:12px}
 .workbench {
   color: var(--ink);
   container: project-workbench / inline-size;

@@ -32,21 +32,38 @@ export function dramaProgress(body:Body|undefined, files:ProjectFile[]) {
 
 export function dramaPoster(content:ProjectContent|null|undefined, files:ProjectFile[]) {
   const cover=coverFile(content)
-  if (cover || content?.cover_placeholder || !content?.ai_short_drama) return {file:cover, source:''}
+  if (cover || content?.cover_placeholder || !content) return {file:cover, source:''}
+  const pictures=new Map(files.filter(f=>workMedia(f.path)==='image' && !f.path.startsWith('workbench/mask/')).map(f=>[f.file_id,f.path]))
+  if (!content.ai_short_drama) {
+    const works=content.image?.works || []
+    const outputs=(selected:boolean)=>works.flatMap(work=>work.versions
+      .filter(v=>!selected || v.key===work.display_version_key)
+      .flatMap(v=>v.file_refs.filter(r=>r.purpose==='output').map(r=>r.file_id)))
+    const candidates=[
+      ...outputs(true),...outputs(false),
+      ...(content.creative_video?.shots.map(s=>s.storyboard_file_id) || []),
+      ...(content.video?.storyboards.map(s=>s.image_file_id) || []),
+      ...(content.music?.songs.map(s=>s.image_file_id) || []),
+    ]
+    return {file:candidates.find(id=>id && pictures.has(id)) || null, source:''}
+  }
   const body=content.ai_short_drama
-  const pictures=new Map(files.filter(f=>workMedia(f.path)==='image').map(f=>[f.file_id,f.path]))
+  for (const ep of body.episodes) for (const scene of ep.scenes) for (const shot of scene.shots) {
+    if (shot.image_file_id && pictures.has(shot.image_file_id)) return {file:shot.image_file_id,source:'分镜'}
+    const versions=(shot.versions||[]).filter(v=>v.review?.state!=='rejected').map(v=>({
+      ...v,file_refs:v.file_refs.filter(r=>['image','storyboard','keyframe','preview'].includes(r.purpose))
+    }))
+    const frame=stagePreview({...shot,versions},'boards',id=>pictures.get(id))
+    if (frame.fileId) return {file:frame.fileId,source:'分镜'}
+  }
   for (const asset of body.globals) {
-    if (asset.kind==='script') continue
+    if (asset.kind!=='location') continue
     for (const selection of asset.selected_versions) {
       const selected=asset.versions.find(v=>v.key===selection.version_key &&
         (!selection.state_key || selection.state_key===v.state_key))
-      const image=selected?.file_refs.find(f=>pictures.has(f.file_id) && ['image','portrait','preview'].includes(f.purpose))
+      const image=selected?.file_refs.find(f=>pictures.has(f.file_id) && ['image','preview'].includes(f.purpose))
       if (image) return {file:image.file_id, source:'已选素材'}
     }
-  }
-  for (const ep of body.episodes) for (const scene of ep.scenes) for (const shot of scene.shots) {
-    const frame=stagePreview(shot,'boards',id=>pictures.get(id))
-    if (frame.fileId) return {file:frame.fileId,source:'分镜'}
   }
   return {file:null,source:''}
 }

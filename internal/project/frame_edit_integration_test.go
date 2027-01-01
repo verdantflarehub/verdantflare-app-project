@@ -24,7 +24,7 @@ func frameFixture(t *testing.T) publicationFixture {
 }
 
 func TestFrameCandidate(t *testing.T) {
-	for _, scenario := range []string{"adopt", "changed", "board", "newTask"} {
+	for _, scenario := range []string{"adopt", "changed", "board", "newTask", "redraw", "continue"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			f, content, _, start := setupPublicationSource(t, frameFixture(t))
@@ -67,7 +67,11 @@ func TestFrameCandidate(t *testing.T) {
 			if _, e := s.DashboardEdit(ctx, p, request(field("generation", "{}", ""))); !errors.Is(e, ErrConflict) {
 				t.Fatal("orphan task", e)
 			}
-			row := save(brief(original, ""))[object]
+			baseFile := original
+			if scenario == "redraw" {
+				baseFile = ""
+			}
+			row := save(brief(baseFile, ""))[object]
 			basis := row["source"].Version
 			ref := ContentRef{newID(), newID(), newID()}
 			task := "imgtask-1234567890abcdef"
@@ -107,6 +111,34 @@ func TestFrameCandidate(t *testing.T) {
 				t.Fatal("machine selected", e)
 			}
 			switch scenario {
+			case "continue":
+				first := candidate
+				other := brief(first.Value, "")
+				for i := range *other.Changes.Workbench {
+					(*other.Changes.Workbench)[i].Object = "frame/E1/S1/SH003"
+				}
+				if _, e := s.DashboardEdit(ctx, p, other); !errors.Is(e, ErrConflict) {
+					t.Fatal("cross shot", e)
+				}
+				row = save(brief(first.Value, basis))[object]
+				ref = ContentRef{newID(), newID(), newID()}
+				task = "imgtask-0123456789abcdef"
+				media = "vfa1_" + ref.VersionID
+				v.ContentRef = ref
+				v.Source.RunID = task
+				content.versions[ref] = v
+				content.bytes[ref] = []byte("candidate")
+				receipt = filmJSON(contentObject{"revision": head, "versions": generationInputs("ai_short_drama", row), "taskId": task, "status": "completed", "outputs": []any{contentObject{"artifactId": media, "sha256": v.SHA256}}})
+				save(request(field("generation", receipt, genVersion)))
+				op.TaskID = task
+				op.Value = &media
+				op.Base = first.Version
+				row = save(request(op))[object]
+				candidate = row["candidate"]
+				if len(row["generation"].CandidateInputs) != 2 || candidate.Value == first.Value {
+					t.Fatal("lost earlier image")
+				}
+
 			case "board":
 				note := field("board", "改为近景", "")
 				note.Object = "shot/E2/S1/SH003"
@@ -121,7 +153,7 @@ func TestFrameCandidate(t *testing.T) {
 				t.Fatal("machine adopted", e)
 			}
 			out, e := s.dashboardFrame(ctx, p, adopt)
-			if scenario != "adopt" {
+			if scenario != "adopt" && scenario != "redraw" && scenario != "continue" {
 				if !errors.Is(e, ErrConflict) {
 					t.Fatal("obsolete candidate", e)
 				}

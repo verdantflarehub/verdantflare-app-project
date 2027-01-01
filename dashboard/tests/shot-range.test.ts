@@ -93,9 +93,9 @@ test('multi-select prepares and commits once, checks the exact revision and reop
     reader:{project:p,content:{ai_short_drama:drama}},q:key=>({view:'boards',episode:'e',scene:'s',shot})[key]||'',
     shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects',onSaved:()=>{saved++}
   })
-  const view=await show(project,'b')
+  const view=await show(project,'')
   t.after(()=>view.unmount())
-  assert.match(view.html(),/修改画面/)
+  assert.doesNotMatch(view.html(),/修改画面|frame-prompt/)
   await view.click('range-toggle')
   await view.click('pick-s-a')
   await view.click('pick-s-b')
@@ -199,13 +199,13 @@ test('board search shows only the matching draft and never edits an unrelated or
   const ui=renderer()
   const render=async find=>{
     const view=await ui.mount('components/drama/DramaProductionView.vue',{
-      reader:{project,content:{ai_short_drama:drama}},q:key=>({view:'boards',episode:'e',scene:'s',find})[key]||'',
+      reader:{project,content:{ai_short_drama:drama}},q:key=>({view:'boards',episode:'e',scene:'s',shot:'b',find})[key]||'',
       shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects'
     })
     t.after(()=>view.unmount())
     return view.html()
   }
-  assert.match(await render('接绳'),/修改画面/)
+  assert.match(await render('接绳'),/画第一张分镜图/)
   assert.doesNotMatch(await render('接绳 初稿 提示词'),/修改画面/)
   assert.doesNotMatch(await render('接绳 后稿 提示词'),/board-version/)
   shot.versions[0].file_refs=[{purpose:'image',file_id:file(12)}]
@@ -229,32 +229,33 @@ test('a user-picked board stays visible after a candidate arrives, including a r
   shots[1].image_file_id=files[0].file_id
   work['frame/e/s/b']={adopted:{value:id(20),human:true,version:id(8),file_version:id(30)}}
   const before=JSON.stringify({drama,project})
-  const show=async(find='')=>{
+  const show=async(find='',shot='b')=>{
     const page=await renderer().mount('components/drama/DramaProductionView.vue',{
       reader:{project,content:{ai_short_drama:drama},thumbnail:async file=>'blob:'+file,media:async file=>'blob:'+file},
-      q:key=>({view:'boards',episode:'e',scene:'s',shot:'b',find})[key]||'',
+      q:key=>({view:'boards',episode:'e',scene:'s',shot,find})[key]||'',
       shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects'
     })
     t.after(page.unmount)
     return page
   }
   const normal=await show()
-  assert.match(normal.html(),/data-testid="change-frame"/)
+  assert.match(normal.html(),/拍摄用图/)
   assert.doesNotMatch(normal.html(),/正在查看 · 未选用/)
   const search=await show('逆光版')
   assert.match(search.html(),/正在查看 · 未选用/)
   assert.doesNotMatch(search.html(),/data-testid="change-frame"|本镜分镜图已换/)
-  await search.click('range-toggle')
-  await search.click('pick-s-a')
-  await search.click('pick-s-b')
-  await search.click('prepare-range')
-  const group=search.html().split('aria-label="合并拍摄"').at(-1)
+  const wall=await show('逆光版','')
+  await wall.click('range-toggle')
+  await wall.click('pick-s-a')
+  await wall.click('pick-s-b')
+  await wall.click('prepare-range')
+  const group=wall.html().split('aria-label="合并拍摄"').at(-1)
   assert.equal(group.match(/class="project-media/g)?.length,1)
   assert.equal(JSON.stringify({drama,project}),before)
   work['frame/e/s/b'].adopted.file_version=id(99)
   const stale=await show()
   assert.doesNotMatch(stale.html(),/data-testid="change-frame"|本镜分镜图已换|正在查看 · 未选用/)
-  assert.match(stale.html(),/核对版本/)
+  assert.match(stale.html(),/核对选用/)
 })
 
 test('opening shooting shows the saved board while a deep link still opens the specified production version',async t=>{

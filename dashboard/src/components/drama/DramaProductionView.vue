@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {shotVideo,linkedVideo} from '../../platform/shot-video'
+import ShotRunVideo from './ShotRunVideo.vue'
+import {boardImages} from '../../platform/shot-board'
 import {workMedia} from '../../platform/production-board'
 import {readShotChoices} from '../../platform/shot-selection'
 import {useProductionWatch} from '../../platform/production-watch'
@@ -13,7 +16,7 @@ import { reviewPath } from '../../platform/set-review'
 import { spaceReviewTarget } from '../../platform/drama-set-review'
 import { rememberReviewContext, reviewContextKey } from '../../platform/set-review-memory'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaScene, type DramaShot } from '../../platform/project-reader'
-import { dramaText, materialPreview, stagePreview, sceneGallery, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
+import { dramaText, materialPreview, stagePreview, shotSummary, type ShotPreview } from '../../platform/drama-presentation'
 import { dramaDocumentVersion, workbench } from '../../platform/workbench'
 import ShotOrder from '../ShotOrder.vue'
 import ShotLook from './ShotLook.vue'
@@ -31,7 +34,7 @@ const props = defineProps<{
   shotLink: (sceneKey: string, shotKey: string, tab?: string) => RouteLocationRaw
 }>()
 
-const emit = defineEmits<{shoot:[key:string];saved:[];updated:[reader:ProjectReader]}>()
+const emit = defineEmits<{returnTo:[path:string,scroll:number];shoot:[key:string];saved:[];updated:[reader:ProjectReader]}>()
 const router = useRouter(), route = useRoute(), { appSDK, dashboardHost } = useHost()
 const reviewVersions = ref<Record<string, string>>({})
 const reviewTarget = (g: DramaGlobal) => spaceReviewTarget(project.value.project_id, project.value.revision_id, g, reviewVersions.value[g.key])
@@ -77,6 +80,12 @@ const wallChoices=computed(()=>new Map(scopedScenes.value.flatMap(scene=>scene.s
 
 function previewOf(sh: DramaShot): ShotPreview {
   const match=found.value?.get(sh) || sh
+  if(props.q('view')==='quality' && !wallChoices.value.get(sh)?.range){
+    const wait=currentWall.value && (!wallChoices.value.get(sh) || wallChoices.value.get(sh)?.single.conflict)
+    const fileId=shotVideo(sh,files.value,wallChoices.value.get(sh)?.single.file)
+    const selected=!!fileId && (wallChoices.value.get(sh)?.single.file || sh.selected_result_file_id)===fileId
+    return {tier:fileId?'ready':'missing',kind:fileId?'video':null,fileId,selected,badge:wait?'选用待核对':selected?'整镜已选用':'待选'}
+  }
   const result=currentWall.value ? wallChoices.value.get(sh) : undefined
   if (currentWall.value && !result)
     return {...stagePreview(sh,props.q('view'),filePath),selected:false,badge:'选用待核对'}
@@ -191,6 +200,7 @@ const found = computed(() => {
 function shotMatches(sh: DramaShot) {
   if (found.value && !found.value.has(sh)) return false
   const preview = previewOf(sh)
+  if(props.q('view')==='quality')return !!preview.fileId || !!wallChoices.value.get(sh)?.range || !!linkedVideo(project.value,sh)
   const status = props.q('status') || 'all'
   if (['boards','quality'].includes(props.q('view'))) {
     if(status==='ready')return preview.tier==='ready'
@@ -204,27 +214,31 @@ function shotMatches(sh: DramaShot) {
 }
 
 const visibleScenes = computed(() => scopedScenes.value.filter(s => s.shots.some(shotMatches)))
-const flatVisibleShotKeys = computed(() => visibleScenes.value.flatMap(s => s.shots.filter(shotMatches).map(sh => `${s.key}:${sh.key}`)))
+function orderedShots(scene:DramaScene){
+  const matches=scene.shots.filter(shotMatches)
+  return props.q('view')==='quality' ? matches.sort((a,b)=>Number(previewOf(a).selected)-Number(previewOf(b).selected)) : matches
+}
+function posterOf(shot:DramaShot){
+  const pin=framePin(shot,adoptions.value.get(shot),files.value)
+  return pin===undefined ? stagePreview(shot,'boards',filePath).fileId : pin
+}
+const flatVisibleShotKeys = computed(() => visibleScenes.value.flatMap(s => orderedShots(s).map(sh => `${s.key}:${sh.key}`)))
 
 const picked = computed(() => {
-  if (!board.value) return
+  if (!board.value || !props.q("shot")) return
   const requested = props.q('shot')
   const scene = requested ? activeScene.value : visibleScenes.value[0]
   if (!scene) return
   const shot = requested ? scene.shots.find(s => s.key === requested) : scene.shots.find(shotMatches)
-  if (!shot || !shotMatches(shot)) return
+  if (!shot || (terms.value.length && !found.value?.has(shot))) return
   const index = scene.shots.indexOf(shot)
   const neighbors = [scene.shots[index - 1], scene.shots[index + 1]]
   const versions = shot.versions.filter(v => v.purpose === 'storyboard' || v.purpose === 'keyframe')
   const preview = previewOf(shot)
-  // A version search may hide the standalone image. Never edit an unseen original.
-  const standalone = !fixedFrame(shot) && !preview.version &&
-    (!adoptions.value.get(shot)?.human || preview.selected) &&
-    (!versions.length || (!!preview.fileId && preview.fileId === shot.image_file_id))
-  return {scene, shot, neighbors, versions, preview, standalone}
+  return {scene, shot, neighbors, versions, preview}
 })
 const writable=computed(()=>!project.value.production_phase && !!project.value.can_write && project.value.revision_id===project.value.head_revision_id && !!props.reader.content?.ai_short_drama)
-const multi=ref(false), preparing=ref(false), changingFrame=ref(false)
+const multi=ref(false), preparing=ref(false)
 const picks=ref<ShotPick[]>([])
 const drafts=ref<Record<string,string>>({})
 watch(()=>project.value.revision_id,()=>{drafts.value={}})
@@ -239,7 +253,6 @@ function toggleShot(scene:string,shot:string){
   picks.value=includesShot(scene,shot)?picks.value.filter(p=>p.scene!==scene || p.shot!==shot):[...picks.value,{scene,shot}]
 }
 function toggleMulti(){
-  changingFrame.value=false
   preparing.value=false
   multi.value=!multi.value
   picks.value=[]
@@ -249,8 +262,27 @@ function chooseThrough(event:Event){
   if(end && startScene.value)picks.value=throughShot(startScene.value,picks.value[0].shot,end)
 }
 watch([()=>project.value.project_id,()=>props.q('view'),()=>episode.value?.key,()=>props.q('scene'),()=>props.q('shot'),()=>props.q('find'),()=>props.q('status')],()=>{
-  multi.value=false;preparing.value=false;changingFrame.value=false;picks.value=[]
+  multi.value=false;preparing.value=false;picks.value=[]
 })
+const frameKey=computed(()=>['frame',episode.value?.key,picked.value?.scene.key,picked.value?.shot.key].join('/'))
+const images=computed(()=>picked.value ? boardImages(picked.value.shot,files.value,work.value[frameKey.value]) : [])
+const base=ref<string>(),locked=ref(false)
+const shown=computed(()=>base.value!==undefined && (!base.value || images.value.includes(base.value)) ? base.value :
+  images.value.find(id=>id===picked.value?.preview.fileId) || images.value[0] || '')
+const gallery=computed(()=>({
+  id:project.value.project_id+'/'+frameKey.value,index:images.value.indexOf(shown.value),
+  items:images.value.map((fileId,i)=>({fileId,label:picked.value!.shot.title+' · '+(i+1)}))
+}))
+watch([frameKey,()=>project.value.project_id],()=>{base.value=undefined;locked.value=false})
+function showFrame(id:string){if(!locked.value)base.value=id}
+const wall=ref<{path:string;scroll:number}>()
+function rememberWall(){
+  wall.value={path:route.fullPath,scroll:dashboardHost.getScroll()}
+  if(props.q('view')==='quality')emit('returnTo',wall.value.path,wall.value.scroll)
+}
+watch(()=>route.fullPath,path=>{
+  if(path===wall.value?.path)dashboardHost.restoreScroll(wall.value.scroll)
+},{flush:'post'})
 const groups=computed(()=>{
   const here=picked.value
   if(!here || !episode.value)return []
@@ -387,7 +419,7 @@ function onGridKeydown(e: KeyboardEvent) {
   </template>
 
   <template v-else>
-    <div class="production-toolbar" role="toolbar" aria-label="镜头制作筛选工具栏">
+    <div v-if="!picked || multi" class="production-toolbar" role="toolbar" aria-label="镜头制作筛选工具栏">
       <select
         aria-label="分集"
         class="toolbar-select"
@@ -408,7 +440,7 @@ function onGridKeydown(e: KeyboardEvent) {
       </select>
 
       <select
-        aria-label="制作筛选"
+        v-if="q('view')!=='quality'" aria-label="制作筛选"
         class="toolbar-select"
         :value="q('status') || 'all'"
         @change="router.replace(link({ shot: undefined, status: ($event.target as HTMLSelectElement).value === 'all' ? undefined : ($event.target as HTMLSelectElement).value }))"
@@ -433,7 +465,7 @@ function onGridKeydown(e: KeyboardEvent) {
       </form>
 
       <button v-if="board && writable && visibleScenes.length" class="btn toolbar-btn" data-testid="range-toggle" :aria-pressed="multi" @click="toggleMulti">{{multi?'退出多选':'多选'}}</button>
-      <RouterLink class="btn toolbar-btn spaces-btn" :to="link({ view: 'spaces', find: undefined })">场景白模与灯光</RouterLink>
+      <RouterLink v-if="!board && q('view')!=='quality'" class="btn toolbar-btn spaces-btn" :to="link({ view: 'spaces', find: undefined })">场景白模与灯光</RouterLink>
     </div>
 
     <p v-if="q('scene') && !activeScene" class="empty">当前修订没有此场次，请切换全部场次查看。</p>
@@ -441,8 +473,24 @@ function onGridKeydown(e: KeyboardEvent) {
     <p v-else-if="board && q('shot') && !activeScene?.shots.some(sh => sh.key === q('shot'))" class="empty">当前修订没有这个镜头。
       <RouterLink :to="link({ shot: undefined })">返回整场分镜</RouterLink>
     </p>
-    <div v-else-if="visibleScenes.length" :class="{ storyboard: board, 'changing-frame': changingFrame, 'one-result': terms.length && flatVisibleShotKeys.length===1 }">
-    <div class="shot-wall" data-roving-grid="true" @keydown="onGridKeydown">
+    <div v-else-if="visibleScenes.length || picked" :class="{ storyboard: board, 'changing-frame': picked && !multi, multi }">
+    <section v-if="picked && !multi" class="frame-view">
+      <header>
+        <RouterLink class="btn" :to="wall?.path || link({shot:undefined,version:undefined})" replace>返回分镜</RouterLink>
+        <strong>{{picked.shot.key}} · {{picked.shot.title}}</strong>
+        <span v-if="shown && shown===picked.shot.image_file_id">拍摄用图</span>
+      </header>
+      <ProjectMedia v-if="shown" class="frame-main" :reader="reader" kind="image" :file-id="shown" thumbnail contain :edge="640"
+        :label="picked.shot.title" :gallery="gallery" @gallery-pick="showFrame"/>
+      <div v-else class="frame-main empty">{{images.length?'从头画':'画第一张分镜图'}}<p>{{shotSummary(picked.shot.overview,drama)}}</p></div>
+      <div v-if="images.length>1 || (!shown && images.length)" class="frame-strip" aria-label="本镜候选">
+        <button v-for="(id,i) in images" :key="id" :disabled="locked" :aria-pressed="shown===id" @click="showFrame(id)">
+          <ProjectMedia inert :reader="reader" kind="image" :file-id="id" thumbnail contain :label="'候选 '+(i+1)"/>
+          {{id===picked.shot.image_file_id?'拍摄用图':'候选 '+(i+1)}}
+        </button>
+      </div>
+    </section>
+    <div v-else class="shot-wall" data-roving-grid="true" @keydown="onGridKeydown">
       <section v-for="s in visibleScenes" :key="s.key" class="scene-section">
         <header class="scene-group-head">
           <h3 class="scene-title">{{ s.title }}</h3>
@@ -451,16 +499,19 @@ function onGridKeydown(e: KeyboardEvent) {
 
         <div class="production-grid shot-wall-grid">
           <article
-            v-for="sh in s.shots.filter(shotMatches)"
+            v-for="sh in orderedShots(s)"
             :key="sh.key"
             class="production-card shot-card"
             :class="{ picked: multi ? includesShot(s.key,sh.key) : picked?.shot === sh }"
             @mouseenter="onCardHover($event, true)"
             @mouseleave="onCardHover($event, false)"
           >
-            <div class="shot-stage">
+            <div class="shot-stage" :inert="board">
+              <ShotRunVideo v-if="q('view')==='quality' && !previewOf(sh).fileId && linkedVideo(project,sh)" :project="project" :task="linkedVideo(project,sh)!" :label="sh.title" compact>
+                <ProjectMedia v-if="posterOf(sh)" inert :reader="reader" :file-id="posterOf(sh)" kind="image" :label="sh.title" thumbnail contain/>
+              </ShotRunVideo>
               <ProjectMedia
-                v-if="previewOf(sh).fileId && previewOf(sh).kind"
+                v-else-if="previewOf(sh).fileId && previewOf(sh).kind"
                 :reader="reader"
                 :file-id="previewOf(sh).fileId"
                 :kind="previewOf(sh).kind!"
@@ -468,10 +519,10 @@ function onGridKeydown(e: KeyboardEvent) {
                 thumbnail
                 contain
                 :edge="640"
-                :gallery="previewOf(sh).kind === 'image' ? sceneGallery(s, sh.key, previewOf) : undefined"
+
               />
               <button v-else-if="multi" class="shot-slate" :disabled="preparing" :aria-pressed="includesShot(s.key,sh.key)" tabindex="-1" @click="toggleShot(s.key,sh.key)">{{sh.title}}</button>
-              <RouterLink v-else class="shot-slate" :replace="board" :to="shotLink(s.key, sh.key)" tabindex="-1" :aria-label="sh.title">
+              <RouterLink v-else class="shot-slate" :to="shotLink(s.key, sh.key)" tabindex="-1" :aria-label="sh.title">
                 <svg class="slate-reticle" viewBox="0 0 160 90" aria-hidden="true">
                   <rect x="14" y="12" width="132" height="66" rx="4" fill="none" stroke="currentColor" stroke-width="0.75" stroke-dasharray="4 3" opacity="0.45" />
                   <line x1="80" y1="28" x2="80" y2="62" stroke="currentColor" stroke-width="0.75" opacity="0.4" />
@@ -496,7 +547,7 @@ function onGridKeydown(e: KeyboardEvent) {
             </button>
             <RouterLink v-else
               class="shot-body roving-item"
-              :replace="board"
+              @click="rememberWall"
               :aria-current="picked?.shot === sh ? 'true' : undefined"
               :tabindex="shotFlatIndex(s.key, sh.key) === activeCardIndex ? 0 : -1"
               :to="shotLink(s.key, sh.key)"
@@ -550,15 +601,18 @@ function onGridKeydown(e: KeyboardEvent) {
         </div>
       </header>
       <template v-if="writable">
-        <small v-if="picked.standalone && picked.preview.selected">本镜分镜图已换，原片和剪辑保留。</small>
-        <button v-if="picked.standalone" class="btn" data-testid="change-frame" @click="changingFrame=!changingFrame">{{changingFrame?'取消换图':'修改画面'}}</button>
-        <small v-else-if="!picked.preview.version">本镜分镜图不可用，请核对版本。</small>
-        <ShotPreparation v-if="changingFrame && picked.standalone" :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),episode.key,picked.scene.key,picked.shot.key])" :reader="reader" @updated="emit('updated',$event)"
-          :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:picked.shot.image_file_id}" @saved="emit('saved')"/>
+        <button v-if="shown && !fixedFrame(picked.shot)" class="btn" :disabled="locked" @click="showFrame('')">从头画</button>
+
+        <small v-if="fixedFrame(picked.shot) || framePin(picked.shot,adoptions.get(picked.shot),files)===null">已固定制作版本，请在版本中核对选用。</small>
+        <ShotPreparation v-else :key="JSON.stringify([project.project_id,dramaDocumentVersion(project),frameKey,shown])"
+          :description="notes.get(picked.shot)?.board?.value ?? shotSummary(picked.shot.overview,drama)"
+          :adopted="picked.shot.image_file_id || ''" @locked="locked=$event" @candidate="base=$event" :reader="reader" @updated="emit('updated',$event)"
+          :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:shown || null}" @saved="emit('saved')"/>
         <button v-for="g in groups" :key="g.key" class="btn" :disabled="!g.valid" @click="picks=g.list;multi=true;preparing=true">
           {{g.label}} · {{g.valid?'查看合拍要求':'镜序已变，请核对'}}
         </button>
       </template>
+      <details><summary>镜头资料与造型</summary>
       <div class="joins">
         <template v-for="(neighbor,i) in picked.neighbors" :key="i">
           <RouterLink v-if="neighbor" replace :to="link({episode:episode.key,scene:picked.scene.key,shot:neighbor.key,find:undefined,status:undefined})">
@@ -594,10 +648,12 @@ function onGridKeydown(e: KeyboardEvent) {
         <summary>本场原文 · {{ picked.scene.title }}</summary>
         <DramaProse :text="picked.scene.overview" :drama="drama"/>
       </details>
+      </details>
     </aside>
-    <p v-else-if="board" class="empty">当前镜头不在筛选结果中，请重新选择。</p>
     </div>
 
+    <p v-else-if="q('view')==='quality' && currentWall && !choices" class="empty">选用待核对　<button class="btn" @click="emit('saved')">重新读取</button></p>
+    <p v-else-if="q('view')==='quality'" class="empty">还没有拍摄视频　<RouterLink :to="link({tab:'desk',view:undefined,scene:undefined,episode:undefined,shot:undefined})">去拍摄</RouterLink></p>
     <p v-else class="empty">暂无匹配镜头，请调整分集、场次或筛选条件。</p>
   </template>
 </template>
@@ -676,13 +732,26 @@ function onGridKeydown(e: KeyboardEvent) {
   border-color: var(--accent);
 }
 
+.storyboard:not(.multi):not(.changing-frame) {display:block}
+.storyboard .shot-card {position:relative}
+.storyboard .shot-card .shot-body {position:static}
+.storyboard .shot-card .shot-body::after {content:"";position:absolute;inset:0;z-index:4;cursor:pointer}
+.frame-view {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:14px}
+.frame-view header,.frame-strip {display:flex;align-items:center;gap:12px}
+.frame-view header {flex-wrap:wrap}
+.frame-view .frame-main {width:100%;max-width:100%;height:clamp(280px,54vh,730px);aspect-ratio:auto;background:#101112;border-radius:12px}
+.frame-main:deep(.image-open),.frame-main:deep(img) {width:100%;height:100%;max-height:100%;object-fit:contain;min-height:0;background:#101112}
+.frame-main:deep(.image-open) {grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.frame-strip {overflow:auto;padding:2px}
+.frame-strip button {flex:0 0 108px;border:2px solid transparent;border-radius:10px;padding:4px;background:var(--panel);color:inherit;cursor:pointer}
+.frame-strip button[aria-pressed=true] {border-color:var(--accent)}
+.frame-strip :deep(.project-media) {pointer-events:none}
 .storyboard {display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,24%,360px);gap:18px;align-items:start}
 @media (min-width:1100px) {
   .storyboard.changing-frame {grid-template-columns:minmax(0,1fr) clamp(370px,36%,580px)}
 }
 .storyboard .shot-wall-grid {grid-template-columns:repeat(3, minmax(0, 1fr));gap:12px}
-.storyboard.one-result .shot-card {grid-column:1 / -1}
-.storyboard.one-result .shot-stage {max-height:55vh}
+
 .pick-shot {width:100%;font:inherit;text-align:left;cursor:pointer;background:transparent;color:inherit;border:0}
 .pick-shot[aria-pressed=true] {color:var(--accent)}
 .pick-shot:disabled[aria-pressed=true] {opacity:1;cursor:default}
@@ -710,7 +779,7 @@ function onGridKeydown(e: KeyboardEvent) {
 }
 @media (max-width:900px) {
   .storyboard {grid-template-columns:minmax(0,1fr)}
-  .storyboard .shot-wall {max-height:46vh;overflow:auto;padding:2px}
+  .storyboard.multi .shot-wall {max-height:46vh;overflow:auto;padding:2px}
   .board-notes {position:static;max-height:none}
 }
 .shot-wall {
@@ -793,10 +862,10 @@ function onGridKeydown(e: KeyboardEvent) {
   background: #0d1210;
 }
 
-.storyboard .shot-stage :deep(.image-open) {
+.shot-stage :deep(.shot-run .image-open), .storyboard .shot-stage :deep(.image-open) {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
-.storyboard .shot-stage :deep(.image-open > img) {
+.shot-stage :deep(.shot-run .image-open > img), .storyboard .shot-stage :deep(.image-open > img) {
   object-fit: contain;
   min-height: 0;
   min-width: 0;

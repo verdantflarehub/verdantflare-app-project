@@ -11,6 +11,7 @@ import { contentChanges, createProjectEditor, verifyEditReadback, type EditChang
 import { useHost } from '../platform/host'
 import ProjectMedia from './ProjectMedia.vue'
 import ProjectCoverCrop from './ProjectCoverCrop.vue'
+import { dramaPoster } from '../platform/drama-card'
 import { coverFile, coverMetadata, defaultCoverPosition } from '../platform/cover-position'
 import CreateProjectPage from '../pages/CreateProjectPage.vue'
 import { createProjectCreator, type CreateResult } from '../platform/project-create'
@@ -25,7 +26,31 @@ const project = computed(() => baseReader.value.project!)
 const dialog = ref<HTMLDialogElement>(), name = ref(props.mode === 'rename' ? project.value.manifest.name : '')
 const image = ref(props.mode === 'cover' ? coverFile(props.reader.content) || '' : '')
 const position = ref(props.reader.content?.cover_position || defaultCoverPosition())
-watch(image, () => { position.value = defaultCoverPosition() })
+const fill=ref(!!image.value && !!props.reader.content?.cover_position)
+const automatic=ref(!props.reader.content?.cover_file_id && !props.reader.content?.cover_placeholder)
+const previewCover = computed(() => {
+  const content = baseReader.value.content
+  if (!automatic.value || !content) return image.value
+  return dramaPoster({...content, cover_file_id:null, cover_placeholder:false}, project.value.manifest.files).file
+})
+watch(image, () => { position.value = defaultCoverPosition();fill.value=false })
+const coverNames=computed(()=>{
+ const names=new Map<string,string>()
+ const content=baseReader.value.content
+ for(const w of content?.image?.works||[])for(const v of w.versions)for(const r of v.file_refs)
+   if(r.purpose==='output')names.set(r.file_id,w.title+' · '+v.label)
+ for(const item of [...(content?.music?.songs||[]),...(content?.video?.storyboards||[])])
+   if(item.image_file_id)names.set(item.image_file_id,item.title)
+ for(const shot of content?.creative_video?.shots||[])if(shot.storyboard_file_id)names.set(shot.storyboard_file_id,shot.key+' · 分镜')
+ for(const asset of content?.ai_short_drama?.globals||[])for(const v of asset.versions)
+   for(const r of v.file_refs)names.set(r.file_id,asset.name+' · '+v.label)
+ for(const ep of baseReader.value.content?.ai_short_drama?.episodes||[])for(const scene of ep.scenes)for(const shot of scene.shots){
+  if(shot.image_file_id)names.set(shot.image_file_id,shot.title)
+  for(const version of shot.versions)for(const file of version.file_refs)
+   if(!names.has(file.file_id))names.set(file.file_id,shot.title+' · '+version.label)
+ }
+ return names
+})
 const description = ref(''), prompt = ref(''), role = ref<'lead' | 'support'>('lead'), source = ref('')
 const sources = ref<ProjectItem[]>([]), error = ref(''), busy = ref(false), hidden = ref(false), state = ref<EditState>('unknown'), pending = ref(false)
 const songs = ref<ScoreSong[]>([]), song = ref(''), sourceRevision = ref('')
@@ -95,7 +120,11 @@ function preview(){
   }catch(e){error.value=(e as Error).message}
 }
 const title = { 'object-text':'MCP 对话 · '+props.textTarget?.title, rename: '重命名项目', cover: '修改封面', extension: '新建写真集', cast: '引用角色', 'remove-cast': '移出片中角色', 'music-source': '关联配乐来源' }[props.mode]
-const images = computed(() => project.value.manifest.files.filter(f => /\.(png|jpe?g|webp|gif)$/i.test(f.path)))
+const images = computed(() => {
+  const files=project.value.manifest.files.filter(f => !f.path.startsWith("workbench/mask/") && /\.(png|jpe?g|webp|gif)$/i.test(f.path))
+  const current=baseReader.value.content?.cover_file_id
+  return props.mode==='cover' ? files.sort((a,b)=>Number(b.file_id===current)-Number(a.file_id===current)) : files
+})
 let alive = true, editor: ReturnType<typeof createProjectEditor> | undefined
 const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
 try { editor = createProjectEditor(appSDK, window.localStorage, project.value.project_id); pending.value = !!editor.pending() } catch (cause) { error.value = String(cause instanceof Error ? cause.message : cause) }
@@ -122,7 +151,7 @@ async function changes(): Promise<EditChanges> {
   }
   const content = await readContent()
   if(props.mode==='object-text')updateObjectText(content,props.textTarget!,proposal.value)
-  if (props.mode === 'cover') Object.assign(content, coverMetadata(image.value, position.value))
+  if (props.mode === 'cover') Object.assign(content, automatic.value ? {cover_file_id:null,cover_position:null,cover_placeholder:false} : coverMetadata(image.value, fill.value?position.value:null))
   if (props.mode === 'extension') {
     const body = content.character
     body.extensions ||= []
@@ -271,7 +300,23 @@ onBeforeUnmount(() => { alive = false; clearMusic(); editor?.dispose(); if (base
       <p v-if="mode === 'extension'" class="muted" data-testid="album-limit-hint">单本写真集最多 {{ ALBUM_ITEM_LIMIT }} 张结果图，超过时服务端拒绝保存；通用参考图上限不变。</p>
       <template v-if="mode === 'extension'"><label>概述<textarea v-model="description" rows="3" :disabled="busy || hidden" /></label><label>提示词<textarea v-model="prompt" rows="3" :disabled="busy || hidden" /></label></template>
       <template v-if="mode === 'cast'"><label>来源角色<select v-model="source" required :disabled="busy || hidden"><option value="" disabled>选择角色项目</option><option v-for="p in sources" :key="p.project_id" :value="p.project_id">{{ p.name }}</option></select></label><label>本片身份<select v-model="role" :disabled="busy || hidden"><option value="lead">主角</option><option value="support">配角</option></select></label><button v-if="resumeSource" type="button" class="btn source-create" :disabled="busy || hidden" @click="sourceCreating = hasPendingCastSource()">恢复原角色关联</button></template>
-      <template v-if="mode === 'cover' || mode === 'extension' || mode === 'cast'"><label>{{ mode === 'cover' ? '项目封面' : '使用当前项目已有图片（可选）' }}<select v-model="image" :disabled="busy || hidden"><option value="">{{ mode === 'cover' ? '不设置封面' : '暂不选择' }}</option><option v-for="f in images" :key="f.file_id" :value="f.file_id">{{ f.path }}</option></select></label><ProjectCoverCrop v-if="image && mode === 'cover'" v-model:position="position" :reader="baseReader" :file-id="image" :disabled="busy || hidden" /><ProjectMedia v-else-if="image" :reader="baseReader" :file-id="image" kind="image" label="所选图片" /><button v-if="mode === 'cover' && image" type="button" class="btn" :disabled="busy || hidden" @click="image = ''">恢复类型占位</button><p v-else-if="!images.length" class="muted">当前项目没有可选图片。</p></template>
+      <template v-if="mode==='cover'">
+        <div class="actions">
+          <button type="button" class="btn" :aria-pressed="automatic" :disabled="busy || hidden" @click="automatic=true;image=''">自动</button>
+          <button type="button" class="btn" :aria-pressed="!automatic && !image" :disabled="busy || hidden" @click="automatic=false;image=''">不设置封面</button>
+          <button v-if="!automatic && image" class="btn" type="button" :disabled="busy || hidden" @click="fill=!fill">{{fill?'显示完整':'铺满'}}</button>
+        </div>
+        <ProjectCoverCrop v-if="previewCover" v-model:position="position" :fill="!automatic && fill" :reader="baseReader" :file-id="previewCover" :disabled="busy || hidden" />
+        <p v-else-if="automatic" class="muted">暂无自动封面，可在下方选图。</p>
+        <div class="cover-choices">
+          <button type="button" v-for="(f,i) in images" :key="f.file_id" :disabled="busy || hidden" :aria-pressed="!automatic && image===f.file_id" @click="automatic=false;image=f.file_id">
+            <ProjectMedia inert :reader="baseReader" :file-id="f.file_id" thumbnail contain kind="image" label="封面候选"/>
+            {{coverNames.get(f.file_id)||'图片 '+(i+1)}}
+          </button>
+        </div>
+        <p v-if="!images.length" class="muted">当前项目没有可选图片。</p>
+      </template>
+      <template v-if="mode === 'extension' || mode === 'cast'"><label>使用当前项目已有图片（可选）<select v-model="image" :disabled="busy || hidden"><option value="">暂不选择</option><option v-for="f in images" :key="f.file_id" :value="f.file_id">{{ f.path }}</option></select></label><ProjectMedia v-if="image" :reader="baseReader" :file-id="image" kind="image" label="所选图片" /><p v-else-if="!images.length" class="muted">当前项目没有可选图片。</p></template>
       <p v-if="mode === 'remove-cast'">移出当前片中的角色引用，来源角色项目保留。</p>
       <div class="actions"><button type="button" class="btn" :disabled="busy" @click="close">取消</button><button type="submit" class="btn primary" :disabled="busy || hidden || !editor || (mode === 'music-source' && !selectedSong)">保存</button></div>
     </form>
@@ -279,7 +324,11 @@ onBeforeUnmount(() => { alive = false; clearMusic(); editor?.dispose(); if (base
 </template>
 
 <style scoped>
-.edit-dialog { position:fixed; inset:5vh 0 auto; width:min(620px,calc(100vw - 32px)); max-height:90vh; margin:auto; padding:24px; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--ink); overflow:auto; }.edit-dialog::backdrop { background:var(--aside); opacity:.85; }header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }h2 { font-size:20px; }form,label { display:grid; gap:12px; }form { gap:18px; }input,select,textarea { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--subtle); color:var(--ink); width:100%; }textarea { resize:vertical; }.actions { display:flex; gap:12px; justify-content:flex-end; flex-wrap:wrap; margin-top:20px; }.error { color:var(--danger); margin-bottom:16px; }.muted { color:var(--muted); }.source-create { color:var(--accent); }.edit-dialog :deep(.image-open img) { max-height:240px; width:auto; object-fit:contain; }
+.edit-dialog { position:fixed; inset:5vh 0 auto; width:min(620px,calc(100vw - 32px)); max-height:90vh; margin:auto; padding:24px; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--ink); overflow:auto; }.edit-dialog::backdrop { background:var(--aside); opacity:.85; }header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }h2 { font-size:20px; }form,label { display:grid; gap:12px; }form { gap:18px; }input,select,textarea { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--subtle); color:var(--ink); width:100%; }textarea { resize:vertical; }.actions { display:flex; gap:12px; justify-content:flex-end; flex-wrap:wrap; margin-top:20px; }.error { color:var(--danger); margin-bottom:16px; }.muted { color:var(--muted); }.source-create { color:var(--accent); }.edit-dialog > form > .project-media :deep(.image-open img) { max-height:240px; width:auto; object-fit:contain; }
 form, label, select { min-width: 0; }
 .edit-dialog :deep(.audio .media-state) { min-height: 0; padding: 0; justify-content: flex-start; }
+.cover-choices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-height:280px;overflow:auto}
+.cover-choices button {min-width:0;border:2px solid transparent;background:var(--subtle);color:inherit;cursor:pointer;border-radius:8px;padding:4px;overflow-wrap:anywhere}
+.cover-choices :deep(.project-media){pointer-events:none}
+.edit-dialog button[aria-pressed=true]{border-color:var(--accent)}
 </style>

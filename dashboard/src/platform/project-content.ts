@@ -231,7 +231,7 @@ export function parseProjectContent(raw: string, project: ProjectOpen): ProjectC
   const category = d.category as Category
   if (['image', 'character', 'music', 'video', 'ai_short_drama', 'creative_video'].some(key => key !== category && d[key] != null)) invalid()
   const result: ProjectContent = { schema_version: 1, kind: 'project-content', category, overview: text(d.overview), cover_file_id: reference(d.cover_file_id) }
-  result.cover_position = coverPosition(d.cover_position)
+  if (d.cover_position != null) result.cover_position = coverPosition(d.cover_position)
   if (d.cover_placeholder !== undefined && typeof d.cover_placeholder !== 'boolean') invalid()
   result.cover_placeholder = d.cover_placeholder === true
   if (result.cover_placeholder && result.cover_file_id) invalid()

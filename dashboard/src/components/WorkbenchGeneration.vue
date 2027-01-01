@@ -240,12 +240,20 @@ watch(option, (m) => {
   quality.value = m?.qualityProfiles[0] || ''
   seconds.value = m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
 })
-watch(
-  [() => props.fields.reference?.value, imageCount, selecting],
-  () => {
-    selected.value = 0
-  },
-)
+const modelKey = (m: Model) => JSON.stringify([m.model, m.path, m.mode, m.revision])
+function rememberModel() {
+  if (!frame.value || !option.value) return
+  try { sessionStorage.setItem(key+'.model', modelKey(option.value)) } catch { /* Optional preference. */ }
+}
+watch(choices, available => {
+  selected.value = 0
+  if (!frame.value) return
+  try {
+    const saved = sessionStorage.getItem(key+'.model')
+    const index = available.findIndex(m => modelKey(m) === saved)
+    if (index >= 0) selected.value = index
+  } catch { /* Keep the first supported model. */ }
+})
 function call(args: Record<string, unknown>) {
   return appSDK.capabilities.call(
     'project.creation',
@@ -390,6 +398,15 @@ function draftRequest(action: 'quote'|'submit', intentId: string) {
 const cost = ref<{ detail:string; lines:string[]; uncertain:boolean; signature:string }>()
 let epoch = 0
 function cancelQuote() { epoch++; cost.value = undefined }
+// Preparing a frame writes fresh field versions. Compare the actual confirmed
+// inputs across that write and use the new revision for the request.
+function confirmedDraft() {
+  const inputs = frame.value ? ['reference','guide','region'].map(k => {
+    const value = props.fields[k]?.value || ''
+    return [value, k==='region' ? '' : props.project.manifest.files.find(f=>f.file_id===value)?.content_ref.version_id]
+  }) : versions.value
+  return JSON.stringify([props.project.project_id, props.object, inputs, draftRequest('submit','')])
+}
 function signature() {
   return JSON.stringify([props.project.project_id, props.project.revision_id, props.medium, props.object, versions.value,
     props.fields.generation?.version, draftRequest('quote','')])
@@ -419,7 +436,7 @@ async function run(submit: boolean, confirmCost = false) {
       : '先保存修改，再查询 ' + detail + ' 的消耗？本次不会生成。'))) return
     if (props.unsaved) {
       const currentSession = session
-      const draft = JSON.stringify([props.project.project_id, props.object, versions.value, draftRequest('submit','')])
+      const draft = confirmedDraft()
       busy.value = true
       try {
         if (!(await props.prepare?.())) return
@@ -429,7 +446,7 @@ async function run(submit: boolean, confirmCost = false) {
       if (!active || props.unsaved || !ready.value || outstanding.value || option.value !== m ||
           props.fields.generation?.version !== startingVersion) return
       if (directImage && (session !== currentSession || !exempt.value ||
-          draft !== JSON.stringify([props.project.project_id, props.object, versions.value, draftRequest('submit','')]))) return
+          draft !== confirmedDraft())) return
     }
     const snapshot = signature()
     if (!directImage && !confirmCost) {
@@ -572,7 +589,7 @@ async function run(submit: boolean, confirmCost = false) {
     </template>
     <template v-else-if="option">
       <span v-if="choices.length === 1">{{ modelLabel(option) }}</span>
-      <select v-else data-testid="generation-model" aria-label="生成模型" v-model="selected">
+      <select v-else data-testid="generation-model" aria-label="生成模型" v-model="selected" @change="rememberModel">
         <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
       <span v-if="selecting || (editing(option) && option.edit?.inheritAspect)">沿用原画幅</span>
@@ -620,7 +637,7 @@ async function run(submit: boolean, confirmCost = false) {
       data-testid="generate"
       @click="run(true)"
     >
-      {{ exempt ? (unsaved ? '保存并生成图片' : '生成图片') : (unsaved ? '保存并查看消耗' : '查看消耗') }}
+      {{ object.startsWith('frame/') ? (exempt ? '生成分镜图' : '生成分镜图 · 查看消耗') : exempt ? (unsaved ? '保存并生成图片' : '生成图片') : (unsaved ? '保存并查看消耗' : '查看消耗') }}
     </button>
     <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}

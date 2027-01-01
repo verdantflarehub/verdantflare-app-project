@@ -140,7 +140,7 @@ test('cover parsing and save metadata retain legacy fallback, fixed file and cro
   const owner = project(); owner.manifest.category = 'character'
   const raw = { schema_version: 1, kind: 'project-content', category: 'character', character: { portrait_file_id: id(10) } }
   const legacy = parseProjectContent(JSON.stringify(raw), owner)
-  assert.equal(coverFile(legacy), id(10)); assert.deepEqual(legacy.cover_position, { x: 50, y: 0 })
+  assert.equal(coverFile(legacy), id(10)); assert.equal(legacy.cover_position, undefined)
   const selected = { ...raw, ...coverMetadata(id(10), { x: 0, y: 87.5 }) }
   const saved = parseProjectContent(JSON.stringify(selected), owner)
   assert.deepEqual(saved.cover_position, { x: 0, y: 87.5 }); assert.equal(coverFile(saved), id(10))

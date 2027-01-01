@@ -4,10 +4,10 @@ import { ProjectReader, type ProjectItem } from '../platform/project-reader'
 import { accessStatus } from '../platform/client'
 import ProjectMedia from './ProjectMedia.vue'
 import { useVisible } from '../platform/visible'
-import { coverFile, defaultCoverPosition, type CoverPosition } from '../platform/cover-position'
+import { defaultCoverPosition, type CoverPosition } from '../platform/cover-position'
 import { dramaPoster, dramaProgress } from '../platform/drama-card'
 import DramaIcon from './drama/DramaIcon.vue'
-const status=ref(''), source=ref('')
+const status=ref(''), fill=ref(false)
 const emit = defineEmits<{
   access: [item: ProjectItem, rights: Pick<ProjectItem, 'can_write' | 'can_delete'> | 401 | 403]
 }>()
@@ -18,7 +18,7 @@ const position = ref<CoverPosition>(defaultCoverPosition())
 let generation = 0
 watch(() => [props.project.project_id, props.project.head_revision_id], () => {
   generation++; reader.value?.dispose(); reader.value = null; fileID.value = null
-  status.value=''; source.value=''
+  status.value=''; fill.value=false
 })
 watch(() => [visible.value, props.project.project_id, props.project.head_revision_id], async () => {
   if (!visible.value || reader.value) return
@@ -36,9 +36,10 @@ watch(() => [visible.value, props.project.project_id, props.project.head_revisio
       }
       const poster=dramaPoster(next.content,project.manifest.files)
       fileID.value=poster.file
-      source.value=poster.source
+
       status.value=dramaProgress(next.content?.ai_short_drama,project.manifest.files)
-    } else fileID.value = coverFile(next.content)
+    } else fileID.value = dramaPoster(next.content,next.project!.manifest.files).file
+    fill.value=!!next.content?.cover_file_id && !!next.content.cover_position
     position.value = next.content?.cover_position || defaultCoverPosition()
   } catch (cause) { if (current === generation) {
       const denied = accessStatus(cause)
@@ -60,8 +61,8 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
       :label="project.name"
       thumbnail
       :edge="640"
-      :contain="project.category === 'image'"
-      :object-position="position"
+      :contain="!fill"
+      :object-position="fill ? position : undefined"
     />
     <DramaIcon v-else-if="project.category==='ai_short_drama'" kind="film" class="placeholder"/>
     <span v-else aria-hidden="true">{{
@@ -71,21 +72,21 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
           ? "▷"
           : "◉"
     }}</span>
-    <small v-if="source" class="cover-source">{{source}}</small>
+
     <small v-if="status" class="cover-progress" data-testid="card-progress">{{status}}</small>
   </div>
 </template>
 
 <style scoped>
 .project-cover .placeholder { width:38px; height:38px; color:var(--muted) }
-.cover-progress,.cover-source {
+.cover-progress {
   position:absolute; z-index:1; left:10px; background:rgba(12,16,22,.82); color:#fafafa;
   padding:5px 9px; font-size:12px; line-height:1.4; border-radius:6px;
   max-width:calc(100% - 20px); white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
   font-variant-numeric:tabular-nums; pointer-events:none;
 }
 .cover-progress {bottom:10px}
-.cover-source {top:10px}
+
 .project-cover {
   position:relative;
   aspect-ratio: 16 / 10;
@@ -100,7 +101,9 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
   color: var(--accent);
 }
 .project-cover > :deep(.project-media) {
-  width: 100%;
+  width:100%;height:100%;aspect-ratio:16/10;min-height:0;
   border-radius: 0;
 }
+.project-cover :deep(.image-open) {grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.project-cover :deep(.image-open img) {height:100%;max-height:100%;width:100%;min-height:0}
 </style>

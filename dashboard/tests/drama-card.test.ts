@@ -30,13 +30,13 @@ test('versioned boards and keyframes count once per shot and keep the selected i
  assert.equal(dramaProgress({...empty,episodes:[{scenes:[{shots:[shot]}]}]},[]),'计划 1 镜')
  assert.deepEqual(dramaPoster({ai_short_drama:body,cover_placeholder:true},files),{file:null,source:''})
 })
-test('explicit cover removal wins, then selected material and only current storyboard pictures are used',()=>{
+test('explicit cover removal wins, then current storyboard pictures, never a character portrait',()=>{
   const body={...empty,episodes:[ep('one')],globals:[{kind:'character',
     selected_versions:[{state_key:'adult',version_key:'v'}],
     versions:[{key:'v',state_key:'adult',file_refs:[{purpose:'image',file_id:'portrait'}]}]}]}
   const files=[{file_id:'frame',path:'frame.png'},{file_id:'portrait',path:'portrait.jpg'}]
   const content={ai_short_drama:body}
-  assert.deepEqual(dramaPoster(content,files),{file:'portrait',source:'已选素材'})
+  assert.deepEqual(dramaPoster(content,files),{file:'frame',source:'分镜'})
   assert.equal(dramaPoster({...content,cover_placeholder:true},files).file,null)
   assert.equal(dramaPoster({...content,cover_file_id:'poster'},files).file,'poster')
   body.globals[0].selected_versions[0].state_key='child'
@@ -68,4 +68,13 @@ test('drama card only opens its fixed revision once in view and suppresses outda
   assert.match(newer.html(),/项目已更新/)
   assert.doesNotMatch(newer.html(),/尚未添加内容/)
   newer.unmount()
+})
+test('automatic covers use the displayed output or the project’s own images, never process data or MV artwork',()=>{
+  const files=['photo','other','record','mv'].map(file_id=>({file_id,path:file_id+'.png'}))
+  const output=(key:string)=>({key,file_refs:[{purpose:'record',file_id:'record'},{purpose:'output',file_id:key}]})
+  const image={works:[{display_version_key:'photo',versions:[output('other'),output('photo')]}]}
+  assert.equal(dramaPoster({image},files).file,'photo')
+  assert.equal(dramaPoster({music:{songs:[{image_file_id:'photo'}],mvs:[{image_file_id:'mv'}]}},files).file,'photo')
+  assert.equal(dramaPoster({creative_video:{shots:[{storyboard_file_id:'photo'}]}},files).file,'photo')
+  assert.equal(dramaPoster({music:{songs:[],mvs:[{image_file_id:'mv'}]}},files).file,null)
 })

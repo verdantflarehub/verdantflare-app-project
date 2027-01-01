@@ -585,7 +585,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             <button type="button" class="btn" @click="openSetReview">进入片场审阅 →</button>
           </section>
 
-          <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
+          <DramaTips v-if="!appearance(material)" :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
         </aside>
       </div>
     </template>
@@ -931,7 +931,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             </DramaVersions>
             <p v-else-if="!material.states.length" class="line-note muted">状态尚未整理，不默认视为干净、完好或日景 · 尚未登记制作版本，已有文件保留原记录。</p>
 
-            <section v-if="state" class="panel">
+            <section v-if="state?.marks.length" class="panel">
               <h2>{{material.kind==='character' ? state.name+' · 造型细节' : '连续性细节'}}</h2>
               <div v-for="mark in state.marks" :key="mark.key" class="material-mark">
                 <h3>{{ mark.kind === '造型设定' && mark.part === '整体' ? '造型设定' : mark.part === '按原文' && mark.side === '按原文' ? '连续性要求' : mark.part + ' · ' + mark.side }}</h3>
@@ -941,7 +941,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
               <p v-if="!state.marks.length" class="muted">{{ material.kind==='character' ? '此形象尚未填写造型细节。' : '此状态尚未填写额外细节。' }}</p>
               <DramaDocument v-for="(r, i) in state.definition_refs" :key="`${r.file_id}:${i}`" :reader="reader" :file-id="r.file_id" :anchor="r.anchor" :initially-expanded="!!r.anchor" :title="`状态依据 ${i + 1}`" />
             </section>
-            <p v-else class="line-note muted">状态依据尚未整理。</p>
+
           </template>
 
           <section v-if="tab === 'script' || (material.kind !== 'location' && material.definition_refs.length)" class="panel manuscript">
@@ -1058,7 +1058,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
 
           <DramaPublication v-if="tab === 'materials' && (!appearance(material) || candidates.length)" :reader="reader" :candidates="candidates" />
 
-          <section class="panel usage-panel">
+          <section v-if="usages.length" class="panel usage-panel">
             <details>
               <summary>查看使用位置 · {{ usages.length }} 处</summary>
               <p v-if="!usages.length" class="muted">尚未关联使用位置。</p>
@@ -1073,7 +1073,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
             </details>
           </section>
 
-          <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
+          <DramaTips v-if="!appearance(material)" :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
         </aside>
       </div>
     </template>

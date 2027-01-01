@@ -33,6 +33,54 @@ func editableFrame(shot contentObject) bool {
 	return true
 }
 
+// Base images belong to a shot. Never accept a project-wide file ID as
+// proof of membership, or treat an actor reference or a mask as a board.
+func frameBase(m Manifest, shot contentObject, row map[string]workField, ref workField) bool {
+	if shot == nil || !editableFrame(shot) {
+		return false
+	}
+	if ref.Value == "" {
+		return ref.FileVersion == "" && row["region"].Value == "" && row["guide"].Value == ""
+	}
+	for _, f := range m.Files {
+		if f.ID != ref.Value || f.Content.VersionID != ref.FileVersion || !guideImage.MatchString(f.Path) || strings.HasPrefix(f.Path, "workbench/mask/") {
+			continue
+		}
+		if shot["image_file_id"] == f.ID || row["generation"].CandidateInputs[ref.FileVersion] != "" {
+			return true
+		}
+		for _, field := range []string{"adopted", "upload"} {
+			prior := row[field]
+			if prior.Human && (prior.workValue == ref.workValue || prior.FrameHistory[f.ID] == ref.FileVersion) {
+				return true
+			}
+		}
+		for _, raw := range listOf(shot["versions"]) {
+			version := objectOf(raw)
+			if version["purpose"] != "storyboard" {
+				continue
+			}
+			for _, item := range listOf(version["file_refs"]) {
+				r := objectOf(item)
+				if (r["purpose"] == "image" || r["purpose"] == "storyboard" || r["purpose"] == "preview") && r["file_id"] == f.ID && contentEqual(r["content_ref"], f.Content) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (f *workField) rememberFrame(previous workValue) {
+	if previous.Value == "" || previous.FileVersion == "" || f.workValue == previous {
+		return
+	}
+	if f.FrameHistory == nil {
+		f.FrameHistory = map[string]string{}
+	}
+	f.FrameHistory[previous.Value] = previous.FileVersion
+}
+
 func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r CommitRequest) (preparePlan, error) {
 	ops := *r.Changes.Workbench
 	object := ops[0].Object
@@ -104,7 +152,7 @@ func (s *Service) prepareFrame(ctx context.Context, p Principal, m Manifest, r C
 		if e != nil || !fields["look_state"] || !fields["look_version"] || original != row["reference"].Value || original == "" && (row["guide"].Value != "" || row["region"].Value != "") {
 			return preparePlan{}, ErrConflict
 		}
-	} else if !editableFrame(shot) || !ValidID(row["reference"].Value) || shot["image_file_id"] != row["reference"].Value {
+	} else if !frameBase(m, shot, row, row["reference"]) {
 		return preparePlan{}, ErrConflict
 	}
 	if region := row["region"].Value; region != "" {
@@ -208,11 +256,12 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 		}
 		k := strings.Split(op.Object, "/")
 		scope := CrewAssignment{EpisodeKey: k[1], SceneKey: k[2], TargetKey: k[3]}
-		if !matches || !crewWorkCurrent(scope, previous, m, false) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || row["reference"].Value != shot["image_file_id"] ||
+		if !matches || !crewWorkCurrent(scope, previous, m, false) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || !frameBase(m, shot, row, row["reference"]) ||
 			row["candidate"].Value != op.File || !previewSelectable(m, w, key, row["candidate"]) {
 			return Result{}, ErrConflict
 		}
 	}
+	previous, _ := pinnedValue(m, "reference", str(shot["image_file_id"]))
 	shot["image_file_id"] = op.File
 	expanded, err := doc.commit(r.Commit)
 	if err != nil {
@@ -227,7 +276,9 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 			row = map[string]workField{}
 			w[op.Object] = row
 		}
-		row["adopted"] = workField{workValue: workValue{Value: op.File, FileVersion: op.Version}, Human: true, Version: r.Commit}
+		chosen := workField{workValue: workValue{Value: op.File, FileVersion: op.Version}, Human: true, Version: r.Commit, FrameHistory: row["adopted"].FrameHistory}
+		chosen.rememberFrame(previous)
+		row["adopted"] = chosen
 		if plan.Manifest.Extensions == nil {
 			plan.Manifest.Extensions = map[string]json.RawMessage{}
 		}
@@ -248,6 +299,14 @@ func protectFrameEdits(before, after contentObject, old Manifest) error {
 	}
 	// Masks are internal editing data, including after clearing a selection.
 	masks := map[string]bool{}
+	generated := map[string]bool{}
+	for key, row := range w {
+		if frameObject(key) {
+			for version := range row["generation"].CandidateInputs {
+				generated[version] = true
+			}
+		}
+	}
 	for _, f := range old.Files {
 		if strings.HasPrefix(f.Path, "workbench/mask/") {
 			masks[f.ID] = true
@@ -257,6 +316,26 @@ func protectFrameEdits(before, after contentObject, old Manifest) error {
 		for _, owner := range dramaOwners(after) {
 			if masks[str(owner["image_file_id"])] {
 				return ErrForbidden
+			}
+		}
+	}
+	if len(generated) > 0 {
+		for _, f := range old.Files {
+			if generated[f.Content.VersionID] {
+				masks[f.ID] = true
+			}
+		}
+		for _, e := range listOf(after["episodes"]) {
+			ep := objectOf(e)
+			for _, s := range listOf(ep["scenes"]) {
+				scene := objectOf(s)
+				for _, item := range listOf(scene["shots"]) {
+					shot := objectOf(item)
+					id := str(shot["image_file_id"])
+					if masks[id] && str(frameShot(before, strings.Join([]string{"frame", str(ep["key"]), str(scene["key"]), str(shot["key"])}, "/"))["image_file_id"]) != id {
+						return ErrForbidden
+					}
+				}
 			}
 		}
 	}

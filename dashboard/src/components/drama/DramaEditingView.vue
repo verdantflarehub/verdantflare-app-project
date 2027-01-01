@@ -135,7 +135,7 @@ const edits = computed(() => {
             </template>
             <template v-else>
               <p>{{current ? current.shot.title+' · '+current.issue : q('shot') || q('scene') ? '此处没有可剪的选用原片。' : '本集还没有可剪的选用原片。'}}</p>
-              <RouterLink :to="locate(group.episode.key,q('scene')||undefined,q('shot')||undefined,'quality')">查看质检与选用</RouterLink>
+              <RouterLink :to="locate(group.episode.key,q('scene')||undefined,q('shot')||undefined,'quality')">查看选片</RouterLink>
             </template>
           </div>
         </div>

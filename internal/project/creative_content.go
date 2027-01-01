@@ -59,7 +59,7 @@ func creativeShape(data []byte, m Manifest) (contentObject, error) {
 		return nil, contentError("project-content", "schema validation failed")
 	}
 	for key := range root {
-		if key != "schema_version" && key != "kind" && key != "category" && key != "overview" && key != "cover_file_id" && key != "creative_video" {
+		if key != "schema_version" && key != "kind" && key != "category" && key != "overview" && key != "cover_file_id" && key != "cover_position" && key != "cover_placeholder" && key != "creative_video" {
 			return nil, contentError("project-content/"+key, "unknown field")
 		}
 	}

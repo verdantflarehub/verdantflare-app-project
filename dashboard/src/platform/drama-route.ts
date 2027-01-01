@@ -340,7 +340,7 @@ export function dramaBreadcrumb(view: DramaView, names: { work?: string; materia
       return items
     }
     const mode=view.view==='boards'||view.view==='quality'?view.view:undefined
-    const section=mode==='boards'?'分镜设计':mode==='quality'?'质检与选用':'镜头制作'
+    const section=mode==='boards'?'分镜设计':mode==='quality'?'选片':'镜头制作'
     const prodRecall = recalledDramaListContext({ projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), query: { revision: view.query.revision } })
     const filters={ revision: view.query.revision, q: view.query.q || prodRecall?.q, status: view.query.status || prodRecall?.status }
     items.push({ label: section, to: { projectId: view.projectId, tab: 'production', ...(mode?{view:mode}:{}), query: filters } })

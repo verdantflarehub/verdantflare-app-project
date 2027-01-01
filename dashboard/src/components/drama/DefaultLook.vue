@@ -21,10 +21,10 @@ const look=computed(()=>{
 </script>
 <template>
   <details class="default-look panel" data-testid="default-look" @toggle="opened ||= ($event.target as HTMLDetailsElement).open">
-    <summary>修改默认{{portrait?'定妆':'造型'}} · {{state.name}}</summary>
+    <summary>{{portrait?'修改形象':'修改服装'}} · {{state.name}}</summary>
     <template v-if="opened">
       <p>仅更新{{material.name}}的「{{state.name}}」。保留原片和本镜手改。</p>
-      <div class="impact">
+      <div v-if="impact.update.length || impact.kept.length" class="impact">
         <strong>跟随更新 {{impact.update.length}} 镜</strong>
         <span v-for="e in impact.update" :key="shotId(e.target)">{{e.scene}} · {{e.title}}{{e.hasPicture?' · 请核对画面':''}}</span>
         <template v-if="impact.kept.length">

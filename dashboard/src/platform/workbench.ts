@@ -44,6 +44,7 @@ export type WorkField = {
   human: boolean
   file_version?: string
   suggestions?: Proposal[]
+  frame_history?: Record<string,string>
   candidate_inputs?: Record<string, string>
   verified_outputs?: string[]
 }

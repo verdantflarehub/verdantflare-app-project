@@ -10,7 +10,7 @@ watch([() => props.reader, () => props.fileId, () => props.downloadable], cancel
 const caption = computed(() => {
   try {
     const path = props.reader.file(props.fileId).path
-    if (props.hideLabel && path.startsWith('workbench/')) return props.label
+    if (props.hideLabel) return props.label
     return path.split('/').pop() || props.label
   } catch { return props.label }
 })
@@ -45,7 +45,7 @@ watch(() => [props.reader, props.fileId], inspect, { immediate: true })
     <p v-else-if="error" role="alert">{{ error }} <button class="btn" @click="inspect">重试</button></p>
     <p v-else role="status">正在读取文件信息…</p>
     <div v-if="thumbnail && kind && !(downloadable && kind === 'file')" class="file-row">
-      <p class="tile-caption" :title="caption">{{ caption }}</p>
+      <p v-if="!hideLabel" class="tile-caption" :title="caption">{{ caption }}</p>
       <button v-if="downloadable && kind !== 'file'" type="button" class="original" data-testid="download-media"
         :aria-label="'下载原件 · ' + caption" :disabled="downloading" @click="downloadOriginal(reader, fileId)">
         {{ downloading ? '正在取回…' : '下载原件' }}
@@ -58,7 +58,8 @@ watch(() => [props.reader, props.fileId], inspect, { immediate: true })
 .drama-file { min-width: 0; }
 .muted { color: var(--muted); margin-bottom: 8px; }
 .tile { display: grid; gap: 6px; min-width: 0; min-height: 0; }
-.review-frame { aspect-ratio: 4 / 3; min-height: 0; overflow: hidden; display: grid; place-items: center; background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; }
+.review-frame :deep(.image-open) { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.review-frame { width: 100%; grid-template: minmax(0,1fr) / minmax(0,1fr); aspect-ratio: 4 / 3; min-height: 0; overflow: hidden; display: grid; place-items: center; background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; }
 .review-frame :deep(.project-media),
 .review-frame :deep(.media-state),
 .review-frame :deep(.thumb-frame) { width: 100%; height: 100%; min-height: 0; max-height: 100%; }
@@ -67,10 +68,12 @@ watch(() => [props.reader, props.fileId], inspect, { immediate: true })
 .review-frame :deep(.project-media.image .media-state) { min-height: 0; height: 100%; aspect-ratio: auto; padding: 8px; }
 .review-frame :deep(img),
 .review-frame :deep(video) { width: 100%; height: 100%; max-height: 100%; object-fit: contain; object-position: center; }
-.output.movie .review-frame { aspect-ratio: 16 / 9; background: #101112; }
+.output.movie .review-frame :deep(.image-open) { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.review-frame { width: 100%; grid-template: minmax(0,1fr) / minmax(0,1fr); aspect-ratio: 16 / 9; background: #101112; }
 .output.movie :deep(.video-open) { padding: 0; color: white; background: #101112; }
 .output.movie :deep(.video-open-badge) { position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; background: #000a; color: white; border-radius: 6px; }
-.output.document .review-frame { aspect-ratio: auto; }
+.output.document .review-frame :deep(.image-open) { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.review-frame { width: 100%; grid-template: minmax(0,1fr) / minmax(0,1fr); aspect-ratio: auto; }
 .output.document :deep(.project-media.file .media-state) { min-height: 56px; height: auto; justify-content: space-between; padding: 10px 14px; }
 .output.document :deep(.project-media.file .media-state span) { min-width: 0; flex: 1; }
 .file-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; min-width: 0; }

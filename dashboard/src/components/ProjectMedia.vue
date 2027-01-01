@@ -13,7 +13,7 @@ import {
   type ViewerLaunchOutcome,
 } from '../platform/set-viewer-entry'
 export interface MediaGallery { id: string; items: { fileId: string; label: string }[]; index: number }
-const emit = defineEmits<{ imageSize: [width: number, height: number]; denied: [] }>()
+const emit = defineEmits<{ galleryPick: [file:string]; imageSize: [width: number, height: number]; denied: [] }>()
 function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement
   emit('imageSize', image.naturalWidth, image.naturalHeight)
@@ -153,7 +153,10 @@ function closeVideo(restoreFocus = true) {
   lastTrigger = null
   if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true })
 }
-function closeLightbox(restoreFocus = true) { gallerySession++; ownsGallery = false; galleryOff?.(); galleryOff = undefined; imageRequest++; closePreview(previewOwner); resetZoom(); viewer.value?.close(); closeVideo(restoreFocus) }
+function closeLightbox(restoreFocus = true) {
+  const target = props.gallery?.items[activeGalleryIndex.value]
+  if (restoreFocus && ownsGallery && target && target.fileId !== props.fileId) emit('galleryPick', target.fileId)
+  gallerySession++; ownsGallery = false; galleryOff?.(); galleryOff = undefined; imageRequest++; closePreview(previewOwner); resetZoom(); viewer.value?.close(); closeVideo(restoreFocus) }
 function onWheelZoom(e: WheelEvent) {
   const stage = e.currentTarget as HTMLElement | null
   const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
@@ -276,7 +279,7 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
       <div class="zoom-toolbar"><span>{{ label }}</span><button class="btn close" autofocus aria-label="关闭视频" @click="closeVideo()">关闭</button></div>
       <video v-if="videoOpen && source" :src="source" controls autoplay playsinline :aria-label="label" @error="error = '浏览器无法播放此视频。'; source = ''" />
     </dialog>
-    <dialog v-if="kind === 'image'" ref="viewer" class="lightbox-dialog" :aria-label="lightboxLabel || label" @click="($event.target === viewer) && closeLightbox()">
+    <dialog v-if="kind === 'image'" ref="viewer" class="lightbox-dialog" @cancel.prevent="closeLightbox()" :aria-label="lightboxLabel || label" @click="($event.target === viewer) && closeLightbox()">
       <div class="zoom-toolbar">
         <div class="zoom-controls">
           <button type="button" class="btn zoom-btn" aria-label="缩小图片" @click="stepZoom(-0.25)">-</button>

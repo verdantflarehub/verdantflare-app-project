@@ -651,7 +651,7 @@ test('drama panorama offers the actual storyboard, character and stage progress 
   assert.doesNotMatch(html, /分集进度/)
 })
 
-test('switching from boards to editing and back keeps the same episode, scene and shot', async () => {
+test('boards and review open lists while editing preserves the focused shot', async () => {
   const ui = renderer()
   for (const view of ['boards', 'quality', 'editing']) {
     const html = await ui.render('components/drama/DramaStageNav.vue', {
@@ -659,8 +659,11 @@ test('switching from boards to editing and back keeps the same episode, scene an
     })
     assert.ok(html.includes('/desk'))
     assert.ok(html.includes('/panorama'))
-    for (const stage of ['boards', 'quality', 'editing'])
-      assert.ok(html.includes('/production/' + stage + '/e2/s3/SH003'), stage)
+    assert.ok(html.includes('/production/editing/e2/s3/SH003'))
+    for (const stage of ['boards','quality']) {
+      assert.ok(html.includes('/production/'+stage+'/e2'))
+      assert.ok(!html.includes('/production/'+stage+'/e2/s3/SH003'))
+    }
     assert.doesNotMatch(html, /delivery\/e2|music\/e2/)
   }
 })
@@ -1247,5 +1250,43 @@ test('fixed score sources stay under editing and link back to their cue only', a
   assert.match(score, /<a (?=[^>]*materials\/music\/outro")[^>]*aria-current="page"/)
   for (const other of ['project:music:bad/key', 'project:character:outro']) {
     assert.doesNotMatch(await show(other), /materials\/music/)
+  }
+})
+
+test('first frame can submit on the confirmed save click, but never if the prompt changed', async t => {
+  const { reactive, nextTick } = await import('vue')
+  const storage = globalThis.localStorage, previous = globalThis.window
+  const values = new Map()
+  globalThis.localStorage = {getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)}
+  globalThis.window = {localStorage,confirm:()=>true}
+  t.after(()=>{globalThis.localStorage=storage;globalThis.window=previous})
+  for (const modified of [true,false]) {
+    const sent=[]
+    const ui=renderer({capability:async(_,req)=>{
+      if(req.action==='catalog')return [{label:'ChatGPT',path:'codex',model:'gpt-image-2.6-sunburst',mode:'text_to_image',
+        personalBlockers:[],aspectRatios:['16:9'],resolutions:[],qualityProfiles:[]}]
+      sent.push(req)
+      return {status:'not_sent',intentId:req.intentId}
+    }})
+    const props=reactive({
+      project:{project_id:id(1),revision_id:id(2),manifest:{category:'ai_short_drama',files:[]}},
+      object:'frame/E01/S01/SH01',medium:'image',unsaved:true,disabled:false,
+      fields:{prompt:{value:'风灯亮着',version:''},reference:{value:'',version:''}},
+      prepare: async()=>{
+        props.fields.prompt.version=props.fields.reference.version=id(4)
+        props.project.revision_id=id(5)
+        if(modified)props.fields.prompt.value='改成白天'
+        props.unsaved=false
+        await nextTick()
+        return true
+      },
+    })
+    const view=await ui.mount('components/WorkbenchGeneration.vue',props)
+    try {
+      assert.match(view.html(),/生成分镜图/)
+      await view.click('generate')
+      await view.settle()
+      assert.deepEqual(sent.map(r=>[r.action,r.prompt,r.revisionId]),modified?[]:[['submit','风灯亮着',id(5)]])
+    }finally{view.unmount()}
   }
 })

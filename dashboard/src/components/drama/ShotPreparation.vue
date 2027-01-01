@@ -14,8 +14,8 @@ import ProjectMedia from '../ProjectMedia.vue'
 
 // Keyed by revision and shot coordinates. A pending write is always checked by
 // its original commit id, even after the page has been reopened.
-const props=defineProps<{reader:ProjectReader; draft?:string; look?:LookEdit & {label:string;description:string;portrait?:boolean}; range?:ReturnType<typeof shotRange>; frame?:Partial<LookTarget> & {original:string|null}}>()
-const emit=defineEmits<{saved:[];locked:[value:boolean];updated:[reader:ProjectReader];draft:[key:string,value:string]}>()
+const props=defineProps<{reader:ProjectReader; description?:string; adopted?:string; draft?:string; look?:LookEdit & {label:string;description:string;portrait?:boolean}; range?:ReturnType<typeof shotRange>; frame?:Partial<LookTarget> & {original:string|null}}>()
+const emit=defineEmits<{candidate:[file:string];saved:[];locked:[value:boolean];updated:[reader:ProjectReader];draft:[key:string,value:string]}>()
 const {appSDK,dashboardHost}=useHost()
 const project=computed(()=>props.reader.project!)
 const board=computed(()=>workbench(project.value))
@@ -28,12 +28,32 @@ const row=computed(()=>board.value[key] || {})
 const files=computed(()=>project.value.manifest.files)
 const original=computed(()=>files.value.find(f=>f.file_id===frame?.original))
 const docVersion=computed(()=>dramaDocumentVersion(project.value))
-const canGenerate=computed(()=>!!docVersion.value && ((look && !frame?.original) || (original.value && /[.](png|jpe?g|webp)$/i.test(original.value.path))))
+const canGenerate=computed(()=>!!docVersion.value && ((frame && !frame.original) || (original.value && /[.](png|jpe?g|webp)$/i.test(original.value.path))))
 const sameLook=computed(()=>!look || (row.value.look_state?.value===look.state && row.value.look_version?.value===(look.version||'')))
-const prompt=ref((sameLook.value && row.value.prompt?.value) || look?.description || '')
+const single=props.adopted!==undefined
+const sameBase=!single || row.value.reference?.value===(frame?.original||'') && row.value.source?.value===docVersion.value
+const prompt=ref((sameBase && sameLook.value && row.value.prompt?.value) || look?.description || props.description || '')
 const generating=ref(false), uploading=ref(false)
-const guide=ref(!sameLook.value || !frame?.original || row.value.guide?.value===frame?.original ? '' : row.value.guide?.value || '')
-const region=ref(sameLook.value && row.value.reference?.value===frame?.original ? row.value.region?.value||'' : '')
+const guide=ref(!sameBase || !sameLook.value || !frame?.original || row.value.guide?.value===frame?.original ? '' : row.value.guide?.value || '')
+const region=ref(sameBase && sameLook.value && row.value.reference?.value===frame?.original ? row.value.region?.value||'' : '')
+if(single){
+  const {stationId,installationId,organizationId,userId}=appSDK.context.get()
+  const draftKey='project.board:'+JSON.stringify([stationId,installationId,organizationId,userId,project.value.project_id,key,docVersion.value,original.value?.content_ref.version_id])
+  try {
+    const draft=JSON.parse(sessionStorage.getItem(draftKey)||'null')
+    if(typeof draft?.prompt==='string' && typeof draft.region==='string' && typeof draft.guide==='string'){
+      prompt.value=draft.prompt
+      if(original.value){
+        guide.value=files.value.find(f=>f.file_id===draft.guide && f.content_ref.version_id===draft.guideVersion)?.file_id||''
+        region.value=draft.region
+      }
+    }
+  }catch{/* Browser storage can be disabled. */}
+  watch([prompt,guide,region],([prompt,guide,region])=>{
+    const guideVersion=files.value.find(f=>f.file_id===guide)?.content_ref.version_id
+    try{sessionStorage.setItem(draftKey,JSON.stringify({prompt,guide,guideVersion,region}))}catch{/* Keep the current edit in memory. */}
+  },{flush:'sync'})
+}
 const selecting=ref(!!region.value),validRegion=ref(false),inpaint=ref(false)
 const canSelect=computed(()=>inpaint.value && original.value && /[.](png|jpe?g)$/i.test(original.value.path))
 function toggleRegion(){
@@ -69,6 +89,7 @@ const priorImages=computed(()=>{
 const images=computed(()=>files.value.filter(f=>(!look || /[.](png|jpe?g|webp)$/i.test(f.path)) && mediaKind(f.path)==='image' && f.file_id!==frame?.original &&
   (!f.path.startsWith('workbench/candidate/') || priorImages.value.has(f.file_id))))
 const selected=computed(()=>files.value.find(f=>f.file_id===file.value))
+const chosen=computed(()=>single ? original.value : selected.value)
 const canGuide=computed(()=>canGenerate.value && !!original.value && selected.value && selected.value.file_id!==guide.value &&
   selected.value.content_ref.version_id!==original.value?.content_ref.version_id &&
   !selected.value.path.startsWith('workbench/candidate/') && /[.](png|jpe?g|webp)$/i.test(selected.value.path))
@@ -80,10 +101,13 @@ const candidate=computed(()=>{
   if(receipt?.outputs.some(o=>o.artifactId==='vfa1_'+saved.file_version))return saved.value
 })
 watch(candidate,(id,prior)=>{
+  if(single)return
   if(id && id!==frame?.original)file.value=id
   else if(file.value===prior)file.value=''
 },{immediate:true})
-const stale=computed(()=>!!file.value && file.value===candidate.value &&
+const stale=computed(()=>single ? !!original.value && !!row.value.generation?.candidate_inputs?.[original.value.content_ref.version_id] &&
+  (candidate.value!==frame?.original || !previewSelectable(project.value,board.value,key,original.value.file_id))
+  : !!file.value && file.value===candidate.value &&
   (changed.value || !previewSelectable(project.value,board.value,key,file.value)))
 const candidateCaption=computed(()=>{
   if(!look || !candidate.value || file.value!==candidate.value)return '待选新图'
@@ -96,7 +120,7 @@ function imageLabel(path:string,index:number) {
 }
 function setGuide(id:string){
   guide.value=id
-  file.value=candidate.value!==frame?.original ? candidate.value||'' : ''
+  file.value=!single && candidate.value!==frame?.original ? candidate.value||'' : ''
 }
 const edits=computed(()=>range && requirement.value.trim() ? rangeChanges(board.value,range,requirement.value) : [])
 const actionLabel=computed(()=>{
@@ -107,7 +131,7 @@ const actionLabel=computed(()=>{
   return props.look.shots.length===1 && first.shot===frame?.shot && first.scene===frame.scene && first.episode===frame.episode
     ?'应用到本镜':'应用到 '+props.look.shots.length+' 镜'
 })
-const ready=computed(()=>range ? edits.value.length>0 : (!props.look || props.look.default || !!props.look.shots.length) && !!selected.value && !stale.value && selected.value.file_id!==frame?.original)
+const ready=computed(()=>range ? edits.value.length>0 : (!props.look || props.look.default || !!props.look.shots.length) && !!chosen.value && !stale.value && chosen.value.file_id!==(single?props.adopted:frame?.original))
 const busy=ref(false), pending=ref(false), retry=ref(false), failed=ref(false), message=ref(''), blocked=ref(false)
 watch(()=>busy.value || uploading.value || pending.value || generating.value,v=>emit('locked',v))
 let editor:ReturnType<typeof createProjectEditor>|undefined, alive=true
@@ -136,7 +160,8 @@ onMounted(()=>{
 function finishUpload(){
   const saved=row.value.upload
   if(!saved?.file_version)return
-  if(saved.value!==frame?.original)file.value=saved.value
+  if(single)emit('candidate',saved.value)
+  else if(saved.value!==frame?.original)file.value=saved.value
   else message.value='上传的是本镜原图。'
   const receipt=transfer.value
   if(receipt && receipt.artifact_id==='vfa1_'+saved.file_version){
@@ -182,7 +207,7 @@ async function upload(event?:Event){
 }
 async function prepare(){
   if(selecting.value && (!canSelect.value || !validRegion.value || !guide.value || !region.value))return false
-  if(!canGenerate.value || !docVersion.value || !frame || (!frame.original && !look) || !prompt.value.trim())return false
+  if(!canGenerate.value || !docVersion.value || !frame || !prompt.value.trim())return false
   const inputs={source:docVersion.value,prompt:prompt.value,reference:frame.original||'',
     ...(look?{look_state:look.state,look_version:look.version||''}:{}),...(guide.value || row.value.guide ? {guide:guide.value} : {}),
     ...(region.value || row.value.region ? {region:region.value} : {})}
@@ -212,7 +237,7 @@ function save(){
   if(pending.value)return persist()
   if(!ready.value || generating.value)return
   if(range)return persist({workbench:edits.value})
-  const image=selected.value
+  const image=chosen.value
   if(props.look && image){
     const {material,state,version,shots}=props.look
     const reuse=priorImages.value.get(image.file_id)?.key
@@ -258,7 +283,10 @@ async function persist(payload?:EditChanges):Promise<boolean>{
         transferred=true
         emit('updated',verify)
         await nextTick()
-        if(req.changes.workbench.some(c=>c.field==='candidate'))file.value=candidate.value||''
+        if(req.changes.workbench.some(c=>c.field==='candidate')){
+          if(!single)file.value=candidate.value||''
+          else if(candidate.value && !changed.value)emit('candidate',candidate.value)
+        }
         if(alive && req.changes.workbench.some(c=>c.field==='upload'))finishUpload()
         return alive && project.value.revision_id===result.revision
       }
@@ -330,15 +358,16 @@ async function copy(){
     message.value='已复制 VF 委托，尚未派发。'
   }catch{message.value='未能核对或复制，请重试。'}finally{busy.value=false;latest.dispose()}
 }
-onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.value)dashboardHost.setDirty(false)})
+onBeforeUnmount(()=>{emit('locked',false);alive=false;uploader?.dispose();editor?.dispose();if(busy.value)dashboardHost.setDirty(false)})
 </script>
 <template>
   <div class="prepare">
+    <p v-if="single && frame?.original && !canGenerate">这张图无法直接编辑，请上传 JPG、PNG 或 WebP，或从头画。</p>
     <div v-if="frame && canGenerate && !blocked" :hidden="pending && !busy">
       <FrameRegion :key="original?.content_ref.version_id" v-if="selecting && frame.original" :reader="reader" :file="frame.original" :value="region"
         :disabled="busy || uploading || pending || generating" @change="region=$event" @valid="validRegion=$event"/>
       <div class="region-head">
-        <label :for="look?'look-requirement':'frame-requirement'">{{look?look.label:'仅改 '+frame.shot}} · 修改要求</label>
+        <label :for="look?'look-requirement':'frame-requirement'">{{single?(frame.original?'修改要求':'画面描述'):(look?look.label:'仅改 '+frame.shot)+' · 修改要求'}}</label>
         <button v-if="canSelect || selecting" class="btn" data-testid="toggle-region" :disabled="busy || uploading || pending || generating" @click="toggleRegion">{{selecting?'清除圈选':'圈选范围'}}</button>
       </div>
         <textarea :id="look?'look-requirement':'frame-requirement'" v-model="prompt" data-testid="frame-prompt" rows="3" :placeholder="look?'例如，只把外衣改为深蓝':'例如，把风灯移到画面右侧'" :disabled="busy || uploading || generating || pending"/>
@@ -361,9 +390,9 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
           <input ref="picker" type="file" hidden accept="image/png,image/jpeg,image/webp" data-testid="frame-upload" @change="upload"/>
           <button type="button" class="btn" :disabled="busy || uploading || generating" data-testid="pick-frame"
             @click="transfer?.artifact_id ? upload() : picker?.click()">{{uploading?'正在上传…':transfer?.artifact_id?'继续加入对照':transfer?'重选原件':'上传替代图'}}</button>
-          <select v-if="images.length" v-model="file" aria-label="选择项目图片" data-testid="frame-file" :disabled="busy || uploading || generating">
-            <option value="">从项目选图</option>
-            <option v-if="candidate && candidate!==frame.original" :value="candidate">{{look?.default?'本次生成的候选':'本镜生成的候选'}}</option>
+          <select v-if="images.length && (!single || original)" v-model="file" aria-label="选择项目图片" data-testid="frame-file" :disabled="busy || uploading || generating">
+            <option value="">{{single?"添加参考图":"从项目选图"}}</option>
+            <option v-if="!single && candidate && candidate!==frame.original" :value="candidate">{{look?.default?'本次生成的候选':'本镜生成的候选'}}</option>
             <option v-for="(image,index) in images" :key="image.file_id" :value="image.file_id">{{priorImages.get(image.file_id)?.label || (row.upload?.value===image.file_id?'本次上传的图片':imageLabel(image.path,index))}}</option>
           </select>
         </div>
@@ -377,18 +406,18 @@ onBeforeUnmount(()=>{alive=false;uploader?.dispose();editor?.dispose();if(busy.v
           <ProjectMedia :reader="reader" :file-id="frame.original" kind="image" label="当前使用" thumbnail contain/>
           <small>当前使用</small>
         </div>
-        <div v-if="file" class="comparison" :class="{single:look && !frame.original,shared:look?.default}">
-          <figure v-for="(id,i) in [frame.original,file]" v-show="!look || id" :key="i">
-            <figcaption>{{i?candidateCaption:look?.default?'当前使用':look?'原造型':'原图'}}</figcaption>
+        <div v-if="file" class="comparison" :class="{single:single || look && !frame.original,shared:look?.default}">
+          <figure v-for="(id,i) in (single?[file]:[frame.original,file])" v-show="!look || id" :key="i">
+            <figcaption>{{single?'参考图':i?candidateCaption:look?.default?'当前使用':look?'原造型':'原图'}}</figcaption>
             <ProjectMedia v-if="id" :key="id" :reader="reader" :file-id="id" kind="image" :label="i?'替代图':'原图'" thumbnail contain/>
             <small v-else>暂无原图</small>
           </figure>
         </div>
       </template>
     </template>
-    <div v-if="!blocked && (pending||ready)" class="actions" :class="{shared:look?.default}">
+    <div v-if="!blocked && (pending||ready||canGuide)" class="actions" :class="{shared:look?.default}">
       <button v-if="canGuide && !pending" class="btn" data-testid="use-guide" :disabled="busy || uploading || generating" @click="setGuide(file)">{{guide?'更换参考图':'用作参考图'}}</button>
-      <button class="btn primary" :disabled="busy || uploading || generating" data-testid="save-preparation" @click="save">
+      <button v-if="pending||ready" class="btn primary" :disabled="busy || uploading || generating" data-testid="save-preparation" @click="save">
         {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':actionLabel}}
       </button>
     </div>

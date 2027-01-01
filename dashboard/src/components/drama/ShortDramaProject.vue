@@ -188,7 +188,13 @@ const editChoices = computed<DramaChoice[]>(() => {
   }
   return choices
 })
-const { appSDK } = useHost()
+const { appSDK, dashboardHost } = useHost()
+const selectionList=ref<{path:string;scroll:number}>()
+function rememberSelection(path:string,scroll:number){selectionList.value={path,scroll}}
+watch(()=>route.fullPath,path=>{
+  if(selectionList.value?.path===path)dashboardHost.restoreScroll(selectionList.value.scroll)
+  if(!q('shot') || q('view')!=='quality')selectionList.value=undefined
+},{flush:'post'})
 const scope = appSDK.context.get()
 function chapterKey(key: string) {
   return 'drama.chapter.' + JSON.stringify([scope.userId, scope.organizationId, project.value.project_id, project.value.revision_id, route.fullPath, key])
@@ -367,7 +373,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
         :target="target"
       />
 
-      <DramaShotDetail ref="shotDetail" :single-selected="dialogPanel?.singleSelected" :reviewable-takes="dialogPanel?.reviewableTakes" @updated="emit('updated',$event)"
+      <DramaShotDetail :selection-list="selectionList?.path" @shoot="emit('shoot',$event)" ref="shotDetail" :single-selected="dialogPanel?.singleSelected" :reviewable-takes="dialogPanel?.reviewableTakes" @updated="emit('updated',$event)"
         :has-range-review="dialogPanel?.hasRangeReview"
         v-else-if="q('shot') && !board && q('view') !== 'editing'"
         :reader="reader"
@@ -410,7 +416,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               </details>
               <h3>配套设定</h3>
               <RouterLink v-for="k in scriptKinds.filter(k => ['character', 'location', 'wardrobe', 'prop'].includes(k.key))" :key="k.key" class="related-link" :to="categoryLink(k.key)">{{ k.label }}</RouterLink>
-              <DramaTips :project-id="project.project_id" :revision-id="project.revision_id" :target="target" />
+
             </nav>
             <div>
               <DramaDocument v-if="drama.script_file_id && !q('episode')" :reader="reader" :file-id="drama.script_file_id" title="全剧完整原稿" :editable="canEditFile(drama.script_file_id)" @edit="openDocument" />
@@ -421,15 +427,15 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
                 <section v-for="sc in ep.scenes.filter(row => !q('scene') || row.key === q('scene'))" :key="sc.key"
                   :data-episode="ep.key" :data-scene="sc.key" tabindex="-1">
                   <h3><RouterLink :to="link({ episode: ep.key, scene: sc.key })">{{ sc.title }}</RouterLink></h3>
-                  <section v-for="sh in sc.shots" :key="sh.key" class="script-scene">
+                  <section v-for="sh in sc.shots" :key="sh.key" class="script-scene" tabindex="0">
                     <header class="scene-heading">
                       <h3>{{ sh.title }}</h3>
-                      <span class="muted">{{ sh.duration_seconds == null ? '时长待定' : sh.duration_seconds + ' 秒' }}</span>
+
                     </header>
                     <DramaProse hide-production-notes :text="sh.overview" :drama="drama" />
                     <div class="scene-links">
                       <RouterLink :to="link({ tab: 'continuity', kind: 'continuity', continuity: sh.key, episode: ep.key, scene: sc.key, find: undefined })">查看接戏依据</RouterLink>
-                      <RouterLink :to="link({ tab: 'production', episode: ep.key, scene: sc.key, shot: sh.key, version: undefined })">查看镜头</RouterLink>
+                      <RouterLink :to="link({ tab: 'production', view:'boards', episode: ep.key, scene: sc.key, shot: sh.key, version: undefined })">查看分镜</RouterLink>
                     </div>
                   </section>
                 </section>
@@ -536,7 +542,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
               :to="link({ material: g.key, kind: g.kind, returnMaterial: undefined, state: tab === 'materials' ? (matchedState(g) || cardPreview(g).version?.state_key || g.states[0]?.key) : undefined, setup: undefined, version: undefined, compare: undefined })"
             >
               <div v-if="tab === 'materials'" class="media-thumb">
-                <ProjectMedia v-if="cardPreview(g).fileId" :reader="reader" :file-id="cardPreview(g).fileId" kind="image" :label="g.name" thumbnail :edge="640" />
+                <ProjectMedia v-if="cardPreview(g).fileId" :reader="reader" :file-id="cardPreview(g).fileId" kind="image" :label="g.name" thumbnail contain :edge="640" />
                 <DramaCharacterSourceCard v-else-if="g.kind === 'character' && g.character_source && !matchedState(g)" :source="g.character_source" :can-edit="false" compact />
                 <span v-else class="material-empty-icon">{{ ({ character: '人', wardrobe: '衣', prop: '物', location: '景', sound: '♪', music: '♫' } as Record<string, string>)[g.kind] }}</span>
                 <div v-if="g.kind === 'location'" class="location-card-badges" data-testid="location-card-badges">
@@ -563,7 +569,7 @@ const target = computed(() => [props.tab, q('material'), q('state'), q('setup'),
 
       <DramaEditingView v-else-if="tab==='production' && q('view')==='editing'"
         :key="project.project_id+project.revision_id" :reader="reader" :body="drama" :link="link" :q="q" @saved="emit('saved')"/>
-      <DramaProductionView @shoot="emit('shoot',$event)" @updated="emit('updated',$event)"
+      <DramaProductionView @return-to="rememberSelection" @shoot="emit('shoot',$event)" @updated="emit('updated',$event)"
         @saved="emit('saved')"
         v-else-if="tab === 'production'"
         :reader="reader"
@@ -630,7 +636,9 @@ input,select { border:1px solid var(--line); background:var(--panel); color:var(
 </style>
 
 <style scoped>
-.script-room { display:grid; grid-template-columns:minmax(176px,220px) minmax(0,800px); gap:clamp(18px,3vw,48px); align-items:start; justify-content:center; container-type:inline-size }
+.script-scene:not(:focus-within) .scene-links {display:none}
+.script-room > div {min-width:0}
+.script-room { display:grid; grid-template-columns:minmax(176px,220px) minmax(0,1fr); gap:24px; align-items:start; container-type:inline-size }
 .chapter-index { position:sticky; top:16px; max-height:calc(100vh - 96px); overflow:auto; padding-right:14px; border-right:1px solid var(--line) }
 .chapter-index h2 { font-size:14px;font-weight:600; color:var(--muted) }
 .chapter-index summary { padding:10px 0; font-weight:600; cursor:pointer }
@@ -639,8 +647,8 @@ input,select { border:1px solid var(--line); background:var(--panel); color:var(
 .manuscript-chapter { margin-bottom:16px; overflow-wrap:anywhere }
 .manuscript-chapter > summary { cursor:pointer; font-weight:600; font-size:20px; line-height:1.6; margin-bottom:12px }
 .manuscript-chapter small { color:var(--muted); font-size:13px }
-.manuscript-chapter .script-scene { max-width:40em; margin-inline:auto; font-size:16px }
-.manuscript-chapter :deep(.drama-prose) { font:16px/1.82 "Songti SC",serif }
+.manuscript-chapter .script-scene { max-width:none; margin:24px 0; font-size:18px }
+.manuscript-chapter :deep(.drama-prose) { font:clamp(18px,1.1vw,20px)/1.85 "Songti SC",serif }
 .manuscript-chapter [data-scene] { scroll-margin-top:20px }
 .workspace-body:has(.drama-dialog) .script-room { grid-template-columns:minmax(0,1fr) }
 .workspace-body:has(.drama-dialog) .chapter-index { position:static; max-height:170px }
