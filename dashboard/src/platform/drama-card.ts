@@ -84,8 +84,12 @@ export function dramaPoster(content:ProjectContent|null|undefined, files:Project
       (v.review?.state==='approved' || shot.selected_versions?.some(sel=>sel.version_key===v.key))).map(v=>({
       ...v,file_refs:v.file_refs.filter(r=>['image','storyboard','keyframe','preview'].includes(r.purpose))
     }))
-    const fromVersion=boards.some(v=>v.file_refs.some(f=>f.file_id===shot.image_file_id))
-    const preview=stagePreview({...shot,versions,image_file_id:fromVersion ? null : shot.image_file_id},'boards',id=>pictures.get(id))
+    // Older projects indexed the current shot image in storyboard versions
+    // without a separate selection. A preview or a pending review is not that original.
+    const indexed=boards.filter(v=>v.file_refs.some(f=>f.file_id===shot.image_file_id))
+    const original=indexed.every(v=>v.purpose==='storyboard' && v.review?.state==='unreviewed' &&
+      !detail.test(v.label) && v.file_refs.some(f=>f.file_id===shot.image_file_id && f.purpose==='storyboard'))
+    const preview=stagePreview({...shot,versions,image_file_id:original ? shot.image_file_id : null},'boards',id=>pictures.get(id))
     return preview.fileId
   })
   if (frame) return {file:frame,source:'分镜'}

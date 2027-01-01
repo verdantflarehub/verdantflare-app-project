@@ -170,3 +170,19 @@ test('creative, legacy film and music covers ignore masks, unadopted previews an
   assert.equal(dramaPoster({creative_video:{shots:[{storyboard_file_id:'mask'},{storyboard_file_id:'full'}]}},files).file,'full')
   assert.equal(dramaPoster({music:{songs:[{image_file_id:'mask'}],mvs:[{image_file_id:'full'}]}},files).file,null)
 })
+
+test('a legacy current storyboard is still usable when its original file is also indexed as a version',()=>{
+  const files=['original','candidate'].map(file_id=>({file_id,path:file_id+'.png'}))
+  const version=(key:string,state='unreviewed',purpose='storyboard')=>({
+    key,purpose:'storyboard',review:{state},file_refs:[{purpose,file_id:key}],
+  })
+  const poster=(original:string|null,v=version('original'))=>{
+    const shot={title:'驮队远景',image_file_id:original,versions:[version('candidate'),v],selected_versions:[]}
+    return dramaPoster({ai_short_drama:{...empty,episodes:[{scenes:[{shots:[shot]}]}]}},files).file
+  }
+  assert.equal(poster('original'),'original')
+  assert.equal(poster(null),null)
+  assert.equal(poster('original',version('original','rejected')),null)
+  assert.equal(poster('original',version('original','in_review')),null)
+  assert.equal(poster('original',version('original','unreviewed','preview')),null)
+})
