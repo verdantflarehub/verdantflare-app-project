@@ -1,7 +1,7 @@
 import { searchTerms, shotLocations, stateNames } from './drama-search.ts'
 import { editName, formatName } from './creative-delivery.ts'
 import { filePurpose } from './file-purpose.ts'
-import { mediaKind, mvAudioObject, originalFiles, types, type Workbench, type WorkObject } from './workbench.ts'
+import { mediaKind, mvAudioObject, originalFiles, shotOriginals, types, type Workbench, type WorkObject } from './workbench.ts'
 import type { ContentRef, DramaVersion, ProjectContent, ProjectFile, ProjectOpen } from './project-content.ts'
 
 export type AssetUse = {
@@ -118,6 +118,11 @@ export function projectAssets(
       ) {
         add(field.value, { object: key, label: name + ' · ' + attachmentLabels[k] })
       }
+    }
+    for (const [id,version] of shotOriginals(row)) {
+      const file=files.get(id)
+      if (file?.version === version && file.file && /[.]mp4$/i.test(file.file.path))
+        add(id, { object:key, label:name + ' · 导入原片' })
     }
     const writing = project.manifest.category === 'script'
     const labels: Record<string, string> = {
@@ -321,7 +326,7 @@ export function projectAssets(
   const originals = originalFiles(board)
   for (const row of files.values()) {
     const path = row.file!.path
-    if (!/^workbench\/(reference|candidate|selected)\/[0-9a-f-]{36}\.\w+$/i.test(path)) continue
+    if (!/^workbench\/(reference|candidate|selected|original)\/[0-9a-f-]{36}\.\w+$/i.test(path)) continue
     const primary = row.uses.find((u) => u.label.endsWith(' · 当前选用')) || row.uses[0]
     const format = path.slice(path.lastIndexOf('.') + 1).toUpperCase()
     row.generatedPath = true

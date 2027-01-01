@@ -1,5 +1,5 @@
 import type {DramaShot,ProjectContent,ProjectFile,ProjectOpen} from './project-content.ts'
-import {mediaKind,dramaDocumentVersion,previewInputsFor,type Workbench,type WorkField} from './workbench.ts'
+import {mediaKind,shotOriginals,dramaDocumentVersion,previewInputsFor,type Workbench,type WorkField} from './workbench.ts'
 
 // Follow the producer's lineage. A review or re-import never makes an older take newer.
 export function shotVideoChoices(shot:DramaShot,files:Map<string,ProjectFile>,current?:string) {
@@ -71,18 +71,27 @@ export function shotInputs(project:ProjectOpen, object:string, row:Record<string
   return [previewInputsFor(project,row),object,dramaDocumentVersion(project),pin.version,pin.file_version].join('|')
 }
 
-// A newly archived take and an older import can coexist. Neither kind
-// removes the other from playback or becomes a production selection.
-export function filmPreviews(imports:string[]|undefined, current:string[]) {
-  return current.length ? [...new Set([...current,...(imports ?? [])])] : imports ?? []
+// An uploaded comparison has no producer timestamp. Keep it out of the
+// receipt comparison and use it only when there is no playable result.
+export function filmPreviews(takes:string[]|undefined, current:string[], originals:string[] = []) {
+  const ids = [...new Set([...current,...(takes ?? [])])]
+  return ids.length ? ids : originals.slice(0,1)
+}
+
+export function originalLabel(index:number) {
+  return index === 0 ? '最近导入的原片' : '历史原片 ' + index
 }
 
 export function personalVideos(project:ProjectOpen, object:string, board:Workbench, files:Map<string,ProjectFile>) {
   const row=board[object]
   const inputs=row?.generation?.candidate_inputs
   const pin=board[object.replace(/^[^/]+\//,'frame/')]?.adopted
+  const originals=shotOriginals(row).flatMap(([id,version])=>{
+    const file=files.get(id)
+    return file && file.content_ref.version_id===version && /[.]mp4$/i.test(file.path) ? [id] : []
+  })
   const history:string[]=[], current:string[]=[]
-  if (!inputs || !row.generation.human) return {history,current,previous:undefined}
+  if (!inputs || !row.generation.human) return {history,current,originals,previous:undefined}
   let previous:string | undefined
   const stamp=pin?.human && files.get(pin.value)?.content_ref.version_id===pin.file_version &&
     shotInputs(project,object,row,pin)
@@ -101,5 +110,5 @@ export function personalVideos(project:ProjectOpen, object:string, board:Workben
       else current.push(file.file_id)
     }
   }
-  return {history,current,previous}
+  return {history,current,originals,previous}
 }

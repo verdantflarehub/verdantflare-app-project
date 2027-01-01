@@ -1709,3 +1709,64 @@ test('reload validates the exact shot in the newly read document, including epis
   assert.equal(hasShot(legacy,'shot/SH002'), false)
   assert.equal(hasShot(null,'shot/SH002'), false)
 })
+
+import { personalVideos, filmPreviews } from '../src/platform/shot-video.ts'
+import { shotPreviewOptions } from '../src/platform/shot-preview-options.ts'
+import { projectAssets } from '../src/platform/workbench-assets.ts'
+
+test('shot imports require a single human attachment to a complete shot address and exact version',()=>{
+  const op={object:'shot/E1/C/S2',field:'original',action:'attach',value:'vfa1_'+id(5),sha256:'b'.repeat(64)}
+  for (const object of [op.object,'shot/S2','board/S2']) assert.deepEqual(orderWorkbench([{...op,object}]),[{...op,object}])
+  for (const change of [{object:'main'},{object:'shot/C/S2'},{object:'board/E1/C/S2'},{task_id:'foreign'},{action:'edit',sha256:undefined}])
+    assert.throws(()=>orderWorkbench([{...op,...change}]))
+  assert.throws(()=>orderWorkbench([op,{...op,object:'shot/E2/C/S2'}]))
+  const files=[5,6,7].map(n=>({path:'workbench/original/'+id(n)+'.mp4',role:'video',file_id:id(10+n),content_ref:{version_id:id(n)}}))
+  const original={value:id(15),version:id(8),human:true,file_version:id(5),original_history:{[id(16)]:id(6),[id(17)]:id(9)}}
+  const board={[op.object]:{original}}
+  const project={manifest:{category:'ai_short_drama',files,extensions:{'studio.workbench':board}}}
+  verifyWorkbench(project,[op],id(8))
+  assert.throws(()=>verifyWorkbench(project,[{...op,value:'vfa1_'+id(6)}],id(8)))
+  const byID=new Map(files.map(f=>[f.file_id,f]))
+  const {originals}=personalVideos(project,op.object,board,byID)
+  assert.deepEqual(originals,[id(15),id(16)])
+  assert.deepEqual(filmPreviews(undefined,[],originals),[id(15)])
+  assert.deepEqual(filmPreviews(['a','b'],['c'],originals),['c','a','b'])
+  const content={ai_short_drama:{globals:[],deliverables:[],usages:[],continuity:[],episodes:['E1','E2'].map(key=>({key,scenes:[{key:'C',shots:[{key:'S2',versions:[],reference_file_ids:[],result_file_ids:[]}]}]}))}}
+  const objects=['E1','E2'].map(episode=>({key:'shot/'+episode+'/C/S2',name:episode,position:{episode,scene:'C',shot:'S2'},files:[],formal:true}))
+  const options=objects.map(item=>shotPreviewOptions(project,content,item,board))
+  assert.deepEqual([...options[0].values()].map(o=>o.label),['最近导入的原片','历史原片 1'])
+  assert.equal(options[1].size,0)
+  const assets=projectAssets(project,content,board,objects)
+  assert.deepEqual(assets.filter(a=>a.uses.some(u=>u.object===op.object)).map(a=>a.file.file_id).sort(),originals)
+})
+
+for(const drama of [false,true]) test((drama?'短剧':'MV')+' · 原片留在本镜，优先播放最近一次导入，保留旧版',async t=>{
+  const prior=globalThis.window,storage=globalThis.localStorage
+  globalThis.window={localStorage:{getItem:()=>null}}
+  globalThis.localStorage=globalThis.window.localStorage
+  t.after(()=>{globalThis.window=prior;globalThis.localStorage=storage})
+  const focus=drama?'shot/E/S/S2':'shot/S2'
+  const files=['board.png','project-content.json','personal.mp4','older.mp4'].map((path,i)=>({
+    path,file_id:id(i+3),content_ref:{version_id:id(i+10),store_id:id(30),artifact_id:id(i+20)}}))
+  const original={value:id(5),version:id(7),human:true,file_version:id(12),original_history:{[id(6)]:id(13)}}
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,
+    manifest:{category:drama?'ai_short_drama':'creative_video',name:'夜渡',files,domain_documents:[{document_type:'project-content',file_id:id(4)}],
+      extensions:{'studio.workbench':{[focus]:{original}}}}}
+  const shot={key:'S2',title:'江边',duration_seconds:5,image_file_id:id(3),versions:[],selected_versions:[],result_file_ids:[],reference_file_ids:[]}
+  const content=drama?{ai_short_drama:{episodes:[{key:'E',title:'夜渡',scenes:[{key:'S',title:'渡口',shots:[shot]}]}],globals:[],deliverables:[],usages:[],continuity:[]}}:
+    {creative_video:{shots:[{key:'S2',storyboard_file_id:id(3),take_keys:[],planned_frames:96}],sequences:[],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}}
+  const media=[]
+  const reader={project,content,thumbnail:async id=>'blob:'+id,media:async id=>{media.push(id);return 'blob:'+id}}
+  const ui=renderer({capability:async()=>[]})
+  const view=await ui.mount('components/ProjectWorkbench.vue',{page:'desk',reader,focus,link:()=>'/projects'},'/projects',{routerView:true})
+  try{
+    assert.match(view.html(),/导入本镜原片/)
+    assert.match(view.html(),/最近导入的原片/)
+    assert.equal(media.at(-1),id(5))
+    await view.fill('preview-version',id(6))
+    assert.equal(media.at(-1),id(6))
+    await view.fill('preview-version','')
+    assert.equal(media.at(-1),id(5))
+    assert.deepEqual(shot.result_file_ids,[])
+  }finally{view.unmount()}
+})

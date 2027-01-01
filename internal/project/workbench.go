@@ -125,6 +125,8 @@ type workSuggestion struct {
 	Impact string `json:"impact"`
 }
 type workField struct {
+	// Imported previews have no generation receipt and never replace an input.
+	OriginalHistory map[string]string `json:"original_history,omitempty"`
 	// Previously uploaded or adopted frame IDs pinned to their original versions.
 	FrameHistory map[string]string `json:"frame_history,omitempty"`
 	// Only populated on generation by the server when a result is archived.
@@ -163,6 +165,14 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 	}
 	for object, row := range data {
 		keys := []string{"reference", "selected", "candidate"}
+		if original := row["original"]; original.FileVersion != "" {
+			keys = append(keys, "original")
+			for id, version := range original.OriginalHistory {
+				if version == "" || files[id] != version {
+					return ErrConflict
+				}
+			}
+		}
 		if dramaImage(object) {
 			keys = append(keys, "adopted", "upload", "guide", "mask")
 		}
@@ -220,7 +230,7 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 			return ErrInvalid
 		}
 		field := c.Field
-		if dramaImage(c.Object) && (field == "upload" || field == "guide") {
+		if field == "original" || dramaImage(c.Object) && (field == "upload" || field == "guide") {
 			field = "reference"
 		}
 		v, err := pinnedValue(m, field, *c.Value)
@@ -510,8 +520,9 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	}
 	op := ops[0]
 	frameUpload := dramaImage(op.Object) && op.Field == "upload"
+	original := op.Field == "original"
 	if op.Value == nil || !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) || !strings.HasPrefix(*op.Value, "vfa1_") || !ValidID(strings.TrimPrefix(*op.Value, "vfa1_")) ||
-		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" && !frameUpload {
+		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" && !frameUpload && !original {
 		return Result{}, ErrInvalid
 	}
 	if err := writable(ctx, s.db, p, r.ProjectID); err != nil {
@@ -538,7 +549,10 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	if frameUpload && (!strings.HasPrefix(v.MIME, "image/") || v.Size > 64<<20) {
 		return Result{}, ErrInvalid
 	}
-	generated := op.Field != "reference" && !frameUpload
+	if original && !ownImport(v, v.ContentRef, p, r.ProjectID) {
+		return Result{}, ErrForbidden
+	}
+	generated := op.Field != "reference" && !frameUpload && !original
 	if generated {
 		if op.TaskID == "" || v.Source.Kind != "task_output" || v.Source.RunID == "" || (v.Source.RunID != op.TaskID && v.Source.TaskID != op.TaskID && !imageOrder.MatchString(v.Source.RunID) && !videoOrder.MatchString(v.Source.RunID)) {
 			return Result{}, ErrForbidden
@@ -551,6 +565,19 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		return Result{}, ErrForbidden
 	}
 	return s.commitPreparedTx(ctx, p, r, r, false, func(tx pgx.Tx, m Manifest, req CommitRequest) (preparePlan, error) {
+		if original {
+			frame := shotFrameKey(m.Category, op.Object)
+			if frame == "" {
+				return preparePlan{}, ErrInvalid
+			}
+			root, err := s.readFrameRevision(ctx, p, m, req.ExpectedRevisionID)
+			if err != nil {
+				return preparePlan{}, err
+			}
+			if shot, _ := frameTarget(m.Category, root, frame); shot == nil {
+				return preparePlan{}, ErrConflict
+			}
+		}
 		if frameUpload {
 			if !imageScope(m.Category, op.Object) {
 				return preparePlan{}, ErrForbidden
@@ -626,13 +653,20 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		fileID := ""
 		for _, f := range m.Files {
 			if f.Content == v.ContentRef {
+				if original && !strings.HasSuffix(strings.ToLower(f.Path), ".mp4") {
+					return preparePlan{}, ErrConflict
+				}
 				fileID = f.ID
 				break
 			}
 		}
 		if fileID == "" {
 			fileID = newID()
-			m.Files = append(slices.Clone(m.Files), File{ID: fileID, Path: "workbench/" + op.Field + "/" + v.VersionID + "." + ext, Role: op.Field, Content: v.ContentRef})
+			role := op.Field
+			if original {
+				role = "video"
+			}
+			m.Files = append(slices.Clone(m.Files), File{ID: fileID, Path: "workbench/" + op.Field + "/" + v.VersionID + "." + ext, Role: role, Content: v.ContentRef})
 		}
 		local := op
 		local.Action = "edit"
@@ -642,7 +676,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 		changes := *req.Changes
 		changes.Workbench = &[]WorkbenchChange{local}
 		req.Changes = &changes
-		return prepareWorkbench(true)(m, req)
+		return prepareWorkbenchWrite(true, original)(m, req)
 	})
 }
 
@@ -662,6 +696,11 @@ func firstShotScope(category, object string) string {
 }
 
 func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, error) {
+	return prepareWorkbenchWrite(human, false)
+}
+
+// Only dashboardWorkbench can supply a verified user import for this shot.
+func prepareWorkbenchWrite(human, original bool) func(Manifest, CommitRequest) (preparePlan, error) {
 	return func(m Manifest, r CommitRequest) (preparePlan, error) {
 		c := r.Changes
 		if c == nil || c.Workbench == nil || len(*c.Workbench) == 0 || len(*c.Workbench) > 128 || *c != (Changes{Workbench: c.Workbench}) || r.Manifest != nil || len(r.Reselected) > 0 {
@@ -704,9 +743,23 @@ func prepareWorkbench(human bool) func(Manifest, CommitRequest) (preparePlan, er
 			if (op.Field == "generation" || op.Field == "candidate") && (!human || op.Action != "edit") {
 				return preparePlan{}, ErrForbidden
 			}
+			if op.Field == "original" && (!original || !human || op.Action != "edit" || len(*c.Workbench) != 1 ||
+				shotFrameKey(m.Category, op.Object) == "" || op.Value == nil || !ValidID(*op.Value)) {
+				return preparePlan{}, ErrForbidden
+			}
 			field := w[op.Object][op.Field]
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
+			}
+			if op.Field == "original" {
+				prior := w[op.Object][op.Field]
+				if prior.FileVersion != "" && prior.workValue != field.workValue {
+					if field.OriginalHistory == nil {
+						field.OriginalHistory = map[string]string{}
+					}
+					field.OriginalHistory[prior.Value] = prior.FileVersion
+				}
+				delete(field.OriginalHistory, field.Value)
 			}
 			if op.Field == "upload" && frameObject(op.Object) {
 				field.rememberFrame(w[op.Object][op.Field].workValue)

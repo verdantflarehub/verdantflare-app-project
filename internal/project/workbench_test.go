@@ -571,3 +571,67 @@ func TestFirstShotDecision(t *testing.T) {
 		})
 	}
 }
+
+func TestShotOriginalIsPinnedAndDoesNotChangeInputs(t *testing.T) {
+	for category, object := range map[string]string{"creative_video": "shot/S2", "video": "board/S2", "ai_short_drama": "shot/E/C/S2"} {
+		t.Run(category, func(t *testing.T) {
+			m := Manifest{Category: category, SchemaVersion: 1, Kind: "project", ProjectID: newID(), Name: "试片", Status: "draft", EntryDocumentID: newID(), Selections: []Selection{}, DomainDocuments: []DomainDocument{}, AssetRefs: []AssetRef{}, RunRefs: []RunRef{}}
+			m.Files = []File{{ID: m.EntryDocumentID, Path: "brief.md", Role: "review", Content: ContentRef{newID(), newID(), newID()}}}
+			for _, path := range []string{"one.mp4", "two.mp4"} {
+				m.Files = append(m.Files, File{ID: newID(), Path: path, Role: "video", Content: ContentRef{newID(), newID(), newID()}})
+			}
+			first, second := m.Files[1], m.Files[2]
+			row := map[string]workField{"reference": {Human: true, Version: newID(), workValue: workValue{Value: m.EntryDocumentID, FileVersion: m.Files[0].Content.VersionID}}}
+			raw, _ := json.Marshal(workbench{object: row})
+			m.Extensions = map[string]json.RawMessage{workbenchKey: raw}
+			change := WorkbenchChange{Object: object, Field: "original", Action: "edit", Value: &first.ID}
+			apply := func(human, verified bool, want error) string {
+				t.Helper()
+				id := newID()
+				plan, err := prepareWorkbenchWrite(human, verified)(m, CommitRequest{CommitID: id, Changes: &Changes{Workbench: &[]WorkbenchChange{change}}})
+				if err != want {
+					t.Fatalf("got %v want %v", err, want)
+				}
+				if err == nil {
+					m = plan.Manifest
+				}
+				return id
+			}
+			apply(true, false, ErrForbidden)
+			for _, action := range []string{"draft", "suggest", "edit"} {
+				change.Action = action
+				apply(false, false, ErrForbidden)
+			}
+			change.Object = "main"
+			apply(true, true, ErrForbidden)
+			change.Object = object
+			base := apply(true, true, nil)
+			change.Value = &second.ID
+			apply(true, true, ErrConflict)
+			change.Base = base
+			change.Base = apply(true, true, nil)
+			verify := func(current, old File) {
+				t.Helper()
+				board, err := readWorkbench(m)
+				clip := board[object]["original"]
+				if err != nil || len(board) != 1 || len(board[object]) != 2 || !clip.Human || clip.Value != current.ID ||
+					clip.FileVersion != current.Content.VersionID || len(clip.OriginalHistory) != 1 ||
+					clip.OriginalHistory[old.ID] != old.Content.VersionID || previewInputsFor(m, board[object]) != previewInputsFor(m, row) {
+					t.Fatal("unexpected shot state", board, err)
+				}
+				if checkWorkbenchFiles(m, m, nil) != nil {
+					t.Fatal("stable files rejected")
+				}
+				for _, file := range []File{current, old} {
+					if checkWorkbenchFiles(m, m, map[string]bool{file.ID: true}) != ErrConflict {
+						t.Fatal("pinned file lost")
+					}
+				}
+			}
+			verify(second, first)
+			change.Value = &first.ID
+			apply(true, true, nil)
+			verify(first, second)
+		})
+	}
+}

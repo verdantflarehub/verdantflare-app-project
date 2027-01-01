@@ -51,7 +51,7 @@ import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ShotCardMedia from './ShotCardMedia.vue'
 import {useShotFilms} from '../platform/use-shot-films'
-import {personalVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
+import {originalLabel,personalVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -184,8 +184,8 @@ const personal = computed(() => new Map(objects.value.filter(o=>o.formal).map(o=
   [o.key,personalVideos(project.value,o.key,data.value,shotFiles.value)])))
 const filmVideos = computed(() => {
   const clips=filmCandidates(props.reader.content,shotFiles.value)
-  for (const [key,{current}] of personal.value) {
-    if (current.length) clips.set(key,filmPreviews(clips.get(key),current))
+  for (const [key,{current,originals}] of personal.value) {
+    if (current.length || originals.length) clips.set(key,filmPreviews(clips.get(key),current,originals))
   }
   return clips
 })
@@ -197,7 +197,8 @@ const onlyFilm = computed(() => {
   let key: string | undefined
   if (drama) {
     for (const ep of drama.episodes) for (const sc of ep.scenes) for (const sh of sc.shots) {
-      if (!shotVideo(sh, shotFiles.value) && !personal.value.get(['shot',ep.key,sc.key,sh.key].join('/'))?.current.length) continue
+      const films=personal.value.get(['shot',ep.key,sc.key,sh.key].join('/'))
+      if (!shotVideo(sh, shotFiles.value) && !films?.current.length && !films?.originals.length) continue
       if (key) return
       key = ['shot',ep.key,sc.key,sh.key].join('/')
     }
@@ -480,10 +481,16 @@ const available = computed(() => {
   if (filmShot.value) {
     const clips = new Set(filmVideos.value.get(current.value.key))
     return [...new Set([...current.value.files.filter(id => ids.has(id) && (mediaKind(fileName(id)) === 'image' || clips.has(id))),
-      ...(personal.value.get(current.value.key)?.history || [])])]
+      ...(personal.value.get(current.value.key)?.history || []), ...(personal.value.get(current.value.key)?.originals || [])])]
   }
   return [...new Set([...current.value.files.filter(id => ids.has(id)), ...ids])]
 })
+function filmVersionLabel(id:string, index:number) {
+  if (mediaKind(fileName(id)) === 'image') return '分镜图'
+  const pos = personal.value.get(current.value.key)?.originals.indexOf(id) ?? -1
+  const label = pos < 0 ? '视频 ' + (index + (firstFrame.value ? 0 : 1)) : originalLabel(pos)
+  return label + (shotReview.value?.current.file?.file_id === id ? ' · 已选用' : '')
+}
 const continuePosition = computed(() => {
   const version = shownVersion.value?.version
   return version ? { ...current.value.position, version } : current.value.position || {}
@@ -631,6 +638,7 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
       mediaKind(fileName(candidate.value))==='video' &&
       !frame.versions?.some(v=>v.purpose==='shot_video' && v.file_refs.some(r=>r.file_id===candidate.value))) return candidate.value
   if (group?.length) return group[0].file
+  if (clips?.originals.length && !linkedVideo(project.value,frame)) return clips.originals[0]
   const selectedFrame = shootingFrame(item)
   if (selectedFrame) return selectedFrame
   // Ambiguous or broken selections cannot silently turn another image into the shooting frame.
@@ -1100,6 +1108,13 @@ async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | '
         return false
       }
       await editor.clearTerminal()
+      // A query after a lost reply must also release the matching upload slot.
+      const op = original.changes.workbench?.[0]
+      if (op?.field === 'original' && op.action === 'attach') {
+        const uploader = deliveryUploader(appSDK, localStorage, original.project_id, fetch, 'original/' + op.object)
+        const saved = uploader.pending()
+        if (saved && saved.artifact_id === op.value && saved.sha256 === op.sha256) uploader.clear(saved)
+      }
     } catch (e) {
       next.dispose()
       throw e
@@ -1255,7 +1270,8 @@ async function upload(event: Event, song = false, original = false) {
     }
     if (!window.confirm('将「' + file.name + '」固定为本片音源？不会改动各镜的参考图。')) return
   }
-  if (original && (category.value !== 'creative_video' || file.type !== 'video/mp4')) {
+  const shot = original && shooting.value && current.value.formal ? current.value.key : ''
+  if (original && ((!shot && category.value !== 'creative_video') || file.type !== 'video/mp4')) {
     note.value = '请选择 MP4 原片。'
     return
   }
@@ -1264,7 +1280,7 @@ async function upload(event: Event, song = false, original = false) {
     return
   }
   if (dirty.value && !(await saveBeforeAction())) return
-  const slot = song ? mvAudioObject : original ? originalVideoObject : current.value.key
+  const slot = song ? mvAudioObject : original ? (shot ? 'original/' + shot : originalVideoObject) : current.value.key
   const uploader = deliveryUploader(appSDK, localStorage, project.value.project_id, fetch, slot)
   generating.value = true
   note.value = '正在核对原件…'
@@ -1292,24 +1308,34 @@ async function upload(event: Event, song = false, original = false) {
       )
     )
       return
-    const object = original ? slot + '/' + fileRef.sha256 : slot
+    if (shot && current.value.key !== shot) {
+      note.value = '已切换镜头，请回到上传的镜头继续导入。'
+      return
+    }
+    const object = shot || (original ? slot + '/' + fileRef.sha256 : slot)
+    const field = shot ? 'original' : 'reference'
     if (
       await save([
         {
           object,
-          field: 'reference',
+          field,
           action: 'attach',
-          base: data.value[object]?.reference?.version,
+          base: data.value[object]?.[field]?.version,
           value: fileRef.artifact_id,
           sha256: fileRef.sha256,
         },
       ])
     ) {
-      uploader.clear(fileRef)
-      if (original) {
+      if (!shot) uploader.clear(fileRef)
+      if (original && (!shot || current.value.key === shot)) {
         savedCut.value = ''
-        preview.value = data.value[object]?.reference?.value || ''
-        note.value = '原片已加入项目，可直接试剪。'
+        const id=data.value[object]?.[field]?.value || ''
+        if (shot) {
+          if (id === cover(current.value)) preview.value = ''
+          else previewTake(id)
+        }
+        else preview.value = id
+        note.value = shot ? '原片已加入本镜，尚未选用。' : '原片已加入项目，可直接试剪。'
       }
     }
   } catch (e) {
@@ -1764,7 +1790,7 @@ function exportText() {
             <select v-else-if="filmShot && available.length > 1" v-model="preview" data-testid="preview-version" aria-label="本镜版本">
               <option value="">{{ latest ? '最新视频' : '本镜预览' }}</option>
               <option v-for="(id,i) in available" :key="id" :value="id">
-                {{ mediaKind(fileName(id)) === 'image' ? '分镜图' : '视频 ' + (i + (firstFrame ? 0 : 1)) + (shotReview?.current.file?.file_id === id ? ' · 已选用' : '') }}
+                {{ filmVersionLabel(id,i) }}
               </option>
             </select>
             <small v-if="shooting && !preview && !playingRun && (!visibleMedia || mediaKind(fileName(visibleMedia))!=='video')">还没有拍摄视频</small>
@@ -2083,14 +2109,14 @@ function exportText() {
                           : '词曲与编配'
                   }}
                 </summary>
-              <label v-if="category === 'creative_video' && writer" class="btn"
-                >导入原片
+              <label v-if="(shooting || category === 'creative_video') && writer" class="btn"
+                >{{ shooting ? '导入本镜原片' : '导入原片' }}
                 <input
                   type="file"
                   hidden
                   accept="video/mp4"
                   data-testid="import-original"
-                  :disabled="dirty"
+                  :disabled="dirty || busy || generating || !!recovery || conflict"
                   @change="upload($event, false, true)"
                 />
               </label>

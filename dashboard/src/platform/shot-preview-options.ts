@@ -1,4 +1,4 @@
-import { personalVideos } from './shot-video.ts'
+import { originalLabel, personalVideos } from './shot-video.ts'
 import type { ProjectContent, ProjectOpen } from './project-content.ts'
 import { shotDisplayFiles } from './drama-presentation.ts'
 import { framePin, shotAt } from './shot-work.ts'
@@ -51,7 +51,12 @@ export function shotPreviewOptions(
   for (const id of shot.result_file_ids) original(id, id === shot.selected_result_file_id ? '整镜选用' : '镜头条次')
   for (const id of shot.reference_file_ids) original(id, '本镜参考')
   const row = board[current.key]
-  for (const id of personalVideos(project,current.key,board,files).history) original(id, '本镜候选')
+  const personal=personalVideos(project,current.key,board,files)
+  for (const id of personal.history) original(id, '本镜候选')
+  for (const [index,id] of personal.originals.entries()) {
+    if (!included.has(id)) items.set(id,{file:id,label:originalLabel(index),selected:false})
+    included.add(id)
+  }
   for (const [key, label] of [['selected', '工作台选用'], ['candidate', '本镜候选'], ['reference', '本镜参考']]) {
     const field = row?.[key]
     if (field?.file_version && (key !== 'selected' || field.human) &&

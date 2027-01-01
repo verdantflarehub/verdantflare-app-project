@@ -45,6 +45,7 @@ export type WorkField = {
   file_version?: string
   suggestions?: Proposal[]
   frame_history?: Record<string,string>
+  original_history?: Record<string,string>
   candidate_inputs?: Record<string, string>
   verified_outputs?: string[]
 }
@@ -61,6 +62,12 @@ export function originalFiles(board: Workbench) {
       originals.add(reference.value + '/' + reference.file_version)
   }
   return originals
+}
+// Current and earlier local imports are pinned independently of references and generated outputs.
+export function shotOriginals(row?: Record<string, WorkField>): [string,string][] {
+  const field=row?.original
+  if (!field?.human || !field.file_version || !field.value) return []
+  return [[field.value,field.file_version], ...Object.entries(field.original_history ?? {})]
 }
 export const mvAudioObject = 'mv/soundtrack'
 export function importedTrack(project: ProjectOpen) {
@@ -114,11 +121,13 @@ export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
   return changes.map((c) => {
     const { object, field, action, base, value, suggestion, sha256, task_id } = c
     const frameUpload = field === 'upload' && (filmFrameKey.test(object) || /^look((\/[a-zA-Z0-9_-]{1,128}){2}){1,2}$/.test(object) || /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object))
+    const original = field === 'original' && /^(?:shot\/[a-zA-Z0-9_-]{1,96}|board\/[a-zA-Z0-9_-]{1,128}|shot(?:\/[a-zA-Z0-9_-]{1,64}){3})$/.test(object)
     const key = object + ':' + field
     if (
       keys.has(key) ||
       !objectKey.test(object) ||
       !fieldKey.test(field) ||
+      (field === 'original' && (action !== 'attach' || !original || changes.length !== 1)) ||
       !['attach', 'draft', 'edit', 'keep', 'adopt'].includes(action) ||
       (base !== undefined && !uuid.test(base)) ||
       Object.keys(c).some(
@@ -129,8 +138,8 @@ export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
           !uuid.test(value.slice(5)) ||
           !sha256 ||
           !/^[a-f0-9]{64}$/.test(sha256) ||
-          (!frameUpload && !['reference', 'selected', 'candidate'].includes(field)) ||
-          (field !== 'reference' && !frameUpload) !== !!task_id ||
+          (!original && !frameUpload && !['reference', 'selected', 'candidate'].includes(field)) ||
+          (field !== 'reference' && !frameUpload && !original) !== !!task_id ||
           suggestion !== undefined
         : sha256 !== undefined || task_id !== undefined) ||
       (action === 'attach' || action === 'edit' || action === 'draft'

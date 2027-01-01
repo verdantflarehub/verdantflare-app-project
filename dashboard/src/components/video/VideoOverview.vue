@@ -20,7 +20,8 @@ const shots = computed(() => {
   for (const board of content.value?.video?.storyboards || []) frames.set('board/'+board.key,board.image_file_id)
   const notes = workbench(project)
   return workObjects(content.value,notes,'镜头').filter(item => item.formal).map((item,i) => {
-    const ids = filmPreviews(clips.get(item.key),personalVideos(project,item.key,notes,files.value).current)
+    const {current,originals} = personalVideos(project,item.key,notes,files.value)
+    const ids = filmPreviews(clips.get(item.key),current,originals)
     const frame = frames.get(item.key)
     const title = item.position?.item ? item.name : notes[item.key]?.title?.value
     return { key:item.key, video:ids[0], source:{ids}, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }
@@ -37,13 +38,13 @@ const brief=computed(()=>content.value?.creative_video?.brief.goal || content.va
 const cover=computed(()=>content.value?.cover_file_id || content.value?.video?.storyboards.find(b=>b.image_file_id)?.image_file_id)
 const counts=computed(()=>{
   const legacy=content.value?.video, work=content.value?.creative_video
-  const finished=legacy?.storyboards.filter(board=>board.result_file_ids.length).length
+  const finished=shots.value.filter(shot=>shot.video).length
   const selected=new Set(work?.edits.flatMap(edit=>edit.items.map(item=>item.take_key)))
   return [
     brief.value?'已填写':'待填写',
     legacy?legacy.cast.length+' 位角色':(work?.rights.length||0)+' 项授权',
     (legacy?.storyboards.length??work?.shots.length??0)+' 镜',
-    finished!=null?finished+' 镜有画面':(work?.takes.length||0)+' 条素材',
+    finished+' 镜有视频',
     legacy?'查看画面':selected.size+' 条已剪入',
     legacy?(legacy.outputs?.length||Number(!!legacy.output_file_id))+' 份输出':(work?.edits.length||0)+' 份剪辑',
     legacy?(legacy.output_file_id?'已选成片':'待选成片'):(work?.packages.length||0)+' 份交付包'
