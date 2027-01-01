@@ -51,7 +51,7 @@ import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ShotCardMedia from './ShotCardMedia.vue'
 import {useShotFilms} from '../platform/use-shot-films'
-import {personalVideos,filmCandidates,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
+import {personalVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -185,7 +185,7 @@ const personal = computed(() => new Map(objects.value.filter(o=>o.formal).map(o=
 const filmVideos = computed(() => {
   const clips=filmCandidates(props.reader.content,shotFiles.value)
   for (const [key,{current}] of personal.value) {
-    if (current.length && !clips.has(key)) clips.set(key,current)
+    if (current.length) clips.set(key,filmPreviews(clips.get(key),current))
   }
   return clips
 })
@@ -622,9 +622,10 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
   const path = (id: string) => valid.has(id) ? fileName(id) : undefined
   const group = ranges.value.get(item.key)
   if (group?.[0].selected) return group[0].file
+  const clips=personal.value.get(item.key)
+  if (clips?.current.length && !frame.selected_result_file_id && !take) return clips.current[0]
   const movie = shotVideo(frame,shotFiles.value,take?.file_id)
   if (movie) return movie
-  const clips=personal.value.get(item.key)
   if (clips?.current.length) return clips.current[0]
   if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && !clips?.history.includes(candidate.value) &&
       mediaKind(fileName(candidate.value))==='video' &&
@@ -670,7 +671,7 @@ function filmSource(item: WorkObject) {
     if (ref) excluded.push(ref.version_id)
   }
   const clips=personal.value.get(item.key)
-  if (!ids.length && clips) ids.push(...clips.current)
+  if (clips) for (const id of clips.current) if (!ids.includes(id)) ids.push(id)
   const candidate = data.value[item.key]?.candidate
   if (candidate?.file_version && !clips?.history.includes(candidate.value) && candidate.file_version === fileVersion(candidate.value) &&
       mediaKind(fileName(candidate.value)) === 'video' && !excluded.includes(candidate.file_version) && !ids.includes(candidate.value))
@@ -691,10 +692,16 @@ function openLatest() {
   showLatest()
   preview.value = ''
 }
+const previousTake = computed(()=>{
+  if (props.page!=='desk' || !shooting.value || !personalFrame.value || checking.value || preview.value ||
+      deskSource.value?.ids.length || deskSource.value?.run) return
+  return personal.value.get(current.value.key)?.previous
+})
 const visibleMedia = computed(() =>
   missingVersion.value ? undefined :
   !preview.value && (reviewConflict.value || reviewFile.value) ? reviewFile.value?.file_id :
   shownVersion.value ? shownVersion.value.file :
+  previousTake.value ? previousTake.value :
   !preview.value && !checking.value && latest.value && latest.value !== 'run' ? latest.value :
   shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
   filmShot.value ? (available.value.includes(preview.value) ? preview.value : cover(current.value)) :
@@ -901,6 +908,14 @@ const playback = computed(() =>
     ? shotReview.value
     : undefined,
 )
+const playbackLabel = computed(()=>{
+  if (previousTake.value) return '上一版视频 · 拍摄要求已修改'
+  if (playingRange.value) return playingRange.value.label
+  if (navigation.value) return navigation.value.active.shot.title
+  const chosen=playback.value?.current.file?.file_id===visibleMedia.value
+  if (filmShot.value) return chosen ? '本镜视频 · 已选用' : '本镜视频'
+  return (chosen ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia.value || '')
+})
 const comparisonFile = computed(() => pictures.value?.compare || chosenFile.value)
 const comparisonTitle = computed(() => chosenFile.value ? '已选用' : '本图参考')
 const compareSelected = computed(
@@ -1800,7 +1815,7 @@ function exportText() {
                 @play.capture="hold" @pointerdown.capture="hold"
                 @ready="playableFile=$event" @sequence="inSequence = $event"
                 :file="visibleMedia"
-                :label="playingRange ? playingRange.label : navigation ? navigation.active.shot.title : filmShot ? (playback.current.file?.file_id === visibleMedia ? '本镜视频 · 已选用' : '本镜视频') : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
+                :label="playbackLabel"
                 @preview="previewTake"
                 @denied="emit('denied')"
               />

@@ -1574,7 +1574,8 @@ for (const drama of [false,true]) test((drama?'短剧':'MV')+' · 本镜采用�
     const view=await mount()
     try{
       if(stale){
-        assert.doesNotMatch(view.html(),/data-testid="generate"|shot-playback/)
+        assert.doesNotMatch(view.html(),/data-testid="generate"/)
+        assert.match(view.html(),/上一版视频 · 拍摄要求已修改/)
         await view.fill('preview-version',id(5))
         await view.settle()
       }
@@ -1582,6 +1583,26 @@ for (const drama of [false,true]) test((drama?'短剧':'MV')+' · 本镜采用�
       assert.ok(!view.html().includes('blob:'+id(6)))
     }finally{view.unmount()}
   }
+  // A changed frame never reuses the previous video as its default preview.
+  pin.version=id(21)
+  const changed=await mount()
+  try{ assert.doesNotMatch(changed.html(),/shot-playback|上一版视频/) }finally{changed.unmount()}
+  pin.version=id(7)
+  row.prompt.version=id(9)
+  allow=true
+  if(drama) shot.result_file_ids=[id(6)]
+  else {
+    content.creative_video.shots[0].take_keys=['old']
+    content.creative_video.takes=[{key:'old',shot_key:'S2',status:'candidate',file_id:id(6)}]
+  }
+  const both=await mount()
+  try{
+    assert.ok(both.html().includes('blob:'+id(5)))
+    await both.fill('preview-version',id(6))
+    await both.settle()
+    assert.ok(both.html().includes('blob:'+id(6)))
+    assert.match(both.html(),/分镜作首帧/)
+  }finally{both.unmount()}
 })
 
 test('MV overview falls back to its own storyboard when the poster fails without downloading the movie',async t=>{
@@ -1605,4 +1626,46 @@ test('MV overview falls back to its own storyboard when the poster fails without
     assert.deepEqual(calls,[['poster',id(3)],['thumb',id(4)]])
     assert.match(page.html(),/blob:frame.*播放视频 · 分镜参考/)
   }finally{page.unmount()}
+})
+
+test('reopening a shot between receipt and archive can only attach that result, then quote another take',async t=>{
+  const prior=globalThis.localStorage, calls=[], writes=[]
+  globalThis.localStorage={getItem:()=>null}
+  t.after(()=>{globalThis.localStorage=prior})
+  const object='shot/S2', version=id(6)
+  const fields={prompt:{human:true,value:'向前走',version:id(3)}}
+  const shotFrame={human:true,version:id(4),file_version:id(5)}
+  const project={project_id:id(1),revision_id:id(2),manifest:{category:'creative_video',files:[
+    {file_id:id(7),path:'project-content.json',content_ref:{version_id:id(8)}}],domain_documents:[{document_type:'project-content',file_id:id(7)}]}}
+  const versions=[previewInputsFor(project,fields),object,id(8),shotFrame.version,shotFrame.file_version].join('|')
+  const output={artifactId:'vfa1_'+version,sha256:'a'.repeat(64)}
+  const receipt={status:'succeeded',intentId:id(10),taskId:'task-A',revision:id(2),versions,model:'A',outputs:[output]}
+  fields.generation={version:id(11),human:true,value:JSON.stringify(receipt)}
+  const view=renderer({capability:async(_,req)=>{
+    calls.push(req.action)
+    if(req.action==='catalog')return [{label:'A',mode:'image_to_video',model:'A',path:'sample',referenceCount:1,personalBlockers:[],aspectRatios:['16:9'],qualityProfiles:[],resolutions:[],durations:[5]}]
+    assert.equal(req.action,'quote')
+    return {status:'quoted',projectId:id(1),revisionId:id(2),uncertain:false,lines:['免费']}
+  }})
+  const mount=()=>view.mount('components/WorkbenchGeneration.vue',{object,project,fields,shotFrame,frameReady:true,medium:'video',disabled:false,onRecord:ops=>writes.push(ops)})
+  const before=await mount()
+  try{
+    assert.deepEqual(writes,[])
+    assert.match(before.html(),/存入本镜/)
+    assert.doesNotMatch(before.html(),/data-testid="generate"/)
+    await before.click('view-candidate-0')
+    assert.deepEqual(writes,[[{action:'attach',object,field:'candidate',task_id:'task-A',value:output.artifactId,sha256:output.sha256,base:undefined}]])
+  }finally{before.unmount()}
+  fields.generation.candidate_inputs={[version]:versions}
+  fields.candidate={value:id(13),file_version:version,version:id(12),human:true}
+  project.manifest.files.push({file_id:id(13),path:'workbench/candidate/take.mp4',content_ref:{version_id:version}})
+  const after=await mount()
+  try{
+    assert.doesNotMatch(after.html(),/存入本镜/)
+    await after.click('generate')
+    assert.match(after.html(),/确认生成/)
+    await after.click('cancel-cost')
+    assert.deepEqual(calls,['catalog','catalog','quote'])
+    assert.equal(writes.length,1)
+  }finally{after.unmount()}
 })

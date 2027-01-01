@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ProjectReader } from '../../platform/project-reader'
 import { videoStages } from '../../platform/project-management'
-import { personalVideos, filmCandidates } from '../../platform/shot-video'
+import { personalVideos, filmCandidates, filmPreviews } from '../../platform/shot-video'
 import { workbench, workObjects } from '../../platform/workbench'
 import ShotCardMedia from '../ShotCardMedia.vue'
 import ProjectMedia from '../ProjectMedia.vue'
@@ -20,7 +20,7 @@ const shots = computed(() => {
   for (const board of content.value?.video?.storyboards || []) frames.set('board/'+board.key,board.image_file_id)
   const notes = workbench(project)
   return workObjects(content.value,notes,'镜头').filter(item => item.formal).map((item,i) => {
-    const ids = clips.get(item.key) || personalVideos(project,item.key,notes,files.value).current
+    const ids = filmPreviews(clips.get(item.key),personalVideos(project,item.key,notes,files.value).current)
     const frame = frames.get(item.key)
     const title = item.position?.item ? item.name : notes[item.key]?.title?.value
     return { key:item.key, video:ids[0], source:{ids}, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }

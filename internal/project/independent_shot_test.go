@@ -2,6 +2,7 @@ package project
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -17,26 +18,31 @@ func TestIndependentShotRequiresPersonalFixedBoardAndNoProduction(t *testing.T) 
 			frame := shotFrameKey(category, object)
 			pin := workField{Human: true, Version: newID(), workValue: workValue{Value: img.ID, FileVersion: img.Content.VersionID}}
 			w := workbench{frame: {"adopted": pin}, object: {"prompt": {Human: true, Version: newID(), workValue: workValue{Value: "提灯"}}}}
-			if _, ok := independentFrame(m, root, object, w); !ok {
+			if _, ok := independentFrame(m, root, object, w, nil); !ok {
 				t.Fatal("missing personal shot")
 			}
 			for _, other := range []string{"main", "draft/S2", "shot/E/B/S2", "shot/S1", "board/E/C/S2"} {
-				if _, ok := independentFrame(m, root, other, w); ok {
+				if _, ok := independentFrame(m, root, other, w, nil); ok {
 					t.Fatal(other)
 				}
 			}
 			for _, k := range []string{"versions", "selected_versions", "take_keys", "result_file_ids", "run_ref"} {
 				shot[k] = []any{"existing"}
-				if _, ok := independentFrame(m, root, object, w); ok {
+				if _, ok := independentFrame(m, root, object, w, nil); ok {
 					t.Fatal(k)
 				}
 				delete(shot, k)
 			}
+			shot["review"] = contentObject{"state": "approved"}
+			if _, ok := independentFrame(m, root, object, w, func(ContentRef) bool { return true }); ok {
+				t.Fatal("approved shot")
+			}
+			delete(shot, "review")
 			for _, change := range []func(*workField){func(f *workField) { f.Human = false }, func(f *workField) { f.FileVersion = newID() }, func(f *workField) { f.Value = newID() }} {
 				bad := pin
 				change(&bad)
 				w[frame]["adopted"] = bad
-				if _, ok := independentFrame(m, root, object, w); ok {
+				if _, ok := independentFrame(m, root, object, w, nil); ok {
 					t.Fatal("invalid adoption")
 				}
 			}
@@ -74,4 +80,50 @@ func TestIndependentShotRequiresPersonalFixedBoardAndNoProduction(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestIndependentShotWithImportedCandidates(t *testing.T) {
+	p := Principal{SubjectID: newID(), OrganizationID: newID()}
+	ref := ContentRef{StoreID: newID(), ArtifactID: newID(), VersionID: newID()}
+	file := File{ID: newID(), Content: ref, Path: "clip.mp4", Role: "reference"}
+	project := newID()
+	m := Manifest{ProjectID: project, Category: "creative_video", Files: []File{file}}
+	v := ContentVersion{SchemaVersion: 2, ContentRef: ref, MIME: "video/mp4", Size: 1, SHA256: strings.Repeat("a", 64), CreatedBy: p.SubjectID, OrganizationID: p.OrganizationID, Source: Source{Kind: "user_import", ProjectID: project}}
+	take := contentObject{"key": "R", "file_id": file.ID, "status": "candidate", "shot_key": "S2"}
+	shot := contentObject{"key": "S2", "take_keys": []any{"R"}}
+	root := contentObject{"takes": []any{take}}
+	verify := func(want bool) {
+		t.Helper()
+		if personalTakes(m, root, shot, nil, func(r ContentRef) bool { return ownImport(v, r, p, project) }) != want {
+			t.Fatal("wrong eligibility", want)
+		}
+	}
+	verify(true)
+	for k, value := range map[string]any{"status": "selected", "run_ref": contentObject{}, "shot_key": "S1", "file_id": newID()} {
+		old := take[k]
+		take[k] = value
+		verify(false)
+		take[k] = old
+	}
+	root["edits"] = []any{contentObject{"items": []any{contentObject{"take_key": "R"}}}}
+	verify(false)
+	delete(root, "edits")
+	for _, change := range []func(*ContentVersion){
+		func(v *ContentVersion) { v.CreatedBy = newID() }, func(v *ContentVersion) { v.OrganizationID = newID() },
+		func(v *ContentVersion) { v.Source.ProjectID = newID() }, func(v *ContentVersion) { v.Source.Kind = "task_output" },
+		func(v *ContentVersion) { v.Source.RunID = "order" }, func(v *ContentVersion) { v.VersionID = newID() },
+		func(v *ContentVersion) { v.MIME = "image/png" }, func(v *ContentVersion) { v.Size = 0 }, func(v *ContentVersion) { v.SHA256 = "" }} {
+		original := v
+		change(&v)
+		verify(false)
+		v = original
+	}
+	m.Category = "ai_short_drama"
+	shot = contentObject{"result_file_ids": []any{file.ID}}
+	verify(true)
+	m.Selections = []Selection{{Purpose: "film", FileIDs: []string{file.ID}}}
+	verify(false)
+	m.Selections = nil
+	shot["result_file_ids"] = []any{file.ID, newID()}
+	verify(false)
 }

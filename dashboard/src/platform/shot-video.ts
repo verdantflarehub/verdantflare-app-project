@@ -66,10 +66,15 @@ export function filmClips(content: ProjectContent | null, files: Map<string, Pro
   return new Map([...filmCandidates(content, files)].map(([key, ids]) => [key, ids[0]]))
 }
 
-// Keep the same stamp as Project. Changing the picture or requirements
-// removes the clip from automatic playback but keeps it in this shot's history.
+// Match Project's source revision, exact shot, adoption and picture version.
 export function shotInputs(project:ProjectOpen, object:string, row:Record<string,WorkField>, pin:WorkField) {
   return [previewInputsFor(project,row),object,dramaDocumentVersion(project),pin.version,pin.file_version].join('|')
+}
+
+// A newly archived take and an older import can coexist. Neither kind
+// removes the other from playback or becomes a production selection.
+export function filmPreviews(imports:string[]|undefined, current:string[]) {
+  return current.length ? [...new Set([...current,...(imports ?? [])])] : imports ?? []
 }
 
 export function personalVideos(project:ProjectOpen, object:string, board:Workbench, files:Map<string,ProjectFile>) {
@@ -77,17 +82,24 @@ export function personalVideos(project:ProjectOpen, object:string, board:Workben
   const inputs=row?.generation?.candidate_inputs
   const pin=board[object.replace(/^[^/]+\//,'frame/')]?.adopted
   const history:string[]=[], current:string[]=[]
-  if (!inputs || !row.generation.human) return {history,current}
+  if (!inputs || !row.generation.human) return {history,current,previous:undefined}
+  let previous:string | undefined
   const stamp=pin?.human && files.get(pin.value)?.content_ref.version_id===pin.file_version &&
     shotInputs(project,object,row,pin)
+  const sameBoard=stamp && '|'+stamp.split('|').slice(-4).join('|')
   for (const file of files.values()) {
     const source=inputs[file.content_ref.version_id]
     if (!source || source.split('|').at(-4)!==object || mediaKind(file.path)!=='video') continue
     history.push(file.file_id)
+    // An edit or an in-flight retake may leave only the last take. Show it
+    // for comparison if the storyboard itself is unchanged, never as input.
+    if (sameBoard && source!==stamp && row.candidate?.human && row.candidate.value===file.file_id &&
+        row.candidate.file_version===file.content_ref.version_id && source.endsWith(sameBoard))
+      previous=file.file_id
     if (stamp===source) {
       if (row.candidate?.value===file.file_id && row.candidate.file_version===file.content_ref.version_id) current.unshift(file.file_id)
       else current.push(file.file_id)
     }
   }
-  return {history,current}
+  return {history,current,previous}
 }

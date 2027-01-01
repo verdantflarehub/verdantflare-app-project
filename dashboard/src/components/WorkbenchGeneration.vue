@@ -193,9 +193,19 @@ function finished(r: Receipt) {
   return ['busy', 'failed', 'canceled', 'cancelled'].includes(r.status) ||
     (['completed', 'succeeded'].includes(r.status) && !!r.outputs?.length)
 }
-const outstanding = computed(() => result.value && (!finished(result.value) || !recorded.value))
+// A saved receipt alone is not a saved clip. Keep the original recoverable
+// until attachment is verified, even if the tab was closed between writes.
+function attached(artifactId:string) {
+  if (!artifactId.startsWith('vfa1_')) return false
+  const version=artifactId.slice(5)
+  return props.fields.generation?.candidate_inputs?.[version]===result.value?.versions &&
+    !!result.value?.versions && props.project.manifest.files.some(f=>f.content_ref.version_id===version)
+}
+const pendingClip=computed(()=>personal.value && recorded.value && result.value?.outputs?.length===1 &&
+  !attached(result.value.outputs[0].artifactId))
+const outstanding = computed(() => result.value && (!finished(result.value) || !recorded.value || pendingClip.value))
 const compared = computed(() => (frame.value || personal.value) && recorded.value && result.value?.outputs?.length === 1 &&
-  props.fields.candidate?.file_version === result.value.outputs[0].artifactId.slice(5))
+  (personal.value ? !pendingClip.value : props.fields.candidate?.file_version === result.value.outputs[0].artifactId.slice(5)))
 // Follow the current image task while this shot stays open. On interruption
 // or reopening, only a deliberate status lookup can resume the original task.
 const following = ref('')
@@ -680,13 +690,14 @@ async function run(submit: boolean, confirmCost = false) {
     </button>
     <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}
-      <button v-if="(!frame && !personal) || (outstanding && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || (unsaved && !frame)" data-testid="query-generation" @click="run(false)">
+      <button v-if="(!frame && !personal) || (outstanding && !pendingClip && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || (unsaved && !frame)" data-testid="query-generation" @click="run(false)">
         查询原单
       </button>
     </p>
-    <p v-if="stale && !frame">当前稿与生成时不同，旧任务只能作为候选查看。</p>
+    <p v-if="stale && !frame && (!personal || !compared)">当前稿与生成时不同，旧任务只能作为候选查看。</p>
     <small v-if="result && !busy && !disabled && !recorded && finished(result)">待存入项目，请查询原单确认。</small>
-    <small v-if="!frame && !compared && recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
+    <small v-if="pendingClip" role="status">视频已生成，存入本镜后可继续拍摄。</small>
+    <small v-else-if="!frame && !compared && recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
     <select v-if="lookOutputs" aria-label="查看造型候选" data-testid="look-output" :disabled="disabled || busy" @change="pickLook">
       <option value="" disabled selected>查看候选（{{lookOutputs.length}}）</option>
       <option v-for="(o,i) in lookOutputs" :key="o.artifactId" :value="o.artifactId" :disabled="fields.candidate?.file_version===o.artifactId.slice(5)">
@@ -702,12 +713,12 @@ async function run(submit: boolean, confirmCost = false) {
         (unsaved && !frame) ||
         busy ||
         !output.artifactId.startsWith('vfa1_') ||
-        fields.candidate?.file_version === output.artifactId.slice(5)
+        (personal ? attached(output.artifactId) : fields.candidate?.file_version === output.artifactId.slice(5))
       "
       :data-testid="'view-candidate-'+i"
       @click="useOutput(output.artifactId, output.sha256)"
     >
-      查看候选 {{ i + 1 }}
+      {{ pendingClip ? '存入本镜' : '查看候选 '+(i+1) }}
     </button>
     <small role="status">{{ message }}</small>
   </div>
