@@ -3,11 +3,35 @@ import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ProjectReader } from '../../platform/project-reader'
 import { videoStages } from '../../platform/project-management'
+import { filmClips } from '../../platform/shot-video'
+import { workbench, workObjects } from '../../platform/workbench'
 import ProjectMedia from '../ProjectMedia.vue'
 import DramaIcon from '../drama/DramaIcon.vue'
 
-const props=defineProps<{reader:ProjectReader;link:(key:string)=>RouteLocationRaw}>()
+const props=defineProps<{reader:ProjectReader;focus?:string;link:(key:string,position?:Record<string,string>)=>RouteLocationRaw}>()
 const content=computed(()=>props.reader.content)
+const shots = computed(() => {
+  const project = props.reader.project!
+  const files = new Map(project.manifest.files.map(f => [f.file_id,f]))
+  const clips = filmClips(content.value, files)
+  const frames = new Map<string,string | null>()
+  for (const shot of content.value?.creative_video?.shots || []) frames.set('shot/'+shot.key,shot.storyboard_file_id)
+  for (const board of content.value?.video?.storyboards || []) frames.set('board/'+board.key,board.image_file_id)
+  const notes = workbench(project)
+  return workObjects(content.value,notes,'镜头').filter(item => item.formal).map((item,i) => {
+    const video = clips.get(item.key)
+    const frame = frames.get(item.key)
+    const title = item.position?.item ? item.name : notes[item.key]?.title?.value
+    return { key:item.key, video, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }
+  })
+})
+const active = computed(() => shots.value.find(s=>s.key===props.focus) || shots.value.find(s=>s.video) || shots.value[0])
+const sample = computed(() => {
+  const index = shots.value.findIndex(s=>s===active.value)
+  const start = Math.max(0,Math.min(index-1, shots.value.length-3))
+  return shots.value.slice(start,start+3)
+})
+const shoot = (target?:string) => props.link('desk', target ? {target} : undefined)
 const brief=computed(()=>content.value?.creative_video?.brief.goal || content.value?.overview)
 const cover=computed(()=>content.value?.cover_file_id || content.value?.video?.storyboards.find(b=>b.image_file_id)?.image_file_id)
 const counts=computed(()=>{
@@ -35,12 +59,27 @@ const counts=computed(()=>{
   </section>
   <h2>项目全景</h2>
   <nav class="video-map" aria-label="各阶段成果">
-    <RouterLink v-for="(stage,index) in videoStages.slice(1)" :key="stage.key" :to="link(stage.key)">
+    <RouterLink v-for="(stage,index) in videoStages.slice(1)" :key="stage.key"  :to="stage.key==='shots' ? shoot(active?.key) : link(stage.key)">
       <DramaIcon :kind="stage.icon"/><strong>{{stage.label}}</strong><small>{{counts[index]}}</small>
     </RouterLink>
   </nav>
+  <div v-if="sample.length" class="overview-shots">
+    <article v-for="shot in sample" :key="shot.key">
+      <ProjectMedia v-if="shot.video || shot.frame" :reader="reader" :file-id="shot.video || shot.frame"
+        :kind="shot.video ? 'video' : 'image'" thumbnail contain :label="shot.label"/>
+      <RouterLink :to="shoot(shot.key)">{{ shot.label }} ›</RouterLink>
+    </article>
+  </div>
 </template>
 <style scoped>
+.overview-shots {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-block:20px}
+.overview-shots article {min-width:0;display:grid;align-content:start;gap:8px}
+.overview-shots a {overflow-wrap:anywhere}
+.overview-shots :deep(.project-media.thumbnail.contain) {width:min(100%,384px);aspect-ratio:16/9;justify-self:center;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.overview-shots :deep(.image-open),.overview-shots :deep(.video-open) {grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.overview-shots :deep(img) {min-height:0;object-fit:contain}
+.overview-shots :deep(.media-state) {min-height:0}
+@media(max-width:700px){.overview-shots{grid-template-columns:1fr}}
 .video-story{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:32px;align-items:center;margin-block:24px}
 .video-story article{white-space:pre-line;overflow-wrap:anywhere;line-height:1.85}
 .video-story :deep(img){max-height:300px;object-fit:contain}

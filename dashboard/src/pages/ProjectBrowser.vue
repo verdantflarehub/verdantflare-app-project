@@ -142,7 +142,8 @@ watch(projectID, () => { assetView.value = undefined })
 const focusObject=ref('')
 const shotVersion=ref('')
 watch([projectID,focusObject],()=>{ shotVersion.value='' },{flush:'sync'})
-watch([projectID,()=>query('target')],([id,key])=>{
+watch([projectID,()=>query('target')],([id,key],[prior])=>{
+  if (id && prior===id && isVideoFamily(query('category')) && query('tab')!=='desk' && !key) return
   if (id && query('tab')==='desk' && isVideoFamily(query('category')) &&
       (query('category')==='creative_video' ? /^shot\/[a-zA-Z0-9_-]{1,96}$/ : /^board\/[a-zA-Z0-9_-]{1,128}$/).test(key)) {
     focusObject.value=key
@@ -677,7 +678,7 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
 
         </nav>
         <ProjectShared v-if="shared" :reader="reader" :tab="activeTab!.key" />
-        <VideoOverview v-else-if="family&&activeTab?.key==='overview'" :reader="reader" :link="menuLink" />
+        <VideoOverview v-else-if="family&&activeTab?.key==='overview'" :focus="focusObject" :reader="reader" :link="menuLink" />
         <template v-else-if="!reader.content && project.manifest.category === 'creative_video'">
           <CreativeVideoEditor v-if="activeTab?.key==='brief' && project.can_write && project.head_revision_id===project.revision_id" :reader="reader" @saved="creativeSaved" />
           <section v-else class="panel">

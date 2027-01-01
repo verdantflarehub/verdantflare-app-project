@@ -1264,3 +1264,17 @@ test('legacy delivery outputs are retrieved individually without duplicate actio
   assert.match(html,/download-original/)
   assert.doesNotMatch(html,/download-media/)
 })
+
+test('the video overview plays the same shot as the desk and bypasses the old progress page', async () => {
+  const reader = videoReader()
+  const shot = reader.content.video.storyboards[0]
+  const movie = {file_id:id(7),path:'original.mp4',content_ref:{store_id:id(8),artifact_id:id(9),version_id:id(10)}}
+  reader.project.manifest.files.push(movie)
+  shot.result_file_ids.push(movie.file_id)
+  const link=(key,position)=>'/projects?tab='+key+(position?'&target='+position.target:'')
+  const render = renderer()
+  const html=await render.render('components/video/VideoOverview.vue',{reader,link})
+  assert.match(html,/video-open/)
+  assert.match(html,/tab=desk.*target=board(?:%2F|\/)a/)
+  assert.doesNotMatch(html,/tab=shots/)
+})

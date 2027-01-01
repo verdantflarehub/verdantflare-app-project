@@ -1,4 +1,4 @@
-import type {DramaShot,ProjectFile,ProjectOpen} from './project-content.ts'
+import type {DramaShot,ProjectContent,ProjectFile,ProjectOpen} from './project-content.ts'
 import {mediaKind} from './workbench.ts'
 
 // Follow the producer's lineage. A review or re-import never makes an older take newer.
@@ -28,4 +28,29 @@ export function linkedVideo(project:ProjectOpen,shot?:DramaShot){
   const run=shot?.run_ref
   if(!run || run.service_id!=='video' || !/^(video_(?:task|order)_[0-9a-f]{32}|vec-[0-9]{14}-[0-9]{4,})$/.test(run.run_id))return
   if(project.manifest.run_refs?.filter(r=>r.service_id==='video' && r.run_id===run.run_id).length===1)return run.run_id
+}
+
+// The overview and shooting desk must resolve the same clip. Only a take
+// explicitly listed by its shot is eligible, never a project-wide reference.
+export function filmClips(content: ProjectContent | null, files: Map<string, ProjectFile>) {
+  const clips = new Map<string, string>()
+  const video = (id: string) => mediaKind(files.get(id)?.path || '') === 'video'
+  for (const board of content?.video?.storyboards || []) {
+    const id = board.result_file_ids?.find(video)
+    if (id) clips.set('board/' + board.key, id)
+  }
+  const film = content?.creative_video
+  if (film) {
+    const takes = new Map((film.takes||[]).map(t => [t.key, t]))
+    for (const shot of film.shots || []) {
+      const key = 'shot/' + shot.key
+      for (const id of shot.take_keys || []) {
+        const take = takes.get(id)
+        if (take?.shot_key !== shot.key || !take.file_id || !video(take.file_id) ||
+            !['selected','candidate','approved'].includes(take.status)) continue
+        if (!clips.has(key) || take.status === 'selected') clips.set(key, take.file_id)
+      }
+    }
+  }
+  return clips
 }

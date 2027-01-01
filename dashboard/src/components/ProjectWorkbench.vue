@@ -47,7 +47,7 @@ import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import WorkbenchAssets from './WorkbenchAssets.vue'
 import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
-import {linkedVideo,shotVideo} from '../platform/shot-video'
+import {filmClips,linkedVideo,shotVideo} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -176,6 +176,7 @@ const visibleItems = computed(() => {
   return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
 const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
+const filmVideos = computed(() => filmClips(props.reader.content, shotFiles.value))
 // A lone playable shot is unambiguous. Never infer completion order from
 // file names, manifest order, or a user's approval date.
 const onlyFilm = computed(() => {
@@ -190,7 +191,7 @@ const onlyFilm = computed(() => {
     }
   } else {
     for (const item of objects.value) {
-      if (!item.formal || !creativeTake(item)) continue
+      if (!item.formal || !filmVideos.value.get(item.key)) continue
       if (key) return
       key = item.key
     }
@@ -258,7 +259,6 @@ const references = computed(() =>
       )
     : media.value,
 )
-function fileNameForMedia(id: string) { return shotFiles.value.get(id)?.path || '' }
 const fileName = (id: string) =>
   project.value.manifest.files.find((f) => f.file_id === id)?.path || '原版本已移出当前修订'
 const preview = ref(''),
@@ -457,19 +457,6 @@ const firstFrame=computed(()=>{
   return props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.storyboard_file_id ??
     props.reader.content?.video?.storyboards.find(t=>t.key===item.position?.item)?.image_file_id
 })
-function creativeTake(item:WorkObject){
-  const board = props.reader.content?.video?.storyboards.find(t => t.key === item.position?.item)
-  if (board) return board.result_file_ids?.find(id => mediaKind(fileNameForMedia(id)) === 'video')
-  const film=props.reader.content?.creative_video
-  const shot=film?.shots.find(s=>s.key===item.position?.shot)
-  if(!shot || !film)return
-  const selected = film.takes.find(t => t.shot_key === shot.key && shot.take_keys.includes(t.key) && t.status === 'selected')
-  if (selected?.file_id && mediaKind(fileNameForMedia(selected.file_id)) === 'video') return selected.file_id
-  for(const key of shot.take_keys){
-    const take=film.takes.find(t=>t.key===key && t.shot_key===shot.key)
-    if(take?.file_id && ['selected','candidate','approved'].includes(take.status) && mediaKind(fileNameForMedia(take.file_id))==='video')return take.file_id
-  }
-}
 const reviewedProject=computed(()=>category.value==='creative_video' && /^shot\/[^/]+$/.test(current.value.key) &&
   project.value.can_write && project.value.revision_id===project.value.head_revision_id &&
   ['approved','submitted'].includes(project.value.production_phase||''))
@@ -540,7 +527,7 @@ function cover(item: WorkObject) {
     if (covers.value.has(item.key)) return covers.value.get(item.key)
     return defaultShotMedia(item, shotPreviewOptions(project.value, props.reader.content, item, data.value))
   }
-  return creativeTake(item) || (item.formal && video.value
+  return filmVideos.value.get(item.key) || (item.formal && video.value
     ? item.files.find(id => mediaKind(fileName(id)) === 'image') : item.files[0])
 }
 const shotCaption = computed(() => {
@@ -560,7 +547,7 @@ const visibleMedia = computed(() =>
   shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
   filmShot.value ? (available.value.includes(preview.value) ? preview.value : cover(current.value)) :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
-  [preview.value, creativeTake(current.value) || '', shotReview.value?.current.file?.file_id || '', selected.value,
+  [preview.value, filmVideos.value.get(current.value.key) || '', shotReview.value?.current.file?.file_id || '', selected.value,
     read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
@@ -1658,7 +1645,7 @@ function exportText() {
                 :standalone="visibleMedia !== playback.current.file?.file_id && !current.files.includes(visibleMedia)"
                 @ready="playableFile=$event" @sequence="inSequence = $event"
                 :file="visibleMedia"
-                :label="navigation ? navigation.active.shot.title : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
+                :label="navigation ? navigation.active.shot.title : filmShot ? (playback.current.file?.file_id === visibleMedia ? '本镜视频 · 已选用' : '本镜视频') : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
                 @preview="previewTake"
                 @denied="emit('denied')"
               />

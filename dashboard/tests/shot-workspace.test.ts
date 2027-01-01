@@ -55,3 +55,15 @@ test('show full image and intentional blank cover remain distinct',()=>{
   assert.deepEqual(coverMetadata('a',null),{cover_file_id:'a',cover_position:null,cover_placeholder:false})
   assert.equal(coverMetadata(null,null).cover_placeholder,true)
 })
+
+test('creative video overview and desk share a scoped take, ignoring unrelated or rejected clips', async () => {
+  const {filmClips}=await import('../src/platform/shot-video.ts')
+  const films=new Map(['one','two','other'].map(key=>[key,file(key,'mp4')]))
+  const content={creative_video:{shots:[{key:'s',take_keys:['other','one','two']},{key:'b',take_keys:[]}],
+    takes:[{key:'other',shot_key:'b',status:'selected',file_id:'other'},
+      {key:'one',shot_key:'s',status:'candidate',file_id:'one'},
+      {key:'two',shot_key:'s',status:'selected',file_id:'two'}]}}
+  assert.deepEqual([...filmClips(content,films)],[['shot/s','two']])
+  content.creative_video.takes[2].status='rejected'
+  assert.deepEqual([...filmClips(content,films)],[['shot/s','one']])
+})
