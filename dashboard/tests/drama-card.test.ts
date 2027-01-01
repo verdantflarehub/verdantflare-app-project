@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { dramaPoster, dramaProgress, dramaSectionCount } from '../src/platform/drama-card.ts'
+import { cardMovie, dramaPoster, dramaProgress, dramaSectionCount } from '../src/platform/drama-card.ts'
 import { renderer } from './vue-render.ts'
 
 const ep=(key:string)=>({key,scenes:[{shots:[{image_file_id:'frame'}]}]})
@@ -77,4 +77,62 @@ test('automatic covers use the displayed output or the project’s own images, n
   assert.equal(dramaPoster({music:{songs:[{image_file_id:'photo'}],mvs:[{image_file_id:'mv'}]}},files).file,'photo')
   assert.equal(dramaPoster({creative_video:{shots:[{storyboard_file_id:'photo'}]}},files).file,'photo')
   assert.equal(dramaPoster({music:{songs:[],mvs:[{image_file_id:'mv'}]}},files).file,null)
+})
+
+test('card movie uses one formal shot, never a poster, ordinary reference, stale revision or ambiguous result',()=>{
+  const files=['ref','a','b'].map(file_id=>({file_id,path:file_id+'.mp4',content_ref:{version_id:file_id}}))
+  const project={project_id:'p',revision_id:'v',head_revision_id:'v',manifest:{category:'ai_short_drama',files}}
+  const first={key:'SH003',title:'送船',reference_file_ids:['ref'],result_file_ids:[]}
+  const second={...first,title:'提灯',result_file_ids:['a']}
+  const body={episodes:[first,second].map((shot,i)=>({key:'E'+i,scenes:[{key:'S',shots:[shot]}]}))}
+  const read=()=>cardMovie(body,project)
+  assert.deepEqual(read(),{key:'shot/E1/S/SH003',label:'最新视频 · 第 2 集 · 提灯'})
+  second.run_ref={service_id:'video',run_id:'vec-20270101054423-0385'}
+  assert.equal(read()?.label,'本镜视频 · 第 2 集 · 提灯')
+  first.run_ref=second.run_ref
+  assert.equal(read(),undefined)
+  delete first.run_ref
+  delete second.run_ref
+  first.result_file_ids=['b']
+  assert.equal(read(),undefined)
+  first.result_file_ids=[]
+  second.result_file_ids=['a','b']
+  assert.equal(read()?.label,'本镜视频 · 第 2 集 · 提灯')
+  second.result_file_ids=[]
+  assert.equal(read(),undefined)
+  second.result_file_ids=['a']
+  second.review={state:'rejected'}
+  assert.equal(read(),undefined)
+  delete second.review
+  project.head_revision_id='new'
+  assert.equal(read(),undefined)
+})
+
+test('card reuses only the same open project and revision for a verified task, never a task id alone',()=>{
+  const run={service_id:'video',run_id:'vec-20270101054423-0385'}
+  const other={...run,run_id:'vec-20270101054422-0385'}
+  const project={project_id:'p',revision_id:'v',head_revision_id:'v',manifest:{category:'ai_short_drama',files:[],run_refs:[other,run]}}
+  const shots=[other,run].map((run_ref,i)=>({key:'SH00'+i,title:'归来'+i,run_ref}))
+  const body={episodes:[{key:'E',scenes:[{key:'S',shots}]}]}
+  const hint={project:'p',revision:'v',run:run.run_id}
+  assert.equal(cardMovie(body,project),undefined)
+  assert.equal(cardMovie(body,project,{...hint,project:'x'}),undefined)
+  assert.equal(cardMovie(body,project,{...hint,revision:'old'}),undefined)
+  assert.deepEqual(cardMovie(body,project,hint),{key:'shot/E/S/SH001',label:'最新视频 · 第 1 集 · 归来1'})
+  shots[0].run_ref=run
+  assert.equal(cardMovie(body,project,hint),undefined)
+  shots[0].run_ref=other
+  project.manifest.run_refs.push(run)
+  assert.equal(cardMovie(body,project,hint),undefined)
+})
+
+test('the original shortcut requires a matching imported movie version and never claims a producer date',()=>{
+  const pin={human:true,value:'a',version:'01900000-0000-7000-8000-000000000002',file_version:'01900000-0000-7000-8000-000000000003'}
+  const key='shot/E/S/A'
+  const files=[{file_id:'a',path:'a.mp4',content_ref:{version_id:pin.file_version}}]
+  const project={project_id:'p',revision_id:'v',head_revision_id:'v',manifest:{category:'ai_short_drama',files,extensions:{'studio.workbench':{[key]:{imported_take:pin}}}}}
+  const body={episodes:[{key:'E',scenes:[{key:'S',shots:[{key:'A',title:'长桥'}]}]}]}
+  assert.deepEqual(cardMovie(body,project),{key,label:'导入原片 · 第 1 集 · 长桥'})
+  files[0].content_ref.version_id='other'
+  assert.equal(cardMovie(body,project),undefined)
 })

@@ -372,3 +372,30 @@ test('cover reads can only reduce catalog rights, and a denied card does not hid
  assert.doesNotMatch(ui.html(),/远山|catalog-chat|重命名|class="card-menu"/)
  } finally {ui.unmount()}
 })
+
+test('drama breadcrumb returns to the filtered catalog from the film shortcut and MV has two distinct destinations',async t=>{
+ setup(t)
+ const list='/ai_short_drama?q=潮&sort=name&shown=24'
+ const project={...card,revision_id:id(2),manifest:{...card,files:[],domain_documents:[]}}
+ const view=renderer({read:async name=>{
+   if(name==='project.list')return {items:[card,{...card,category:'creative_video',project_id:id(3),name:'月影'}]}
+   if(name==='project.open')return project
+   throw Error('unexpected read')
+ }})
+ const reader=view.module('platform/project-reader.ts').ProjectReader
+ reader.prototype.load=async function(){
+   this.project=project
+   this.content={ai_short_drama:{globals:[],episodes:[],continuity:[],deliverables:[],usages:[]}}
+ }
+ const ui=await view.mount('pages/ProjectBrowser.vue',{},list,{routerView:true})
+ try {
+  assert.ok(ui.html().includes('/ai_short_drama/'+id(1)+'/panorama'))
+  await ui.navigate('/ai_short_drama/'+id(1)+'/desk')
+  assert.ok(ui.html().replaceAll('&amp;','&').includes('href="'+list+'"'))
+  await ui.navigate('/projects?category=video')
+  const links=ui.html().match(/<a [^>]*href="[^"]+"[^>]*>/g)??[]
+  for(const tab of ['desk','panorama']){
+    assert.ok(links.some(link=>link.includes('project='+id(3))&&link.includes('tab='+tab)))
+  }
+ } finally {ui.unmount()}
+})

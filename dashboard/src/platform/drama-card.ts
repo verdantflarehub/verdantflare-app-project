@@ -1,7 +1,9 @@
-import type { ProjectContent, ProjectFile } from './project-content.ts'
+import type { ProjectContent, ProjectFile, ProjectOpen } from './project-content.ts'
 import { stagePreview } from './drama-presentation.ts'
 import { coverFile } from './cover-position.ts'
 import { episodeProgress, importedOutputs, workMedia } from './production-board.ts'
+import { linkedVideo, personalVideos, shotVideoChoices } from './shot-video.ts'
+import { workbench } from './workbench.ts'
 
 type Body = NonNullable<ProjectContent['ai_short_drama']>
 
@@ -74,4 +76,40 @@ export function dramaSectionCount(body:Body, kind:string) {
   const count=body.globals.filter(g=>g.kind===kind).length
   if (kind==='location') return count+' 处 · '+body.episodes.reduce((n,e)=>n+e.scenes.length,0)+' 场'
   return count+({character:' 人',wardrobe:' 套',prop:' 件',sound:' 项',music:' 首'} as Record<string,string>)[kind]
+}
+
+export type RecentTask = { project: string; revision: string; run: string }
+export type CardMovie = { key: string; label: string }
+
+// A visible card has a fixed revision, not a task feed. Reuse the same
+// evidence as the desk without asking the producer about each shot.
+export function cardMovie(body: Body | undefined, project: ProjectOpen, recent?: RecentTask): CardMovie | undefined {
+  if (!body || project.manifest.category !== 'ai_short_drama' || project.revision_id !== project.head_revision_id) return
+  const hint = recent?.project === project.project_id && recent.revision === project.revision_id ? recent.run : undefined
+  const files = new Map(project.manifest.files.map(f => [f.file_id, f]))
+  const board = workbench(project)
+  let attached: CardMovie | undefined, task: CardMovie | undefined
+  const runs = new Set<string>()
+  for (const [i, ep] of body.episodes.entries()) for (const scene of ep.scenes) for (const shot of scene.shots) {
+    const key = ['shot', ep.key, scene.key, shot.key].join('/')
+    const text = ' · 第 ' + (i + 1) + ' 集 · ' + shot.title
+    if (shot.run_ref?.service_id === 'video') {
+      runs.add(key)
+      if (hint && shot.run_ref.run_id === hint && linkedVideo(project, shot) === hint) {
+        if (task || shot.review?.state === 'rejected') return
+        task = {key, label: '最新视频' + text}
+      }
+    }
+    const {ids} = shotVideoChoices(shot, files)
+    const own = personalVideos(project, key, board, files)
+    if (!ids.length && !own.current.length && !own.originals.length) continue
+    if (attached || shot.review?.state === 'rejected') return
+    const versions = new Set([...ids, ...own.current].map(id => files.get(id)?.content_ref?.version_id))
+    if (versions.has(undefined)) return
+    const title = runs.has(key) ? '本镜视频' : !versions.size ? '导入原片' : versions.size === 1 ? '最新视频' : '本镜视频'
+    attached = {key, label: title + text}
+  }
+  // Imports and attached results have no cross-shot production clock.
+  if (attached && runs.size && !(runs.size === 1 && runs.has(attached.key))) return
+  return attached ?? task
 }

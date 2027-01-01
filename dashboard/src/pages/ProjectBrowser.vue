@@ -23,6 +23,7 @@ import MusicCards from '../components/MusicCards.vue'
 import { musicReturnRoute } from '../platform/music-production'
 import ProjectPrompt from '../components/ProjectPrompt.vue'
 import ImageProject from '../components/ImageProject.vue'
+import type { RecentTask } from '../platform/drama-card'
 import ProjectCover from '../components/ProjectCover.vue'
 import { useHost } from '../platform/host'
 import DramaCatalogChat from '../components/drama/DramaCatalogChat.vue'
@@ -256,6 +257,7 @@ const continuityTitle = computed(() => {
   const rows = continuityTargets(shots, key, dramaParam('episode'), dramaParam('scene'))
   return rows.length === 1 ? rows[0].title : rows.length ? '选择场次' : '连续性详情'
 })
+const dramaListOrigin = ref('')
 const dramaCrumbs = computed(() => {
   if (!drama.value || !project.value || !dramaLocation.value) return []
   return dramaBreadcrumb(dramaLocation.value, {
@@ -269,7 +271,10 @@ const dramaCrumbs = computed(() => {
     setup: dramaSetup.value?.label || dramaParam('setup') || undefined,
     version: dramaVersionLabel.value,
     detail: dramaSharedDetail.value,
-  }).map(item => ({ label: item.label, to: dramaHref(item.to) }))
+  }).map((item, i) => ({
+    label: item.label,
+    to: i === 1 && dramaListOrigin.value ? dramaListOrigin.value : dramaHref(item.to),
+  }))
 })
 const entries = computed<Detail[]>(() => {
   switch (activeTab.value?.key) {
@@ -361,7 +366,15 @@ function link(change: Record<string, string | undefined>) {
   return { path: '/projects', query: { ...route.query, publish: undefined, publication: undefined, ...clean } }
 }
 const listLink = computed(() => link({ fromMusic: undefined, category: project.value?.manifest.category || filter.value, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: undefined, revision: undefined, tab: undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, from: undefined, fromRevision: undefined, fromName: undefined, fromItem: undefined, fromReference: undefined, fromCategory: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }))
-function openProject(item: ProjectItem) { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: item.project_id, revision: undefined, tab: item.category==='ai_short_drama'?'panorama':Object.hasOwn(workTypes,item.category)?'desk':undefined, item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
+// A link carries a position, never a grant. Both the project and the movie
+// are read again on entry, even after returning to the same list.
+let recentTask: RecentTask | undefined
+let movieClick: {project:string; key:string} | undefined
+function rememberMovie(event:MouseEvent, project:string, key:string) {
+  if (!event.button && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey)
+    movieClick = {project, key}
+}
+function openProject(item: ProjectItem, stage?: 'desk' | 'panorama') { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: item.project_id, revision: undefined, tab: stage ?? (item.category==='ai_short_drama'?'panorama':Object.hasOwn(workTypes,item.category)?'desk':undefined), item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
 const galleryFilter = computed(() => extFilter(query('extFilter')))
 function galleryFilterLink(next: ExtFilter) { return link({ extFilter: next === 'all' ? undefined : next }) }
 function galleryAlbumLink(key: string) { return link({ tab: 'extensions', item: key }) }
@@ -506,6 +519,8 @@ async function loadList() {
 }
 async function loadProject() {
   captureDraft()
+  const chosen = movieClick
+  movieClick = undefined
   const restore = reloadFocus
   reloadFocus = undefined
   const initialRoute = route.fullPath
@@ -516,23 +531,31 @@ async function loadProject() {
   if (!projectID.value) { void loadList(); return }
   clearList()
   loading.value = true
+  recentTask = undefined
   const next = new ProjectReader(projectID.value)
   reader.value = next
   try {
     await next.load()
     if (!alive || current !== request) return
+    const opened = next.project!
+    recentTask = opened.latest_video_run_id && opened.revision_id === opened.head_revision_id
+      ? {project:opened.project_id, revision:opened.revision_id, run:opened.latest_video_run_id} : undefined
     if (!next.project?.can_write || next.project.production_phase) forgetDraft()
     triggerRef(reader)
     editRecovery.value = pendingEdit(projectID.value)
     const pinnedCategory = dramaLocation.value?.projectId ? next.project!.manifest.category === 'ai_short_drama' : query('category') === next.project!.manifest.category
     const hasLegacyRevision = Boolean(query('revision') || dramaLocation.value?.query.revision)
-    if (restore && pinnedCategory && !hasLegacyRevision && initialRoute === route.fullPath &&
+    if (chosen?.project === opened.project_id && initialRoute === route.fullPath && dramaLocation.value?.tab === 'desk' && pinnedCategory)
+      focusObject.value = chosen.key
+    else if (restore && pinnedCategory && !hasLegacyRevision && initialRoute === route.fullPath &&
         deskPage.value === 'desk' && hasShot(next.content, restore)) focusWork(restore)
     if (!pinnedCategory || hasLegacyRevision) await router.replace(link({ revision: undefined, category: next.project!.manifest.category }))
   } catch (cause) { if (alive && current === request) { if (accessStatus(cause)) { forgetDraft(); auditionPositions.clear() }; next.dispose(); reader.value = null; error.value = readerError(cause) } }
   finally { if (alive && current === request) { loading.value = false; void restoreScroll() } }
 }
 function logout() {
+  recentTask = movieClick = undefined
+  dramaListOrigin.value = ''
   assetView.value = undefined
   forgetDraft()
   signedOut = true; request++; listRequest++; reader.value?.dispose(); reader.value = null
@@ -550,6 +573,8 @@ watch([projectID, filter, deletedFilter], ([id], [previous]) => {
 watch(() => route.fullPath, (next, previous) => {
   catalogMessage.value=''
   const from = parseDramaPath(previous), to = parseDramaPath(next)
+  if (to?.projectId !== from?.projectId)
+    dramaListOrigin.value = from?.tab === 'list' && to?.projectId ? previous : ''
   if (to?.view === 'editing' && from?.view === 'editing' && to.projectId === from.projectId &&
       to.query.revision === from.query.revision && to.episode === from.episode) return
   // Selecting a storyboard card changes its notes in place, not the page position.
@@ -564,7 +589,7 @@ const unsubscribe = appSDK.lifecycle.subscribe(event => {
     if (!signedOut) { positions.set(route.fullPath, dashboardHost.getScroll()); try { sessionStorage.setItem(scrollStorageKey, JSON.stringify([...positions])) } catch { /* Keep in memory. */ } }
   }
   if (event === 'dispose') logout()
-  if (event === 'hidden') { captureDraft(); hidden = true; clearList(); editGeneration++; editingReader.value?.dispose(); editingReader.value = undefined; editLoading.value = false; request++; reader.value?.dispose(); reader.value = null; loading.value = false }
+  if (event === 'hidden') { recentTask = movieClick = undefined; captureDraft(); hidden = true; clearList(); editGeneration++; editingReader.value?.dispose(); editingReader.value = undefined; editLoading.value = false; request++; reader.value?.dispose(); reader.value = null; loading.value = false }
   if (event === 'active') { hidden = false; if (projectID.value) void loadProject(); else void loadList() }
 })
 const isImeComposing = ref(false), activeCardIndex = ref(0)
@@ -606,7 +631,8 @@ function onGridKeydown(e: KeyboardEvent) {
   else if (e.key === 'Home') next = 0
   else if (e.key === 'End') next = cards.length - 1
   activeCardIndex.value = next
-  cards[next]?.focus()
+  const card = cards[next]
+  if (card) (card.querySelector<HTMLElement>('.card-main') || card).focus()
 }
 onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; listRequest++; navigationRequest?.abort(); reader.value?.dispose(); unsubscribe(); stopContext() })
 </script>
@@ -669,9 +695,24 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
         <div v-if="listLoading && !items.length" class="state" role="status">正在读取项目…</div>
         <div v-else-if="!filtered.length && !listError && !listLoading" class="state">{{ search ? '没有匹配的项目。' : filter ? '暂无' + listCategory.label + '项目。' : '暂无可访问的项目。' }}</div>
         <div class="cards project-grid" data-roving-grid="true" @keydown="onGridKeydown">
-          <article v-for="(item, index) in shown" :key="item.project_id" class="project-card-wrap"><div v-if="deletedFilter" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1"><div class="card-text"><small>已删除</small><h2>{{ item.name }}</h2><button v-if="item.can_delete" class="btn" @click="lifecycleDialog?.open(item, 'restore')">恢复项目</button></div></div><RouterLink v-else :key="`${item.project_id}:${item.head_revision_id}`" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="openProject(item)" @focus="activeCardIndex = index">
-            <ProjectCover :project="item" @access="coverAccess" /><div class="card-text"><small>{{ formatTitle(item) }}</small><h2 :title="item.name">{{ item.name }}</h2><small class="tabular-nums">更新于 {{ displayTime(item.updated_at) }}</small></div>
-          </RouterLink><details v-if="!deletedFilter && (item.can_write || item.can_delete)" class="card-menu"><summary :aria-label="item.name + ' 的操作'">···</summary><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'rename')">重命名</button><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'cover')">修改封面</button><DramaCatalogChat v-if="item.category==='ai_short_drama' && filter==='ai_short_drama' && !signedOut" :items="[item]" :visible="[item]" :ready="listReady && !listLoading && !listError" :remove="removeFromCatalog" @changed="catalogChanged" /><button v-if="item.can_delete" :data-testid="'delete-card-'+index" @click="lifecycleDialog?.open(item, 'delete')">删除项目</button></details></article>
+          <article v-for="(item, index) in shown" :key="item.project_id" class="project-card-wrap"><div v-if="deletedFilter" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1"><div class="card-text"><small>已删除</small><h2>{{ item.name }}</h2><button v-if="item.can_delete" class="btn" @click="lifecycleDialog?.open(item, 'restore')">恢复项目</button></div></div><div v-else :key="`${item.project_id}:${item.head_revision_id}`" class="project-card">
+            <ProjectCover :project="item" :recent="recentTask" @access="coverAccess">
+              <template #movie="{movie}">
+                <RouterLink class="play-card" data-testid="card-movie" :to="openProject(item,'desk')" :title="movie.label"
+                  @focus="activeCardIndex = index" @click.capture="rememberMovie($event, item.project_id, movie.key)">
+                  <span aria-hidden="true">▶ </span>{{ movie.label }}
+                </RouterLink>
+              </template>
+              <RouterLink v-if="isVideoFamily(item.category)" class="play-card" data-testid="card-panorama"
+                :to="openProject(item,'panorama')" @focus="activeCardIndex = index">项目全景 <span aria-hidden="true">↗</span></RouterLink>
+            </ProjectCover>
+            <div class="card-text">
+              <RouterLink class="card-main roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="openProject(item)" @focus="activeCardIndex = index">
+                <small>{{ formatTitle(item) }}</small><h2 :title="item.name">{{ item.name }}</h2>
+              </RouterLink>
+              <small class="tabular-nums">{{ item.updated_at ? '更新于 ' : '' }}{{ displayTime(item.updated_at) }}</small>
+            </div>
+          </div><details v-if="!deletedFilter && (item.can_write || item.can_delete)" class="card-menu"><summary :aria-label="item.name + ' 的操作'">···</summary><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'rename')">重命名</button><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'cover')">修改封面</button><DramaCatalogChat v-if="item.category==='ai_short_drama' && filter==='ai_short_drama' && !signedOut" :items="[item]" :visible="[item]" :ready="listReady && !listLoading && !listError" :remove="removeFromCatalog" @changed="catalogChanged" /><button v-if="item.can_delete" :data-testid="'delete-card-'+index" @click="lifecycleDialog?.open(item, 'delete')">删除项目</button></details></article>
         </div>
         <div v-if="filtered.length > visibleCount" class="more"><span class="tabular-nums">已显示 {{ shown.length }} / {{ filtered.length }} 个项目</span><button class="btn" :disabled="listLoading" @click="router.replace(link({ shown: String(visibleCount + 12) }))">加载更多</button></div>
       </template>
@@ -802,6 +843,10 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
 .create-dialog::backdrop { background:var(--aside); opacity:.85; }
 .project-card-wrap { position:relative; min-width:0; }
 .project-card-wrap .card-text { padding-right:62px; }
+.project-card-wrap .project-card { position:relative; }
+.card-main { display:block; }
+.card-main::after { content:""; position:absolute; inset:0; }
+.project-card-wrap .project-card:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
 .project-card-wrap .card-text h2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.8em; }
 .card-menu[open] { z-index:2; }
 .card-menu { position:absolute; right:14px; bottom:14px; border:0.5px solid var(--vf-hairline-outer, var(--line)); border-radius:8px; background:var(--panel); box-shadow:var(--vf-shadow-card); padding:2px 8px; }

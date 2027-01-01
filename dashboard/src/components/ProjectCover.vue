@@ -5,20 +5,21 @@ import { accessStatus } from '../platform/client'
 import ProjectMedia from './ProjectMedia.vue'
 import { useVisible } from '../platform/visible'
 import { defaultCoverPosition, type CoverPosition } from '../platform/cover-position'
-import { dramaPoster, dramaProgress } from '../platform/drama-card'
+import { cardMovie, dramaPoster, dramaProgress, type CardMovie, type RecentTask } from '../platform/drama-card'
 import DramaIcon from './drama/DramaIcon.vue'
 const status=ref(''), fill=ref(false)
 const emit = defineEmits<{
   access: [item: ProjectItem, rights: Pick<ProjectItem, 'can_write' | 'can_delete'> | 401 | 403]
 }>()
-const props = defineProps<{ project: ProjectItem }>()
+const props = defineProps<{ project: ProjectItem; recent?: RecentTask }>()
+const movie = ref<CardMovie>()
 const root = ref<HTMLElement | null>(null), visible = useVisible(root)
 const reader = shallowRef<ProjectReader | null>(null), fileID = ref<string | null>(null)
 const position = ref<CoverPosition>(defaultCoverPosition())
 let generation = 0
 watch(() => [props.project.project_id, props.project.head_revision_id], () => {
   generation++; reader.value?.dispose(); reader.value = null; fileID.value = null
-  status.value=''; fill.value=false
+  status.value=''; fill.value=false; movie.value=undefined
 })
 watch(() => [visible.value, props.project.project_id, props.project.head_revision_id], async () => {
   if (!visible.value || reader.value) return
@@ -38,6 +39,8 @@ watch(() => [visible.value, props.project.project_id, props.project.head_revisio
       fileID.value=poster.file
 
       status.value=dramaProgress(next.content?.ai_short_drama,project.manifest.files)
+      try { movie.value = cardMovie(next.content?.ai_short_drama, project, props.recent) }
+      catch { /* Keep the cover and progress readable if workbench data is incomplete. */ }
     } else fileID.value = dramaPoster(next.content,next.project!.manifest.files).file
     fill.value=!!next.content?.cover_file_id && !!next.content.cover_position
     position.value = next.content?.cover_position || defaultCoverPosition()
@@ -73,7 +76,9 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
           : "◉"
     }}</span>
 
-    <small v-if="status" class="cover-progress" data-testid="card-progress">{{status}}</small>
+    <slot />
+    <slot v-if="movie && $slots.movie" name="movie" :movie="movie" />
+    <small v-else-if="status" class="cover-progress" data-testid="card-progress">{{status}}</small>
   </div>
 </template>
 
@@ -86,6 +91,12 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
   font-variant-numeric:tabular-nums; pointer-events:none;
 }
 .cover-progress {bottom:10px}
+:slotted(.play-card) {
+  position:absolute; bottom:10px; left:10px; z-index:1; max-width:calc(100% - 20px);
+  background:rgba(12,16,22,.86); color:white; padding:8px 10px; border-radius:7px;
+  font-size:13px; line-height:1.4; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+:slotted(.play-card:hover), :slotted(.play-card:focus-visible) { text-decoration:underline; background:#0c1016 }
 
 .project-cover {
   position:relative;
