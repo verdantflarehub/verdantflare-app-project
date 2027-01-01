@@ -4,7 +4,7 @@ import {useHost} from '../../platform/host'
 import {ProjectReader, readerError} from '../../platform/project-reader'
 import {type EditChanges,createProjectEditor,verifyEditReadback} from '../../platform/project-edit'
 import {deliveryUploader, type SavedUpload} from '../../platform/delivery-import'
-import {rangeChanges,type shotRange} from '../../platform/shot-range'
+import {rangeChanges,shotRange} from '../../platform/shot-range'
 import {frameIdentity,shotFrames} from '../../platform/shot-work'
 import type {LookTarget,LookEdit} from '../../platform/shot-looks'
 import {dramaDocumentVersion,previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
@@ -327,8 +327,20 @@ async function copy(){
     // Project accepts a shared file once, with all of its uses in the purpose.
     const byID=new Map(files.value.map(f=>[f.file_id,f]))
     const current=new Map(head.manifest.files.map(f=>[f.file_id,f]))
-    const uses=new Map<string,string[]>(), missing:string[]=[]
-    for(const {shot} of range.rows){
+    const body=latest.content?.ai_short_drama
+    const fresh=body && shotRange(body,episode,range.rows.map(({shot})=>({scene,shot:shot.key})),work)
+    if(dramaDocumentVersion(head)!==docVersion.value || (docVersion.value && !body) ||
+       (fresh && (fresh.order!==range.order || fresh.seconds!==range.seconds ||
+         JSON.stringify(fresh.rows)!==JSON.stringify(range.rows)))){
+      message.value='分镜或造型已变化，请重读后再委托。';return
+    }
+    const uses=new Map<string,{frames:string[],looks:Set<string>}>(), missing:string[]=[]
+    function usage(file:string){
+      const use=uses.get(file) ?? {frames:[] as string[],looks:new Set<string>()}
+      uses.set(file,use)
+      return use
+    }
+    for(const {shot,images} of range.rows){
       const key=['frame',episode,scene,shot.key].join('/')
       const frames=shotFrames(shot,byID,board.value[key]?.adopted)
       const checked=shotFrames(shot,current,work[key]?.adopted)
@@ -337,15 +349,21 @@ async function copy(){
         message.value='现用画面已变化，请重读后再委托。';return
       }
       if(!frames.length)missing.push(shot.key)
-      for(const {file} of frames){
-        const keys=uses.get(file) ?? []
-        keys.push(shot.key)
-        uses.set(file,keys)
+      for(const {file} of frames)usage(file).frames.push(shot.key)
+      for(const {file_id,content_ref,purpose} of images){
+        const expected=frameIdentity({file_id,content_ref,path:''})
+        const file=current.get(file_id)
+        if(!expected || !file || mediaKind(file.path)!=='image' ||
+            frameIdentity(byID.get(file_id))!==expected || frameIdentity(file)!==expected){
+          message.value='现用造型已变化，请重读后再委托。';return
+        }
+        usage(file_id).looks.add(shot.key+' '+purpose)
       }
     }
-    if(uses.size>128){message.value='现用画面超过委托上限，请调整合拍范围。';return}
-    const inputs=[...uses].map(([file_id,keys])=>({
-      file_id,version_id:latest.file(file_id).content_ref.version_id,purpose:keys.join('、')+' 现用画面'
+    if(uses.size>128){message.value='现用画面和造型超过委托上限，请调整合拍范围。';return}
+    const inputs=[...uses].map(([file_id,{frames,looks}])=>({
+      file_id,version_id:latest.file(file_id).content_ref.version_id,
+      purpose:[...(frames.length?[frames.join('、')+' 现用画面']:[]),...looks].join('；')
     }))
     await navigator.clipboard.writeText([
       '请核对合拍准备。项目 '+project_id+' 修订 '+revision_id+' 范围 '+range.object,

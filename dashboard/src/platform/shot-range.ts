@@ -1,6 +1,6 @@
 import type { DramaBody } from './drama-edit.ts'
 import type { DramaScene, DramaShot } from './project-content.ts'
-import { shotLookSummary, type LookTarget } from './shot-looks.ts'
+import { shotLookDetails, type LookTarget } from './shot-looks.ts'
 import type { Workbench, WorkbenchChange } from './workbench.ts'
 
 export type ShotPick = Pick<LookTarget,'scene'|'shot'>
@@ -30,8 +30,10 @@ export function shotRange(body:DramaBody, episode:string, picks:ShotPick[], work
     const position = {episode,scene:sceneKey,shot:shot.key}
     const edits = work[['shot',episode,sceneKey,shot.key].join('/')]
     const action = edits?.board?.value ?? shot.overview ?? shot.title
-    const look = shotLookSummary(body,position)
-    return {shot,action,look}
+    const looks = shotLookDetails(body,position)
+    const look = looks.map(r=>r.summary).join('\n')
+    const images = looks.flatMap(r=>r.images.map(f=>({...f,purpose:r.purpose})))
+    return {shot,action,look,images}
   })
   return {object,order,seconds,rows,requirement:saved?.requirement?.value ?? rows.map(r=>r.action).filter(Boolean).join('，')}
 }

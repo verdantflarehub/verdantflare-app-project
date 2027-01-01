@@ -367,3 +367,48 @@ test('reopening an interrupted combined edit shows the original request before r
   assert.equal(requests.length,3)
   assert.equal(new Set(requests.map(r=>r[1])).size,1)
 })
+
+test('combined handoff pins each effective look once, keeps manual text and stops on a changed file',async t=>{
+  const {project,work,drama,shots}=fixture()
+  const previous=globalThis.window, clipboard=Object.getOwnPropertyDescriptor(navigator,'clipboard')
+  const copied:string[]=[]
+  globalThis.window={localStorage:{getItem:()=>null}}
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>copied.push(text)}})
+  t.after(()=>{
+    globalThis.window=previous
+    if(clipboard)Object.defineProperty(navigator,'clipboard',clipboard)
+    else Reflect.deleteProperty(navigator,'clipboard')
+  })
+  const files=project.manifest.files=['shared','manual','coat','draft','rejected'].map((name,i)=>({
+    file_id:id(20+i),path:name+'.png',content_ref:{version_id:id(30+i),store_id:id(40+i),artifact_id:id(50+i)}
+  }))
+  const version=i=>({key:'v'+i,state_key:'day',label:'版本'+i,review:{state:i===4?'rejected':'unreviewed'},
+    file_refs:[{purpose:'image',file_id:files[i].file_id,content_ref:files[i].content_ref}]})
+  const global=(key,kind,indices)=>({key,kind,name:key,states:[{key:'day',name:'白天'}],versions:indices.map(version),
+    selected_versions:[{state_key:'day',purpose:'image',version_key:'v'+indices[0]}]})
+  drama.globals=[global('江舟','character',[0,1,3]),global('外衣','wardrobe',[2,4])]
+  const use=(global_key,shot_key,version_key,extra={})=>({global_key,state_key:'day',version_key,human:!!shot_key,
+    target:{episode_key:'e',scene_key:'s',shot_key},...extra})
+  drama.usages=[use('江舟'),use('外衣'),use('江舟','b','v1'),use('外衣','b',null),
+    use('江舟','a',null),use('外衣','a','v4'),use('外衣','a','v2',{segment:{label:'片尾'}})]
+  shots[0].image_file_id=files[0].file_id
+  work['range/e/s/x/a']={order:{value:'["x","b","a"]',version:id(9),human:true},requirement:{value:'保留手写',version:id(9),human:true}}
+  const head=structuredClone(project)
+  const ui=renderer({read:async()=>head})
+  const range=shotRange(drama,'e',choose('a','b','x'),work)
+  const view=await ui.mount('components/drama/ShotPreparation.vue',{reader:{project,content:{ai_short_drama:drama}},range})
+  t.after(view.unmount)
+  await view.click('copy-range')
+  assert.equal(copied.length,1)
+  const scope=JSON.parse(copied[0].split('合拍范围 ')[1].split('\n')[0])
+  assert.deepEqual(scope.inputs,[
+    {file_id:id(20),version_id:id(30),purpose:'x 现用画面；x 人物 江舟'},
+    {file_id:id(22),version_id:id(32),purpose:'x 服装 外衣；a 服装 外衣 · 片尾'},
+    {file_id:id(21),version_id:id(31),purpose:'b 人物 江舟'}
+  ])
+  head.manifest.files[1].content_ref.version_id=id(99)
+  await view.click('copy-range')
+  assert.equal(copied.length,1)
+  assert.equal(view.inputValue('range-note'),'保留手写')
+  assert.match(view.html(),/造型.*变化/)
+})

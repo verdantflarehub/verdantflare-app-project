@@ -206,11 +206,11 @@ export function duplicateNames(cast: Iterable<DramaGlobal>) {
   return duplicates
 }
 
-export function shotLookSummary(body?: DramaBody, position?: Record<string, string>) {
-  if (!body?.usages?.length || !position?.episode || !position.scene || !position.shot) return ''
+export function shotLookDetails(body?: DramaBody, position?: Record<string, string>) {
+  if (!body?.usages?.length || !position?.episode || !position.scene || !position.shot) return []
   const { episode, scene, shot } = position
   const target = body.episodes.find(e => e.key === episode)?.scenes.find(s => s.key === scene)
-  if (!target?.shots.some(s => s.key === shot)) return ''
+  if (!target?.shots.some(s => s.key === shot)) return []
   const cast = new Map(body.globals.filter(appearance).map(g => [g.key, g]))
   const duplicates = duplicateNames(cast.values())
   return shotUses(body, { episode, scene, shot }).flatMap(u => {
@@ -220,9 +220,18 @@ export function shotLookSummary(body?: DramaBody, position?: Record<string, stri
     const shared = followsDefault(u) ? defaultLookVersion(g,u.state_key!) : ''
     const version = g.versions.find(v => v.key === (u.version_key || shared) && v.state_key === state?.key)
     const name = duplicates.has(g.name) ? g.name + '（' + g.key + '）' : g.name
-    return [[g.kind === 'character' ? '人物' : '服装', name, state?.name || '状态未指定',
+    const kind = g.kind === 'character' ? '人物' : '服装'
+    const purpose = kind + ' ' + name + (u.segment?.label ? ' · ' + u.segment.label : '')
+    const images = version && version.review.state !== 'rejected'
+      ? (version.file_refs ?? []).filter(f => f.purpose === 'image') : []
+    const summary = [kind, name, state?.name || '状态未指定',
       u.segment?.label, u.human && '本镜人工指定', shared && '默认造型', version?.label,
       version ? lookReviewLabel[version.review.state] : u.version_key ? '原版本待核对' : '无固定版本',
-    ].filter(Boolean).join(' · ')]
-  }).join('\n')
+    ].filter(Boolean).join(' · ')
+    return [{summary, purpose, images}]
+  })
+}
+
+export function shotLookSummary(body?: DramaBody, position?: Record<string, string>) {
+  return shotLookDetails(body,position).map(r=>r.summary).join('\n')
 }
