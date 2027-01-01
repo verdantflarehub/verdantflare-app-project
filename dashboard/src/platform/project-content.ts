@@ -14,6 +14,7 @@ export type MusicUse =
 export interface ProjectItem { music_uses?: MusicUse[]; source_work?:SourceWork; production_format?: string; project_id: string; head_revision_id: string; name: string; category: string; updated_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number }
 export interface ProjectFile { file_id: string; path: string; role?: string; content_ref: ContentRef }
 export interface ProjectOpen {
+  latest_video_run_id?: string
   production_phase?: string
   access_sources?: {kind:'ownership'|'direct'|'group'; role:'owner'|'editor'|'reader'; name?:string}[]
   project_id: string; revision_id: string; head_revision_id?: string; parent_revision_id?: string; created_at?: string; can_write?: boolean; can_delete?: boolean; lifecycle_version?: number

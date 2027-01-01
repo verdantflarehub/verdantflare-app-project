@@ -189,19 +189,29 @@ const filmVideos = computed(() => {
   }
   return clips
 })
-// A lone playable shot is unambiguous. Never infer completion order from
-// file names, manifest order, or a user's approval date.
-const onlyFilm = computed(() => {
+// A verified run is only an initial location. Never infer completion order
+// from file names, manifest order, or a user's approval date.
+const initialFilm = computed(() => {
   if (props.focus || props.page !== 'desk' || !video.value) return
   const drama = props.reader.content?.ai_short_drama
   let key: string | undefined
   if (drama) {
+    const hint = project.value.latest_video_run_id
+    let recent: string | undefined, matches = 0
     for (const ep of drama.episodes) for (const sc of ep.scenes) for (const sh of sc.shots) {
-      const films=personal.value.get(['shot',ep.key,sc.key,sh.key].join('/'))
+      const object = ['shot',ep.key,sc.key,sh.key].join('/')
+      const films = personal.value.get(object)
+      if (hint && sh.run_ref?.run_id === hint && linkedVideo(project.value,sh) === hint) {
+        matches++
+        recent = object
+      }
       if (!shotVideo(sh, shotFiles.value) && !films?.current.length && !films?.originals.length) continue
       if (key) return
-      key = ['shot',ep.key,sc.key,sh.key].join('/')
+      key = object
     }
+    // A locally available take may lack producer time. Do not displace it,
+    // or choose between two shots linked to the same task.
+    if (!key && matches === 1) return recent
   } else {
     for (const item of objects.value) {
       if (!item.formal || !filmVideos.value.get(item.key)) continue
@@ -212,11 +222,11 @@ const onlyFilm = computed(() => {
   return key
 })
 const navigation = computed(() =>
-  shotNavigation(props.reader.content?.ai_short_drama?.episodes || [], data.value, props.focus || onlyFilm.value || ''),
+  shotNavigation(props.reader.content?.ai_short_drama?.episodes || [], data.value, props.focus || initialFilm.value || ''),
 )
 const byKey = computed(() => new Map(objects.value.map(o => [o.key, o])))
 const current = computed(() => byKey.value.get(props.focus) ||
-  byKey.value.get(navigation.value?.active.key || onlyFilm.value || '') || objects.value[0])
+  byKey.value.get(navigation.value?.active.key || initialFilm.value || '') || objects.value[0])
 watch(() => navigation.value?.active.key, key => {
   if (key && !props.focus && props.page === 'desk') emit('update:focus', key)
 }, { immediate: true })

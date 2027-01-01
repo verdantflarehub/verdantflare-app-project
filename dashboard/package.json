@@ -1,7 +1,7 @@
 {
   "name": "@verdantflare/app-project-dashboard",
   "private": true,
-  "version": "0.1.152",
+  "version": "0.1.153",
   "type": "module",
   "scripts": {
     "typecheck": "vue-tsc --noEmit",

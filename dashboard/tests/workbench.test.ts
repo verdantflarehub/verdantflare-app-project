@@ -1770,3 +1770,43 @@ for(const drama of [false,true]) test((drama?'短剧':'MV')+' · 原片留在本
     assert.deepEqual(shot.result_file_ids,[])
   }finally{view.unmount()}
 })
+
+test('a recent original run locates just one shot on entry and never overrides a manual choice',async t=>{
+  const old=globalThis.window
+  globalThis.window={localStorage:{getItem:()=>null}}
+  t.after(()=>{ globalThis.window=old })
+  const run={service_id:'video',run_id:'vec-20270101054423-0384'}
+  const project:any={project_id:id(1),revision_id:id(2),head_revision_id:id(2),latest_video_run_id:run.run_id,
+    manifest:{name:'江边',category:'ai_short_drama',domain_documents:[{document_type:'project-content'}],run_refs:[run],files:[]}}
+  const episodes=['E1','E2'].map((key,i)=>({key,title:'场景'+i,scenes:[{key:'S1',title:'渡口',shots:[
+    {key:'SH001',title:i?'船靠岸':'出发',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[],run_ref:i?run:null}
+  ]}]}))
+  const testReader={projectID:id(1),project,content:{ai_short_drama:{episodes,globals:[],deliverables:[],usages:[],continuity:[]}},dispose(){}}
+  const requests=[]
+  const ui=renderer({capability:async(name,args)=>{requests.push([name,args]);throw Error('not requested')}})
+  async function open(){
+    return ui.mount('pages/ProjectBrowser.vue',{testReader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
+  }
+  const current=(view)=>view.html().match(/<select[^>]*data-testid="shot-current".*?<\/select>/)?.[0]??''
+  const view=await open()
+  try{
+    assert.match(view.html(),/▶ 播放视频/)
+    assert.match(current(view),/船靠岸/)
+    assert.doesNotMatch(current(view),/出发/)
+    await view.change('shot-episode','E1')
+    assert.match(current(view),/出发/)
+    assert.doesNotMatch(view.html(),/▶ 播放视频/)
+  }finally{view.unmount()}
+  for(const change of [
+    ()=>{project.latest_video_run_id='vec-20270101054423-0385'},
+    ()=>{project.latest_video_run_id=run.run_id;project.manifest.run_refs=[]},
+    ()=>{project.manifest.run_refs=[run,run]},
+    ()=>{project.manifest.run_refs=[run];episodes[0].scenes[0].shots[0].run_ref=run},
+    ()=>{episodes[0].scenes[0].shots[0].run_ref=null;delete project.latest_video_run_id},
+  ]){
+    change()
+    const back=await open()
+    try{assert.match(current(back),/出发/);assert.doesNotMatch(current(back),/船靠岸/)}finally{back.unmount()}
+  }
+  assert.equal(requests.length,0)
+})
