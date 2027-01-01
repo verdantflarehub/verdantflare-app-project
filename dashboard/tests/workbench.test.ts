@@ -1669,3 +1669,43 @@ test('reopening a shot between receipt and archive can only attach that result, 
     assert.equal(writes.length,1)
   }finally{after.unmount()}
 })
+
+import { hasShot, takeReloadShot } from '../src/platform/shot-navigation.ts'
+
+test('refresh hands off only the last visible shot in this tab, before the host has acknowledged its URL', () => {
+  const project = id(1)
+  const path = '/projects?category=creative_video&project=' + project + '&tab=desk&target=shot/SH001'
+  const key = 'current-user:shooting'
+  const current = { project, path, focus: 'shot/SH003', at: Date.now() }
+  const values = new Map<string, string>()
+  const tab = { getItem: k => values.get(k) ?? null, removeItem: k => values.delete(k) } as Storage
+  const save = (fields = {}) => values.set(key, JSON.stringify({ ...current, ...fields }))
+  save({focus:'shot/SH002'})
+  save()
+  assert.equal(takeReloadShot(tab, 'other-user:shooting', project, path), undefined)
+  assert.equal(takeReloadShot(tab, key, project, path), 'shot/SH003')
+  assert.equal(takeReloadShot(tab, key, project, path), undefined)
+  for (const changed of [{project:id(2)}, {path:path.replace('001','004')}, {focus:4}, {at:Date.now()-120000}]) {
+    save(changed)
+    assert.equal(takeReloadShot(tab, key, project, path), undefined)
+    assert.equal(values.size,0)
+  }
+})
+
+test('reload validates the exact shot in the newly read document, including episode, scene and original board type', () => {
+  const scene = {key:'scene', shots:[{key:'SH002'}]}
+  const content = {ai_short_drama:{episodes:[{key:'E2', scenes:[scene]}]}} as any
+  assert.equal(hasShot(content,'shot/E2/scene/SH002'), true)
+  assert.equal(hasShot(content,'shot/E1/scene/SH002'), false)
+  assert.equal(hasShot(content,'shot/E2/other/SH002'), false)
+  assert.equal(hasShot(content,'shot/SH002'), false)
+  scene.shots.length = 0
+  assert.equal(hasShot(content,'shot/E2/scene/SH002'), false)
+  const modern = {creative_video:{shots:[{key:'SH002'}]}} as any
+  const legacy = {video:{storyboards:[{key:'SH002'}]}} as any
+  assert.equal(hasShot(modern,'shot/SH002'), true)
+  assert.equal(hasShot(legacy,'board/SH002'), true)
+  assert.equal(hasShot(modern,'board/SH002'), false)
+  assert.equal(hasShot(legacy,'shot/SH002'), false)
+  assert.equal(hasShot(null,'shot/SH002'), false)
+})

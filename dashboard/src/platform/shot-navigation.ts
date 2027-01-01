@@ -1,4 +1,4 @@
-import type { DramaEpisode, DramaScene } from './project-content.ts'
+import type { DramaEpisode, DramaScene, ProjectContent } from './project-content.ts'
 import type { Workbench } from './workbench.ts'
 
 const firstScene = (episode: DramaEpisode) => episode.scenes.find(scene => scene.shots.length)
@@ -39,3 +39,24 @@ export function shotNavigation(episodes: DramaEpisode[], board: Workbench, focus
 }
 
 export type ShotNavigation = NonNullable<ReturnType<typeof shotNavigation>>
+
+// A project may have been revised while the tab reloaded. Never resolve a
+// missing target by matching the same shot number in a different scene.
+export function hasShot(content: ProjectContent | null, focus: string) {
+  if (!focus || !content) return false
+  if (content.creative_video) return content.creative_video.shots.some(s => 'shot/' + s.key === focus)
+  if (content.video) return content.video.storyboards.some(s => 'board/' + s.key === focus)
+  return !!content.ai_short_drama?.episodes.some(e =>
+    e.scenes.some(s => s.shots.some(t => shotKey(e, s, t.key) === focus)))
+}
+
+// A single handoff between pagehide and the next mount in this tab. The SDK
+// can still report the previous target while Studio checks a navigation.
+export function takeReloadShot(storage: Storage, key: string, project: string, path: string) {
+  const raw = storage.getItem(key)
+  if (!raw) return
+  storage.removeItem(key)
+  const saved = JSON.parse(raw)
+  if (project && saved?.project === project && saved.path === path && typeof saved.focus === 'string' &&
+      Number.isFinite(saved.at) && Math.abs(Date.now() - saved.at) < 60000) return saved.focus as string
+}

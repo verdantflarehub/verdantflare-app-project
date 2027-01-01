@@ -7,6 +7,7 @@ import { isProjectID, ProjectReader, readerError, projectContentView, type Detai
 import { formatsFor, formats, creationDestinations } from '../platform/project-create'
 import { videoStages, isVideoFamily, inDirectory } from '../platform/project-management'
 import type { AssetView } from '../platform/workbench-assets'
+import { hasShot, takeReloadShot } from '../platform/shot-navigation'
 import ProjectWorkbench from '../components/ProjectWorkbench.vue'
 import { types as workTypes, type WorkbenchDraft } from '../platform/workbench'
 import { accessStatus } from '../platform/client'
@@ -400,6 +401,26 @@ function menuLink(tab: string, position?: Record<string, string>) {
 }
 const scope = appSDK.context.get()
 const scrollStorageKey = `project.scroll:${JSON.stringify([scope.userId, scope.organizationId, scope.stationId, scope.installationId, scope.contextRevision])}`
+const reloadKey = scrollStorageKey + ':shooting'
+function rememberShot(event: PageTransitionEvent) {
+  if (event.persisted || hidden || signedOut || deskPage.value !== 'desk' ||
+      !projectID.value || project.value?.project_id !== projectID.value ||
+      !hasShot(reader.value?.content ?? null, focusObject.value)) return
+  try {
+    sessionStorage.setItem(reloadKey, JSON.stringify({
+      project: projectID.value, path: appSDK.navigation.get().path, focus: focusObject.value, at: Date.now(),
+    }))
+  } catch { /* The current address remains usable without storage. */ }
+}
+if (typeof window !== 'undefined') {
+  const tabWindow = window
+  tabWindow.addEventListener?.('pagehide', rememberShot)
+  onBeforeUnmount(() => tabWindow.removeEventListener?.('pagehide', rememberShot))
+}
+let reloadFocus: string | undefined
+try {
+  reloadFocus = takeReloadShot(sessionStorage, reloadKey, projectID.value, appSDK.navigation.get().path)
+} catch { /* Missing or unreadable tab state. */ }
 const viewsKey = scrollStorageKey + ':views'
 const businessViewsKey = scrollStorageKey + ':business'
 try { const stored: unknown = JSON.parse(sessionStorage.getItem(businessViewsKey) || '[]'); if (Array.isArray(stored)) for (const entry of stored.slice(-80)) { if (!Array.isArray(entry) || typeof entry[0] !== 'string' || entry[0].length > 512 || !entry[1] || typeof entry[1] !== 'object') continue; const view = Object.fromEntries(Object.entries(entry[1]).filter(([key, value]) => businessViewKeys.includes(key) && typeof value === 'string' && value.length <= 4096)) as Record<string, string>; businessViews.set(entry[0], view) } } catch { /* Keep in memory. */ }
@@ -485,6 +506,9 @@ async function loadList() {
 }
 async function loadProject() {
   captureDraft()
+  const restore = reloadFocus
+  reloadFocus = undefined
+  const initialRoute = route.fullPath
   if (props.testReader) { reader.value = props.testReader; return }
   const current = ++request
   reader.value?.dispose(); reader.value = null; error.value = ''; loading.value = false; editRecovery.value = false
@@ -502,6 +526,8 @@ async function loadProject() {
     editRecovery.value = pendingEdit(projectID.value)
     const pinnedCategory = dramaLocation.value?.projectId ? next.project!.manifest.category === 'ai_short_drama' : query('category') === next.project!.manifest.category
     const hasLegacyRevision = Boolean(query('revision') || dramaLocation.value?.query.revision)
+    if (restore && pinnedCategory && !hasLegacyRevision && initialRoute === route.fullPath &&
+        deskPage.value === 'desk' && hasShot(next.content, restore)) focusWork(restore)
     if (!pinnedCategory || hasLegacyRevision) await router.replace(link({ revision: undefined, category: next.project!.manifest.category }))
   } catch (cause) { if (alive && current === request) { if (accessStatus(cause)) { forgetDraft(); auditionPositions.clear() }; next.dispose(); reader.value = null; error.value = readerError(cause) } }
   finally { if (alive && current === request) { loading.value = false; void restoreScroll() } }
@@ -513,7 +539,7 @@ function logout() {
   closeEdit(); items.value = []; listReady.value = false; loading.value = false; listLoading.value = false
   catalogMessage.value=''
   auditionPositions.clear(); positions.clear(); listViews.clear(); businessViews.clear(); clearGalleryCache()
-  try { sessionStorage.removeItem(scrollStorageKey); sessionStorage.removeItem(viewsKey); sessionStorage.removeItem(viewsKey + ':last'); sessionStorage.removeItem(businessViewsKey) } catch { /* Storage can be disabled. */ }
+  try { sessionStorage.removeItem(reloadKey); sessionStorage.removeItem(scrollStorageKey); sessionStorage.removeItem(viewsKey); sessionStorage.removeItem(viewsKey + ':last'); sessionStorage.removeItem(businessViewsKey) } catch { /* Storage can be disabled. */ }
   error.value = '当前会话已退出，请登录后刷新。'; listError.value = error.value
 }
 function retry() { signedOut = false; clearGalleryCache(); if (projectID.value) void loadProject(); else void loadList() }
