@@ -1414,3 +1414,98 @@ test('drama uses the same shooting image on both sides and never reopens a rejec
   assert.doesNotMatch(page.html(),/▶ 播放视频|进入拍摄流程|生成视频/)
   assert.match(page.html(), /还没有拍摄视频/)
 })
+
+test('short drama previews the verified newer task, preserves the selection and ignores a delayed result after switching shots',async t=>{
+  const prior=globalThis.window
+  globalThis.window={localStorage:{getItem:()=>null}}
+  t.after(()=>{globalThis.window=prior})
+  const run={service_id:'video',run_id:'video_task_'+'a'.repeat(32)}
+  const file={file_id:id(3),path:'clip.mp4',content_ref:{store_id:id(4),artifact_id:id(5),version_id:id(6)}}
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),
+    manifest:{category:'ai_short_drama',name:'试片',files:[file],run_refs:[run],domain_documents:[{document_type:'project-content'}]}}
+  const shot={key:'SH1',title:'江边',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[file.file_id],selected_result_file_id:file.file_id,run_ref:run}
+  const episodes=[{key:'e',title:'上集',scenes:[{key:'s',title:'渡口',shots:[shot,{key:'SH2',title:'山顶',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[]}]}]}]
+  const media=[]
+  const reader={projectID:id(1),project,content:{ai_short_drama:{episodes,globals:[],deliverables:[],usages:[],continuity:[]}},
+    media:async id=>{media.push(id);return 'blob:old'},dispose(){}}
+  let release,signal
+  for(const mode of ['direct','manual','late','older']){
+    media.length=0
+    const ui=renderer({capability:async (name,input,opts)=>{
+      if(input.project_video_run_id){
+        signal=opts.signal
+        if(mode==='late'||mode==='manual') await new Promise(resolve=>{release=resolve})
+        return {status:'hit',mime:'video/mp4',artifact_id:'vfa1_'+id(7),size:3,sha256:'a'.repeat(64),video_window:mode==='older'?[1,2]:[30,40]}
+      }
+      return {mode:'metadata',version:{...file.content_ref,mime:'video/mp4'},video_window:[5,10]}
+    }})
+    const view=await ui.mount('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
+    try{
+      if(mode==='late'){
+        await view.click('shot-next')
+        assert.ok(signal.aborted)
+        release()
+        await view.settle()
+        assert.doesNotMatch(view.html(),/本镜回片|▶ 播放视频|最新视频/)
+      }else if(mode==='manual'){
+        await view.fill('preview-version',file.file_id)
+        release()
+        await view.settle()
+        assert.match(view.html(),/blob:old/)
+        await view.click('latest-film')
+        assert.match(view.html(),/▶ 播放视频/)
+      }else if(mode==='older'){
+        assert.match(view.html(),/blob:old/)
+        assert.doesNotMatch(view.html(),/▶ 播放视频/)
+      }else{
+        assert.match(view.html(),/最新视频/)
+        assert.match(view.html(),/▶ 播放视频/)
+        assert.deepEqual(media,[])
+        await view.fill('preview-version',file.file_id)
+        assert.match(view.html(),/blob:old/)
+      }
+      assert.equal(shot.selected_result_file_id,file.file_id)
+    }finally{view.unmount()}
+  }
+})
+
+test('MV and legacy video desk and overview agree, ignoring a rejected and another shot’s take',async t=>{
+  const prior=globalThis.window, observer=globalThis.IntersectionObserver
+  globalThis.window={localStorage:{getItem:()=>null}}
+  globalThis.IntersectionObserver=class {
+    constructor(callback){this.callback=callback}
+    observe(target){this.callback([{target,isIntersecting:true,intersectionRect:{width:240,height:150}}])}
+    unobserve(){}
+    disconnect(){}
+  }
+  t.after(()=>{globalThis.window=prior;globalThis.IntersectionObserver=observer})
+  const files=[3,4,5,6].map(n=>({file_id:id(n),path:'clip'+n+'.mp4',content_ref:{store_id:id(7),artifact_id:id(n+10),version_id:id(n+20)}}))
+  const takes=files.map((file,i)=>({key:'take'+i,file_id:file.file_id,shot_key:i===3?'b':'a',status:['selected','candidate','rejected','selected'][i]}))
+  for(const category of ['creative_video','video']){
+    const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),manifest:{category,name:'试片',files,domain_documents:[{document_type:'project-content'}]}}
+    const content=category==='video'?{video:{storyboards:[{key:'a',title:'渡口',reference_file_ids:[],file_ids:[],fields:[],image_file_id:null,result_file_ids:[id(3),id(4)]}],cast:[]}}:
+      {creative_video:{direction:'music_video',shots:[{key:'a',reference_file_ids:[],take_keys:takes.map(t=>t.key)}],takes,brief:{},sequences:[],edits:[],reviews:[],rights:[],packages:[],concepts:[]}}
+    const posters=[],media=[],calls=[]
+    const reader={project,content,media:async id=>{media.push(id);return 'blob:'+id},poster:async id=>{posters.push(id);return 'blob:'+id}}
+    const ui=renderer({capability:async(name,input)=>{
+      calls.push([name,input.mode,input.content_ref.version_id])
+      return {mode:'metadata',version:{...input.content_ref,mime:'video/mp4'},video_window:input.content_ref.version_id===id(23)?[1,2]:[3,4]}
+    }})
+    const focus=category==='video'?'board/a':'shot/a'
+    for(const desk of [true,false]){
+      calls.length=0
+      const view=await ui.mount(desk?'components/ProjectWorkbench.vue':'components/video/VideoOverview.vue',
+        {reader,focus,link:()=>'/projects',...(desk?{page:'desk'}:{})},'/projects',{routerView:true})
+      try{
+        assert.deepEqual(calls,[23,24].map(n=>['artifact.read','metadata',id(n)]))
+        if(desk){
+          assert.deepEqual(media,[id(4)])
+          assert.match(view.html(),/最新视频/)
+          await view.fill('preview-version',id(3))
+          assert.equal(media.at(-1),id(3))
+        }else assert.equal(posters.at(-1),id(4))
+        assert.equal(takes[0].status,'selected')
+      }finally{view.unmount()}
+    }
+  }
+})

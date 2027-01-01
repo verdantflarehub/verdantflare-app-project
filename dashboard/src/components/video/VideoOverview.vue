@@ -3,26 +3,27 @@ import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ProjectReader } from '../../platform/project-reader'
 import { videoStages } from '../../platform/project-management'
-import { filmClips } from '../../platform/shot-video'
+import { filmCandidates } from '../../platform/shot-video'
 import { workbench, workObjects } from '../../platform/workbench'
+import ShotCardMedia from '../ShotCardMedia.vue'
 import ProjectMedia from '../ProjectMedia.vue'
 import DramaIcon from '../drama/DramaIcon.vue'
 
 const props=defineProps<{reader:ProjectReader;focus?:string;link:(key:string,position?:Record<string,string>)=>RouteLocationRaw}>()
 const content=computed(()=>props.reader.content)
+const files = computed(() => new Map(props.reader.project!.manifest.files.map(f => [f.file_id,f])))
 const shots = computed(() => {
   const project = props.reader.project!
-  const files = new Map(project.manifest.files.map(f => [f.file_id,f]))
-  const clips = filmClips(content.value, files)
+  const clips = filmCandidates(content.value, files.value)
   const frames = new Map<string,string | null>()
   for (const shot of content.value?.creative_video?.shots || []) frames.set('shot/'+shot.key,shot.storyboard_file_id)
   for (const board of content.value?.video?.storyboards || []) frames.set('board/'+board.key,board.image_file_id)
   const notes = workbench(project)
   return workObjects(content.value,notes,'镜头').filter(item => item.formal).map((item,i) => {
-    const video = clips.get(item.key)
+    const ids = clips.get(item.key) || []
     const frame = frames.get(item.key)
     const title = item.position?.item ? item.name : notes[item.key]?.title?.value
-    return { key:item.key, video, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }
+    return { key:item.key, video:ids[0], source:{ids}, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }
   })
 })
 const active = computed(() => shots.value.find(s=>s.key===props.focus) || shots.value.find(s=>s.video) || shots.value[0])
@@ -65,8 +66,8 @@ const counts=computed(()=>{
   </nav>
   <div v-if="sample.length" class="overview-shots">
     <article v-for="shot in sample" :key="shot.key">
-      <ProjectMedia v-if="shot.video || shot.frame" :reader="reader" :file-id="shot.video || shot.frame"
-        :kind="shot.video ? 'video' : 'image'" thumbnail contain :label="shot.label"/>
+      <ShotCardMedia v-if="shot.video" :reader="reader" :files="files" :source="shot.source" :fallback="shot.video" :label="shot.label"/>
+      <ProjectMedia v-else-if="shot.frame" :reader="reader" :file-id="shot.frame" kind="image" thumbnail contain :label="shot.label"/>
       <RouterLink :to="shoot(shot.key)">{{ shot.label }} ›</RouterLink>
     </article>
   </div>

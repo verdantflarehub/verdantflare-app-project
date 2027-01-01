@@ -2,7 +2,7 @@ import type {DramaShot,ProjectContent,ProjectFile,ProjectOpen} from './project-c
 import {mediaKind} from './workbench.ts'
 
 // Follow the producer's lineage. A review or re-import never makes an older take newer.
-export function shotVideo(shot:DramaShot,files:Map<string,ProjectFile>,current?:string) {
+export function shotVideoChoices(shot:DramaShot,files:Map<string,ProjectFile>,current?:string) {
   const versions=(shot.versions||[]).filter(v=>v.purpose==='shot_video')
   const parents=new Set(versions.map(v=>v.parent_version_key))
   const registered=new Set<string>(),playable=new Set<string>(),heads=new Set<string>()
@@ -20,8 +20,12 @@ export function shotVideo(shot:DramaShot,files:Map<string,ProjectFile>,current?:
     playable.add(id)
     heads.add(id)
   }
-  if(heads.size===1)return [...heads][0]
-  return [current,shot.selected_result_file_id,...[...playable].reverse()].find(id=>!!id && playable.has(id)) || undefined
+  const fallback = heads.size===1 ? [...heads][0] : [current,shot.selected_result_file_id,...[...playable].reverse()].find(id=>!!id && playable.has(id)) || undefined
+  return {fallback, ids:[...playable]}
+}
+
+export function shotVideo(shot:DramaShot,files:Map<string,ProjectFile>,current?:string) {
+  return shotVideoChoices(shot,files,current).fallback
 }
 
 export function linkedVideo(project:ProjectOpen,shot?:DramaShot){
@@ -32,25 +36,32 @@ export function linkedVideo(project:ProjectOpen,shot?:DramaShot){
 
 // The overview and shooting desk must resolve the same clip. Only a take
 // explicitly listed by its shot is eligible, never a project-wide reference.
-export function filmClips(content: ProjectContent | null, files: Map<string, ProjectFile>) {
-  const clips = new Map<string, string>()
+export function filmCandidates(content: ProjectContent | null, files: Map<string, ProjectFile>) {
+  const clips = new Map<string, string[]>()
   const video = (id: string) => mediaKind(files.get(id)?.path || '') === 'video'
   for (const board of content?.video?.storyboards || []) {
-    const id = board.result_file_ids?.find(video)
-    if (id) clips.set('board/' + board.key, id)
+    const ids = board.result_file_ids?.filter(video)
+    if (ids?.length) clips.set('board/' + board.key, [...new Set(ids)])
   }
   const film = content?.creative_video
   if (film) {
     const takes = new Map((film.takes||[]).map(t => [t.key, t]))
     for (const shot of film.shots || []) {
       const key = 'shot/' + shot.key
+      const ids: string[] = []
       for (const id of shot.take_keys || []) {
         const take = takes.get(id)
         if (take?.shot_key !== shot.key || !take.file_id || !video(take.file_id) ||
             !['selected','candidate','approved'].includes(take.status)) continue
-        if (!clips.has(key) || take.status === 'selected') clips.set(key, take.file_id)
+        if (take.status === 'selected') ids.unshift(take.file_id)
+        else ids.push(take.file_id)
       }
+      if (ids.length) clips.set(key,[...new Set(ids)])
     }
   }
   return clips
+}
+
+export function filmClips(content: ProjectContent | null, files: Map<string, ProjectFile>) {
+  return new Map([...filmCandidates(content, files)].map(([key, ids]) => [key, ids[0]]))
 }

@@ -67,3 +67,45 @@ test('creative video overview and desk share a scoped take, ignoring unrelated o
   content.creative_video.takes[2].status='rejected'
   assert.deepEqual([...filmClips(content,films)],[['shot/s','one']])
 })
+
+test('compare only strictly newer producer times, never an ambiguous completion or re-import', async () => {
+  const { newest,resolveFilms } = await import('../src/platform/shot-video-time.ts')
+  assert.equal(newest(new Map([['a',[4,5]],['b',[1,3]],['c',[1,2]]])), 'a')
+  for (const other of [[3,4],[2,6],[4,5],undefined])
+    assert.equal(newest(new Map([['a',[4,5]],['b',other]])),undefined)
+  const files = new Map(['one','two','copy','other'].map(id=>[id,file(id,'mp4')]))
+  files.get('copy').content_ref=files.get('one').content_ref
+  const calls=[]
+  const project={project_id:'p',revision_id:'r'}
+  const signal=new AbortController().signal
+  for(const test of ['new','mismatch','offline','bad','overlap']){
+    const sdk={capabilities:{call:async(name,input,options)=>{
+      calls.push({name,input,signal:options.signal})
+      const ref=input.content_ref
+      if(test==='offline') throw Error()
+      const newer=ref.version_id==='vtwo'
+      const video_window=!newer?[10,20]:test==='bad'?[50,30]:test==='overlap'?[20,30]:[30,40]
+      const store_id=newer && test==='mismatch'?'unknown':ref.store_id
+      return {mode:'metadata',version:{...ref,store_id,mime:'video/mp4'},video_window}
+    }}}
+    calls.length=0
+    const result=await resolveFilms(sdk,project,files,{ids:['one','two','copy']},signal)
+    assert.equal(result.latest,test==='new'?'two':undefined)
+    assert.deepEqual(calls,['one','two'].map(id=>({name:'artifact.read',signal,input:{
+      mode:'metadata',content_ref:files.get(id).content_ref,access:{project_id:'p',project_revision_id:'r'}
+    }})))
+  }
+})
+
+test('a run cannot reintroduce a rejected or reference film or duplicate a mounted one', async ()=>{
+  const {resolveFilms}=await import('../src/platform/shot-video-time.ts')
+  const clip=file('one','mp4')
+  const id='01900000-0000-7000-8000-000000000001'
+  clip.content_ref.version_id=id
+  const files=new Map([['one',clip]])
+  for(const version of [id,id.slice(0,-1)+'2']){
+    const sdk={capabilities:{call:async()=>({status:'hit',artifact_id:'vfa1_'+version,mime:'video/mp4',size:10,sha256:'b'.repeat(64),video_window:[2,2]})}}
+    const match=await resolveFilms(sdk,{project_id:'p',revision_id:'r'},files,{run:'r',ids:['one'],excluded:[id.slice(0,-1)+'2']},new AbortController().signal)
+    assert.deepEqual(match,{})
+  }
+})

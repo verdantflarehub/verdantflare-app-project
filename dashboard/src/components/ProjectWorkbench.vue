@@ -47,7 +47,9 @@ import ProjectCrewProgress from './ProjectCrewProgress.vue'
 import WorkbenchAssets from './WorkbenchAssets.vue'
 import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
-import {filmClips,linkedVideo,shotVideo} from '../platform/shot-video'
+import ShotCardMedia from './ShotCardMedia.vue'
+import {useShotFilms} from '../platform/use-shot-films'
+import {filmCandidates,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -176,7 +178,7 @@ const visibleItems = computed(() => {
   return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
 const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
-const filmVideos = computed(() => filmClips(props.reader.content, shotFiles.value))
+const filmVideos = computed(() => filmCandidates(props.reader.content, shotFiles.value))
 // A lone playable shot is unambiguous. Never infer completion order from
 // file names, manifest order, or a user's approval date.
 const onlyFilm = computed(() => {
@@ -428,7 +430,10 @@ const shooting = computed(() => !!navigation.value || filmShot.value)
 const available = computed(() => {
   if (shotOptions.value) return [...new Set([...shotOptions.value.values()].map(item => item.file))]
   const ids = new Set(media.value.map(f => f.file_id))
-  if (filmShot.value) return current.value.files.filter(id => ids.has(id))
+  if (filmShot.value) {
+    const clips = new Set(filmVideos.value.get(current.value.key))
+    return [...new Set(current.value.files.filter(id => ids.has(id) && (mediaKind(fileName(id)) === 'image' || clips.has(id))))]
+  }
   return [...new Set([...current.value.files.filter(id => ids.has(id)), ...ids])]
 })
 const continuePosition = computed(() => {
@@ -582,7 +587,7 @@ function cover(item: WorkObject) {
     if (covers.value.has(item.key)) return covers.value.get(item.key)
     return defaultShotMedia(item, shotPreviewOptions(project.value, props.reader.content, item, data.value))
   }
-  return filmVideos.value.get(item.key) || (item.formal && video.value
+  return filmVideos.value.get(item.key)?.[0] || (item.formal && video.value
     ? item.files.find(id => mediaKind(fileName(id)) === 'image') : item.files[0])
 }
 const shotCaption = computed(() => {
@@ -595,42 +600,53 @@ const shotCaption = computed(() => {
 })
 const extractLook = computed(() => category.value === 'image' && skill.value === '提取造型和光线')
 const lookSource = computed(() => extractLook.value && !dirty.value ? pictures.value?.reference : undefined)
+function filmSource(item: WorkObject) {
+  const shot = shotFor(item)
+  if (!shot) return {key:item.key,ids: filmVideos.value.get(item.key) || []}
+  const {ids} = shotVideoChoices(shot,shotFiles.value)
+  const run = linkedVideo(project.value,shot)
+  const excluded = (shot.versions || []).flatMap(v => v.file_refs.filter(r => r.purpose === 'video').map(r => r.content_ref?.version_id))
+  for (const id of shot.reference_file_ids || []) {
+    const ref = shotFiles.value.get(id)?.content_ref
+    if (ref) excluded.push(ref.version_id)
+  }
+  const candidate = data.value[item.key]?.candidate
+  if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) &&
+      mediaKind(fileName(candidate.value)) === 'video' && !excluded.includes(candidate.file_version) && !ids.includes(candidate.value))
+    ids.push(candidate.value)
+  return {key:item.key,ids,run,excluded}
+}
+const cardSources = computed(() => new Map(props.page === 'panorama' && video.value ?
+  panoramaItems.value.filter(o => o.formal).map(o => [o.key,filmSource(o)]) : []))
+const deskSource = computed(() => props.page === 'desk' && shooting.value && current.value.formal ? filmSource(current.value) : undefined)
+const inSequence = ref(false)
+const { latest, extra:extraFilm, waiting, pending, hold, showLatest } = useShotFilms(
+  () => project.value, () => shotFiles.value, () => deskSource.value,
+  () => !!preview.value || checking.value || dirty.value || !!compare.value || inSequence.value,
+)
+function openLatest() {
+  showLatest()
+  preview.value = ''
+}
 const visibleMedia = computed(() =>
   missingVersion.value ? undefined :
   !preview.value && (reviewConflict.value || reviewFile.value) ? reviewFile.value?.file_id :
   shownVersion.value ? shownVersion.value.file :
+  !preview.value && !checking.value && latest.value && latest.value !== 'run' ? latest.value :
   shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
   filmShot.value ? (available.value.includes(preview.value) ? preview.value : cover(current.value)) :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
-  [preview.value, filmVideos.value.get(current.value.key) || '', shotReview.value?.current.file?.file_id || '', selected.value,
+  [preview.value, filmVideos.value.get(current.value.key)?.[0] || '', shotReview.value?.current.file?.file_id || '', selected.value,
     read('candidate'), ...current.value.files, read('reference')].find((id) =>
     available.value.includes(id),
   ),
 )
-// The task may have returned an additional film before it was attached.
-// Keep a playable project take visible until the user chooses the other one.
-const extraFilm = ref<{run:string;artifact:string}>()
-const linkedRun = computed(() => linkedVideo(project.value,shotFor(current.value)))
-const attachedFilm = computed(() => shotOptions.value && defaultShotMedia(current.value, shotOptions.value))
-watch([project, linkedRun, attachedFilm, () => current.value.key, () => props.page], async (_, __, cleanup) => {
-  extraFilm.value = undefined
-  const run = linkedRun.value
-  if (props.page !== 'desk' || !run || !attachedFilm.value || mediaKind(fileName(attachedFilm.value)) !== 'video') return
-  const op = new AbortController()
-  cleanup(() => op.abort())
-  try {
-    const r = await appSDK.capabilities.call('artifact.read', {
-      mode: 'metadata', project_video_run_id: run, project_id: project.value.project_id,
-      project_revision_id: project.value.revision_id,
-    }, {signal: op.signal}) as Record<string, unknown>
-    if (op.signal.aborted || r?.status !== 'hit' || r.mime !== 'video/mp4' ||
-        typeof r.artifact_id !== 'string' || !/^vfa1_[0-9a-f-]{36}$/.test(r.artifact_id)) return
-    if (!available.value.some(id => 'vfa1_' + fileVersion(id) === r.artifact_id))
-      extraFilm.value = {run,artifact:r.artifact_id}
-  } catch { /* A pending or inaccessible task must never hide a playable take. */ }
-}, {immediate:true})
-const playingRun = computed(() => !checking.value && (preview.value === 'run' ? extraFilm.value?.run :
-  !preview.value ? runFor(current.value,visibleMedia.value) : undefined))
+const playingRun = computed(() => !checking.value && (preview.value === 'run' || (!preview.value && latest.value === 'run')
+  ? extraFilm.value?.run : !preview.value ? runFor(current.value,visibleMedia.value) : undefined))
+const runPoster = computed(() => {
+  const file = firstFrame.value || visibleMedia.value
+  return file && mediaKind(fileName(file)) === 'image' ? file : undefined
+})
 const chosenFile = computed(() => {
   const chosen = fields.value.selected
   if (!chosen?.value || !chosen.file_version || !chosen.human) return
@@ -803,7 +819,6 @@ const playerChoice = computed(() => {
       !visibleMedia.value || playableFile.value!==visibleMedia.value || !shot.result_file_ids.includes(visibleMedia.value) || !playback.value) return
   return {target:{kind:'shot' as const,episode:pos.episode,scene:pos.scene,key:shot.key},label:shot.title,original:shot.overview || ''}
 })
-const inSequence = ref(false)
 const playback = computed(() =>
   visibleMedia.value && mediaKind(fileName(visibleMedia.value)) === 'video'
     ? shotReview.value
@@ -1547,9 +1562,11 @@ function exportText() {
           <RouterLink :to="link('desk')" @click="choose(o.key)"
             ><h3>{{ o.name }} ›</h3></RouterLink
           >
-          <ShotRunVideo v-if="runFor(o,cover(o))" :project="project" :task="runFor(o,cover(o))!" :label="o.name" compact>
+          <ShotRunVideo v-if="runFor(o,cover(o))" :excluded="cardSources.get(o.key)?.excluded" :project="project" :task="runFor(o,cover(o))!" :label="o.name" compact>
             <ProjectMedia v-if="cover(o)" :reader="reader" :file-id="cover(o)" kind="image" thumbnail contain :label="o.name"/>
           </ShotRunVideo>
+          <ShotCardMedia v-else-if="cardSources.get(o.key)?.ids.length && cover(o) && mediaKind(fileName(cover(o)!))==='video'"
+            :source="cardSources.get(o.key)!" :poster="shootingFrame(o)" :fallback="cover(o)!" :reader="reader" :files="shotFiles" :label="o.name" @denied="emit('denied')"/>
           <ProjectMedia
             v-else-if="cover(o) && mediaKind(fileName(cover(o)!)) !== 'file'"
             :reader="reader"
@@ -1643,16 +1660,18 @@ function exportText() {
             >
               {{ read('shortlist') === '入围' ? '取消入围' : '入围' }}
             </button>
+            <button v-if="pending && pending !== visibleMedia && !checking && !inSequence" class="btn" type="button"
+              data-testid="latest-film" @click="openLatest">有新视频</button>
             <select v-if="shotOptions && (shotOptions.size || missingVersion || extraFilm)" v-model="preview" data-testid="preview-version" aria-label="预览版本">
               <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
-              <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : '本镜预览' }}</option>
-              <option v-if="extraFilm && !checking" value="run">本镜回片 · 未归档</option>
+              <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : latest && !checking ? '最新视频' : '本镜预览' }}</option>
+              <option v-if="extraFilm && !checking && latest !== 'run'" value="run">本镜回片 · 未归档</option>
               <option v-for="[key, item] in shotOptions" :key="key" :value="key">{{ item.label }}</option>
             </select>
             <select v-else-if="filmShot && available.length > 1" v-model="preview" data-testid="preview-version" aria-label="本镜版本">
-              <option value="">本镜预览</option>
+              <option value="">{{ latest ? '最新视频' : '本镜预览' }}</option>
               <option v-for="(id,i) in available" :key="id" :value="id">
-                {{ mediaKind(fileName(id)) === 'image' ? '分镜图' : '视频 ' + (i + (firstFrame ? 0 : 1)) }}
+                {{ mediaKind(fileName(id)) === 'image' ? '分镜图' : '视频 ' + (i + (firstFrame ? 0 : 1)) + (shotReview?.current.file?.file_id === id ? ' · 已选用' : '') }}
               </option>
             </select>
             <small v-if="shooting && !preview && !playingRun && (!visibleMedia || mediaKind(fileName(visibleMedia))!=='video')">还没有拍摄视频</small>
@@ -1688,9 +1707,10 @@ function exportText() {
                 @preview="preview = $event"
                 @denied="emit('denied')"
               />
+              <p v-else-if="waiting && !preview && !checking" role="status">正在读取视频…</p>
               <ShotRunVideo v-else-if="playingRun" :project="project"
-                  :task="playingRun" :artifact="extraFilm?.artifact" :label="current.name">
-                <ProjectMedia v-if="visibleMedia && mediaKind(fileName(visibleMedia))==='image'" :reader="reader" :file-id="visibleMedia" kind="image" contain :label="current.name"/>
+                  :task="playingRun" :excluded="deskSource?.excluded" :artifact="extraFilm?.artifact" :label="current.name">
+                <ProjectMedia v-if="runPoster" inert :reader="reader" :file-id="runPoster" kind="image" thumbnail :edge="640" contain :label="current.name + ' · 分镜参考'"/>
               </ShotRunVideo>
               <ShotPlayback
                 v-else-if="playback && visibleMedia"
@@ -1698,6 +1718,7 @@ function exportText() {
                 :reader="reader"
                 :shots="playback"
                 :standalone="visibleMedia !== playback.current.file?.file_id && !current.files.includes(visibleMedia)"
+                @play.capture="hold" @pointerdown.capture="hold"
                 @ready="playableFile=$event" @sequence="inSequence = $event"
                 :file="visibleMedia"
                 :label="navigation ? navigation.active.shot.title : filmShot ? (playback.current.file?.file_id === visibleMedia ? '本镜视频 · 已选用' : '本镜视频') : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
@@ -2228,8 +2249,12 @@ fieldset {
 }
 .preview.shooting { --shot-height: min(50dvh, 640px); min-height: 0; }
 .shooting.pair h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 8px; }
+.shooting :deep(.shot-run) { height: var(--shot-height); grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.shooting :deep(.shot-run video) { height: 100%; min-height: 0; }
+.shooting :deep(.shot-run .project-media.image) { width: 100%; display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); }
 .shooting :deep(.project-media.image) { height: var(--shot-height); }
 .shooting :deep(video) { max-height: var(--shot-height); object-fit: contain; }
+.shot-cards :deep(.shot-run.compact),
 .shot-cards :deep(.project-media.thumbnail.contain) {
   width: min(100%, 384px);
   aspect-ratio: 16 / 9;

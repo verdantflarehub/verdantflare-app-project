@@ -4,7 +4,7 @@ import { useHost } from '../../platform/host'
 import { controlledContentPath, verifiedMediaBlob } from '../../platform/project-reader'
 import type { ProjectOpen } from '../../platform/project-content'
 
-const props = defineProps<{ project: ProjectOpen; task: string; artifact?:string; label: string; compact?: boolean }>()
+const props = defineProps<{ project: ProjectOpen; task: string; artifact?:string; excluded?:string[]; label: string; compact?: boolean }>()
 const { appSDK } = useHost()
 const player = ref<HTMLVideoElement>()
 const src = ref(''), error = ref(''), busy = ref(false)
@@ -34,7 +34,7 @@ async function play() {
     if (signal.aborted) return
     if (r?.status !== 'hit' || (props.artifact && r.artifact_id !== props.artifact) || r.mime !== 'video/mp4' || typeof r.content_path !== 'string' ||
         !r.content_path.startsWith('/studio/dashboards/') || typeof r.artifact_id !== 'string' ||
-        !/^vfa1_[0-9a-f-]{36}$/.test(r.artifact_id) || typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256) ||
+        !/^vfa1_[0-9a-f-]{36}$/.test(r.artifact_id) || props.excluded?.includes(r.artifact_id.slice(5)) || typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256) ||
         typeof r.size !== 'number' || !Number.isSafeInteger(r.size) || r.size <= 0) throw Error()
     if (r.size > 128 * 1024 * 1024) {
       error.value = '视频超过 128 MB，无法预览'

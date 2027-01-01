@@ -1,0 +1,45 @@
+import { computed, ref, shallowRef, watch } from 'vue'
+import type { ProjectFile, ProjectOpen } from './project-content'
+import { useHost } from './host'
+import { resolveFilms, type FilmResult, type FilmSource } from './shot-video-time'
+
+// Only the active shot and overview cards use this. Review and editing keep
+// their own explicit selections, even if a newer clip exists.
+export function useShotFilms(project: () => ProjectOpen, files: () => Map<string, ProjectFile>,
+  source: () => FilmSource | undefined, busy: () => boolean = () => false) {
+  const { appSDK } = useHost()
+  const latest = ref('')
+  const extra = shallowRef<FilmResult['extra']>()
+  const waiting = ref(false)
+  const pending = ref('')
+  let held = false
+  const hold = () => { held = true }
+  function showLatest() {
+    latest.value = pending.value
+    pending.value = ''
+  }
+  const current = computed(source)
+  watch([project, () => JSON.stringify(current.value)], async ([p], _, cleanup) => {
+    const input = current.value
+    held = false
+    latest.value = pending.value = ''
+    extra.value = undefined
+    waiting.value = false
+    if (!input?.ids.length || (input.ids.length === 1 && !input.run)) return
+    const op = new AbortController()
+    // Give quick metadata a chance to select the correct file before loading
+    // bytes. A slow or offline provider must not stall the existing player.
+    waiting.value = true
+    const timer = setTimeout(() => { waiting.value = false }, 350)
+    cleanup(() => { op.abort(); clearTimeout(timer) })
+    const result = await resolveFilms(appSDK, p, files(), input, op.signal)
+    if (op.signal.aborted) return
+    clearTimeout(timer)
+    waiting.value = false
+    extra.value = result.extra
+    if (!result.latest) return
+    if (held || busy()) pending.value = result.latest
+    else latest.value = result.latest
+  }, {immediate:true})
+  return {latest, extra, waiting, pending, hold, showLatest}
+}
