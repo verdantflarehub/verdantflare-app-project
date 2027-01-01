@@ -51,6 +51,7 @@ export function isCategory(value: string): value is Category { return projectCat
 export function projectMenus(category: string) { return [...(isVideoFamily(category) ? videoStages : isCategory(category) ? typeMenus[category] : []), ...commonMenus] }
 /** Old links remain valid; the displayed navigation always uses the new business hierarchy. */
 export function businessKey(category: string, tab: string, kind = ''): string {
+  if (isVideoFamily(category) && (tab==='panorama' || tab==='assets')) return 'overview'
   if (isVideoFamily(category) && tab==='story') return 'storyboards'
   if (category === 'ai_short_drama') {
     if (tab === 'overview' || tab === 'episodes') return 'script'

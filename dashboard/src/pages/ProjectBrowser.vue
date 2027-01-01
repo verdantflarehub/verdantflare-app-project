@@ -134,6 +134,8 @@ const hasDesk = computed(()=>!!project.value && Object.hasOwn(workTypes,project.
 const deskPage = computed(()=>{
   if(!hasDesk.value)return ''
   const tab=dramaLocation.value?.tab || query('tab')
+  // Legacy video links also use the overview from the stage menu.
+  if (isVideoFamily(project.value!.manifest.category) && (tab === 'panorama' || tab === 'assets')) return ''
   if(tab==='assets')return 'panorama'
   if(tab==='desk'||tab==='panorama')return tab
   if(!tab && !query('item'))return 'desk'
@@ -374,7 +376,7 @@ function rememberMovie(event:MouseEvent, project:string, key:string) {
   if (!event.button && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey)
     movieClick = {project, key}
 }
-function openProject(item: ProjectItem, stage?: 'desk' | 'panorama') { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: item.project_id, revision: undefined, tab: stage ?? (item.category==='ai_short_drama'?'panorama':Object.hasOwn(workTypes,item.category)?'desk':undefined), item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
+function openProject(item: ProjectItem, stage?: 'desk' | 'overview') { return link({ category:item.category, file: undefined, fixed: undefined, run: undefined, reference: undefined, candidate: undefined, lighting: undefined, edit: undefined, variant: undefined, package: undefined, project: item.project_id, revision: undefined, tab: stage ?? (item.category==='ai_short_drama'?'panorama':Object.hasOwn(workTypes,item.category)?'desk':undefined), item: undefined, episode: undefined, scene: undefined, shot: undefined, material: undefined, state: undefined, setup: undefined, version: undefined, compare: undefined, deliverable: undefined, kind: undefined, find: undefined, fileType: undefined, status: undefined, view: undefined, purpose: undefined, segment: undefined, continuity: undefined, returnMaterial: undefined, extFilter: undefined }) }
 const galleryFilter = computed(() => extFilter(query('extFilter')))
 function galleryFilterLink(next: ExtFilter) { return link({ extFilter: next === 'all' ? undefined : next }) }
 function galleryAlbumLink(key: string) { return link({ tab: 'extensions', item: key }) }
@@ -704,7 +706,7 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
                 </RouterLink>
               </template>
               <RouterLink v-if="isVideoFamily(item.category)" class="play-card" data-testid="card-panorama"
-                :to="openProject(item,'panorama')" @focus="activeCardIndex = index">项目全景 <span aria-hidden="true">↗</span></RouterLink>
+                :to="openProject(item,'overview')" @focus="activeCardIndex = index">项目全景 <span aria-hidden="true">↗</span></RouterLink>
             </ProjectCover>
             <div class="card-text">
               <RouterLink class="card-main roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="openProject(item)" @focus="activeCardIndex = index">

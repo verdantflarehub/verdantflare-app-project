@@ -394,7 +394,7 @@ test('drama breadcrumb returns to the filtered catalog from the film shortcut an
   assert.ok(ui.html().replaceAll('&amp;','&').includes('href="'+list+'"'))
   await ui.navigate('/projects?category=video')
   const links=ui.html().match(/<a [^>]*href="[^"]+"[^>]*>/g)??[]
-  for(const tab of ['desk','panorama']){
+  for(const tab of ['desk','overview']){
     assert.ok(links.some(link=>link.includes('project='+id(3))&&link.includes('tab='+tab)))
   }
  } finally {ui.unmount()}

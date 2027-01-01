@@ -1282,3 +1282,26 @@ test('the video overview plays the same shot as the desk and bypasses the old pr
   assert.match(html,/tab=desk.*target=board(?:%2F|\/)a/)
   assert.doesNotMatch(html,/tab=shots/)
 })
+
+test('MV and legacy catalog, stage menu and previous overview links land on the business overview with playable shots',async t=>{
+  const previous=globalThis.window
+  globalThis.window={localStorage:{getItem:()=>null}}
+  t.after(()=>{globalThis.window=previous})
+  const view=renderer()
+  for(const category of ['creative_video','video']){
+    const reader=videoReader()
+    reader.project.manifest.category=category
+    const movie={file_id:id(7),path:'original.mp4',content_ref:{store_id:id(8),artifact_id:id(9),version_id:id(10)}}
+    reader.project.manifest.files.push(movie)
+    if(category==='video')reader.content.video.storyboards[0].result_file_ids.push(movie.file_id)
+    else reader.content={creative_video:{brief:{goal:'江面来船'},rights:[],sequences:[],shots:[{key:'a',take_keys:['t']}],
+      takes:[{key:'t',shot_key:'a',file_id:id(7),status:'candidate'}],edits:[],packages:[]}}
+    for(const tab of ['overview','panorama','assets']){
+      const path='/projects?category='+category+'&project='+id(1)+'&tab='+tab
+      const html=await view.render('pages/ProjectBrowser.vue',{testReader:reader},path)
+      assert.ok(html.includes('video-map')&&html.includes('overview-shots')&&html.includes('video-open'),category+' '+tab)
+      assert.doesNotMatch(html,/还没有过程稿|制作过程|imported_take/)
+      assert.match(html,category==='video'?/target=board(?:%2F|\/)a/:/target=shot(?:%2F|\/)a/)
+    }
+  }
+})
