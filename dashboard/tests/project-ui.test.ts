@@ -1305,3 +1305,65 @@ test('MV and legacy catalog, stage menu and previous overview links land on the 
     }
   }
 })
+
+test('a shot-only portrait or costume stays in history without becoming the shared look', async t => {
+  const previous = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    constructor(private done: Function) {}
+    observe(target: unknown) {
+      this.done([{target, isIntersecting:true, intersectionRect:{width:300,height:400}}])
+    }
+    unobserve() {}
+    disconnect() {}
+  } as any
+  t.after(() => { globalThis.IntersectionObserver = previous })
+  const ui = renderer()
+  for (const kind of ['wardrobe','character']) {
+    const {reader,owner,base} = lookReader()
+    const adult = owner.states[1]
+    const local = 'look_'+'a'.repeat(32)
+    const image = (key:string, n:number, state_key='young') => ({
+      key, state_key, label:key===local?'本镜试拍':'共用形象', purpose:'image',
+      file_refs:[{purpose:'image',file_id:id(n)}], generation_record_file_ids:[], review:{state:'unreviewed'},
+    })
+    const files = reader.project.manifest.files
+    for (const f of files) f.path = f.path.replace('.md','.png')
+    Object.assign(reader, {file:(key:string)=>files.find(f=>f.file_id===key), thumbnail:async(key:string)=>'blob:'+key})
+    Object.assign(owner,{kind,states:owner.states.slice(0,1),versions:[image(local,11)],file_ids:[id(10)],reference_file_ids:[]})
+    const path=base+'/materials/'+kind+'/lead/young'
+    const check = async (url:string, expected?:number, localAvailable=true) => {
+      const before=JSON.stringify(reader.content)
+      const page=await ui.mount('components/drama/ShortDramaProject.vue',{reader,tab:kind},url,{routerView:true})
+      try {
+        const html=page.html()
+        const images=Array.from(html.matchAll(/class="image-open"[^>]*><img src="blob:([^"]+)"/g),m=>m[1])
+        assert.deepEqual(images,expected?[id(expected)]:[],kind+' '+url)
+        if (localAvailable) assert.match(html,/本镜试拍/)
+        else assert.doesNotMatch(html,/本镜试拍/)
+        assert.equal(JSON.stringify(reader.content),before)
+      } finally { page.unmount() }
+    }
+    await check(path,10)
+    await check(path+'?version='+local,11)
+    await check(path+'?version=missing')
+    owner.file_ids=[]
+    await check(path)
+    Object.assign(owner,{versions:[image('shared',12),image(local,11)]})
+    await check(path,12)
+    Object.assign(owner,{selected_versions:[{purpose:'image',state_key:'young',version_key:local}]})
+    await check(path,11)
+    owner.states.push(adult)
+    Object.assign(owner,{versions:[image('shared',12),image(local,11,'adult')],selected_versions:[]})
+    await check(path,12,false)
+    await check(path.replace('/young',''),12,false)
+    await check(path.replace('/young','/adult'))
+    await check(path.replace('/young','/adult')+'?version='+local,11)
+    await check(path+'?version='+local,undefined,false)
+    const heading = async (url:string) => {
+      const html = await ui.render('pages/ProjectBrowser.vue',{testReader:reader},url)
+      return html.match(/class="heading-left"[^>]*>.*?<p[^>]*>([^<]*)<\/p>/s)?.[1]
+    }
+    assert.match(await heading(path+'?version='+local) || '',/11岁.*当前造型没有此版本/)
+    assert.match(await heading(path.replace('/young','')+'?version='+local) || '',/22岁.*本镜试拍/)
+  }
+})

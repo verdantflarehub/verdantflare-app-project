@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import DefaultLook from './DefaultLook.vue'
 import { dramaDocumentVersion } from '../../platform/workbench'
-import { appearance, defaultLookVersion, followsDefault, appearanceUses } from '../../platform/shot-looks'
+import { appearance, isShotLook, lookOriginal, defaultLookVersion, followsDefault, appearanceUses } from '../../platform/shot-looks'
 import MaterialSource from "../MaterialSource.vue"
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
@@ -17,7 +17,7 @@ import {
   type ViewerLaunchOutcome,
 } from '../../platform/set-viewer-entry'
 import { ProjectReader, projectContentView, type DramaGlobal, type DramaLocationSetup, type DramaUsage } from '../../platform/project-reader'
-import { materialPreview, dramaText } from '../../platform/drama-presentation'
+import { materialPreview, materialDetailVersion, dramaText } from '../../platform/drama-presentation'
 import { previewImage, type PreviewGallery } from '../../platform/media-preview'
 import { projectSources } from '../../platform/project-source'
 import VisibleThumbnail from '../VisibleThumbnail.vue'
@@ -181,15 +181,26 @@ const state = computed(() => {
   if (props.q('state')) return owner.states.find(s => s.key === props.q('state'))
   const setup = owner.setups?.find(s => s.key === props.q('setup'))
   if (setup) return owner.states.find(s => s.key === setup.state_key)
-  const latest = [...owner.versions].reverse().find(v => !props.q('state') || v.state_key === props.q('state'))
-  const version = props.q('version') ? owner.versions.find(v => v.key === props.q('version')) : latest
-  return owner.states.find(s => s.key === (props.q('state') || version?.state_key)) || owner.states[0]
+  const version = materialDetailVersion(owner, props.q('version'), fileNameOf)
+  return owner.states.find(s => s.key === version?.state_key) || owner.states[0]
 })
 
 const stateVersions = computed(() => {
   if (!material.value) return []
   if (props.q('state') && !state.value) return []
   return material.value.versions.filter(v => !state.value || v.state_key === state.value.key)
+})
+
+const lookPreview = computed(() => {
+  const g = material.value, key = state.value?.key
+  if (!g || !key || !appearance(g)) return
+  const selected = defaultLookVersion(g,key)
+  if (selected) return {version:selected}
+  if (!stateVersions.value.some(v => isShotLook(v.key))) return
+  const shared = materialDetailVersion(g,'',fileNameOf,key)
+  if (shared) return {version:shared.key}
+  const path = (id:string) => project.value.manifest.files.find(f => f.file_id===id)?.path
+  return {file:lookOriginal(g,key,'',path) ?? null}
 })
 
 const selectedStateVersion = computed(() => {
@@ -921,7 +932,7 @@ function fileGallery(groupId: string, fileIds: string[], index: number, prefix: 
               :reader="reader" :material="material" :state="state" @updated="emit('updated',$event)" @saved="reloadProject?.()" />
             <DramaVersions
               v-if="material.versions.length || !material.file_ids.length"
-              :preview-key="state && appearance(material) ? defaultLookVersion(material,state.key) : undefined"
+              :preview-key="lookPreview?.version" :shared-look="lookPreview?.file"
               material-mode
               :reader="reader"
               :versions="stateVersions"

@@ -11,7 +11,7 @@ import type { DramaChoice } from '../../platform/drama-edit'
 import { useHost } from '../../platform/host'
 import DramaProse from './DramaProse.vue'
 import { findMaterial } from '../../platform/drama-search'
-import { materialPreview, dramaText } from '../../platform/drama-presentation'
+import { materialPreview, materialDetailVersion, materialVersionLabel, dramaText } from '../../platform/drama-presentation'
 import DramaDocument from './DramaDocument.vue'
 import DramaTips from './DramaTips.vue'
 import ScoreStart from './ScoreStart.vue'
@@ -68,9 +68,8 @@ const state = computed(() => {
   if (q('lighting')) return owner.states.find(s => s.key === q('lighting'))
   if (q('state')) return owner.states.find(s => s.key === q('state'))
   if (activeSetup.value) return owner.states.find(s => s.key === activeSetup.value?.state_key)
-  const latest = [...owner.versions].reverse().find(v => !q('state') || v.state_key === q('state'))
-  const version = q('version') ? owner.versions.find(v => v.key === q('version')) : latest
-  return owner.states.find(s => s.key === (q('state') || version?.state_key)) || owner.states[0]
+  const version = materialDetailVersion(owner, q('version'), filePath)
+  return owner.states.find(s => s.key === version?.state_key) || owner.states[0]
 })
 
 const episode = computed(() => q('episode') ? drama.value.episodes.find(e => e.key === q('episode')) : drama.value.episodes[0])
@@ -318,7 +317,7 @@ function link(change: Record<string, string | undefined>) {
 const versionLabel = computed(() => {
   const vKey = q('version')
   if (!vKey) return undefined
-  if (material.value) return material.value.versions.find(v => v.key === vKey)?.label || vKey
+  if (material.value) return materialVersionLabel(material.value, vKey, q('state'))
   if (shot.value) return shot.value.versions.find(v => v.key === vKey)?.label || vKey
   if (delivery.value) return delivery.value.versions.find(v => v.key === vKey)?.label || vKey
   return vKey

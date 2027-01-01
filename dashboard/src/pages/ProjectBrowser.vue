@@ -23,6 +23,8 @@ import MusicCards from '../components/MusicCards.vue'
 import { musicReturnRoute } from '../platform/music-production'
 import ProjectPrompt from '../components/ProjectPrompt.vue'
 import ImageProject from '../components/ImageProject.vue'
+import { materialDetailVersion, materialVersionLabel } from '../platform/drama-presentation'
+import { appearance } from '../platform/shot-looks'
 import type { RecentTask } from '../platform/drama-card'
 import ProjectCover from '../components/ProjectCover.vue'
 import { useHost } from '../platform/host'
@@ -211,6 +213,11 @@ const dramaState = computed(() => {
   if (dramaParam('lighting')) return owner.states.find(s => s.key === dramaParam('lighting'))
   if (dramaParam('state')) return owner.states.find(s => s.key === dramaParam('state'))
   if (dramaSetup.value) return owner.states.find(s => s.key === dramaSetup.value?.state_key)
+  if (appearance(owner)) {
+    const paths = new Map(project.value?.manifest.files.map(f => [f.file_id, f.path]))
+    const version = materialDetailVersion(owner, dramaParam('version'), id => paths.get(id))
+    return owner.states.find(s => s.key === version?.state_key) || owner.states[0]
+  }
   return owner.states[0]
 })
 const childOwnsHeading = computed(() => Boolean(
@@ -233,7 +240,7 @@ const dramaDeliverable = computed(() => drama.value?.deliverables.find(d => d.ke
 const dramaVersionLabel = computed(() => {
   const vKey = dramaParam('version')
   if (!vKey) return undefined
-  if (dramaMaterial.value) return dramaMaterial.value.versions.find(v => v.key === vKey)?.label || vKey
+  if (dramaMaterial.value) return materialVersionLabel(dramaMaterial.value, vKey, dramaParam('state'))
   if (dramaShot.value) return dramaShot.value.versions.find(v => v.key === vKey)?.label || vKey
   if (dramaDeliverable.value) return dramaDeliverable.value.versions.find(v => v.key === vKey)?.label || vKey
   return vKey

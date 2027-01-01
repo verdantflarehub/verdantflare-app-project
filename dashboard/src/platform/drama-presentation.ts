@@ -158,6 +158,19 @@ export function materialPreview(material: DramaGlobal, path?: (id: string) => st
   return { version, fileId: version ? image(version)!.file_id : (!shared.length && !['sound', 'music'].includes(material.kind) ? material.file_ids.find(picture) : undefined), selected: !!selected }
 }
 
+// A single-shot look is part of the history, not a new default age or costume.
+export function materialDetailVersion(material: DramaGlobal, version: string, path: (id:string) => string | undefined, state?: string) {
+  if (version) return material.versions.find(v => v.key === version)
+  if (!appearance(material)) return material.versions.at(-1)
+  return materialPreview(material, path, state).version ?? [...material.versions].reverse().find(v => (!state || v.state_key === state) && !isShotLook(v.key))
+}
+
+export function materialVersionLabel(material: DramaGlobal, key: string, state: string) {
+  const version = material.versions.find(v => v.key === key)
+  if (appearance(material) && (!version || (state && version.state_key !== state))) return '当前造型没有此版本'
+  return version?.label || key
+}
+
 /** Display aliases only; the stored text, keys and fixed references stay intact. */
 export function dramaText(text: string | null | undefined, drama?: ProjectContent['ai_short_drama']): string {
   let result = text || ''
