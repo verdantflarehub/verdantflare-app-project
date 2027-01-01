@@ -18,6 +18,7 @@ import (
 )
 
 type OpenRequest struct {
+	ShotObject   string `json:"shot_object,omitempty"`
 	ProjectID    string `json:"project_id"`
 	RevisionID   string `json:"revision_id,omitempty"`
 	RequireWrite bool   `json:"require_write,omitempty"`
@@ -369,7 +370,20 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				err = writable(r.Context(), s.db, p, req.ProjectID)
 			}
 			if err == nil {
-				result, err = s.Open(r.Context(), p, req.ProjectID, req.RevisionID)
+				var opened OpenResult
+				opened, err = s.Open(r.Context(), p, req.ProjectID, req.RevisionID)
+				if err == nil && req.ShotObject != "" && opened.CanWrite && opened.RevisionID == opened.HeadRevisionID && opened.ProductionPhase == "" {
+					if shotFrameKey(opened.Manifest.Category, req.ShotObject) == "" {
+						err = ErrInvalid
+					} else {
+						var version string
+						version, err = s.independentShot(r.Context(), s.db, p, opened.Manifest, opened.RevisionID, req.ShotObject)
+						if version != "" {
+							opened.IndependentShots = map[string]string{req.ShotObject: version}
+						}
+					}
+				}
+				result = opened
 			}
 			if err == nil && req.RequireWrite {
 				err = writable(r.Context(), s.db, p, req.ProjectID)

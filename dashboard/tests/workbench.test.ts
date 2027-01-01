@@ -1509,3 +1509,77 @@ test('MV and legacy video desk and overview agree, ignoring a rejected and anoth
     }
   }
 })
+
+for (const drama of [false,true]) test((drama?'短剧':'MV')+' · 本镜采用图核对模型、时长、取消费用和回看独立视频',async t=>{
+  const prior=globalThis.window,storage=globalThis.localStorage,observer=globalThis.IntersectionObserver
+  globalThis.window={localStorage:{getItem:()=>null}}
+  globalThis.localStorage=globalThis.window.localStorage
+  globalThis.IntersectionObserver=class {
+    constructor(callback){this.callback=callback}
+    observe(target){this.callback([{target,isIntersecting:true,intersectionRect:{width:240,height:150}}])}
+    unobserve(){}
+    disconnect(){}
+  }
+  t.after(()=>{globalThis.window=prior;globalThis.localStorage=storage;globalThis.IntersectionObserver=observer})
+  const object=drama?'shot/E/S/S2':'shot/S2',frame=object.replace(/^shot/,'frame')
+  const files=['board.png','project-content.json','personal.mp4','other.mp4'].map((path,i)=>({
+    path,file_id:id(i+3),content_ref:{version_id:id(i+10),store_id:id(30),artifact_id:id(i+20)}}))
+  const pin={value:id(3),version:id(7),human:true,file_version:id(10)}
+  const row={prompt:{value:'手持风灯慢慢走来',version:id(9),human:true}}
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,
+    manifest:{category:drama?'ai_short_drama':'creative_video',name:'夜渡',files,domain_documents:[{document_type:'project-content',file_id:id(4)}],
+      extensions:{'studio.workbench':{[object]:row,[frame]:{adopted:pin}}}}}
+  const shot={key:'S2',title:'江边',duration_seconds:5,image_file_id:id(3),versions:[],selected_versions:[],result_file_ids:[],reference_file_ids:[]}
+  const content=drama?{ai_short_drama:{episodes:[{key:'E',title:'夜渡',scenes:[{key:'S',title:'渡口',shots:[shot]}]}],globals:[],deliverables:[],usages:[],continuity:[]}}:
+    {creative_video:{shots:[{key:'S2',storyboard_file_id:id(3),take_keys:[],planned_frames:96}],sequences:[],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}}
+  const reader={project,content,thumbnail:async id=>'blob:'+id,media:async id=>'blob:'+id}
+  const calls=[]
+  let allow=true
+  const ui=renderer({capability:async (name,input)=>{
+    assert.equal(name,'project.creation')
+    assert.equal(input.object,object)
+    calls.push(input.action)
+    if(input.action==='catalog')return allow?['image_to_video','reference_to_video','text_to_video'].map(mode=>({
+      label:'模型A',mode,model:mode,path:'sample',referenceCount:1,personalBlockers:[],aspectRatios:['16:9'],qualityProfiles:[],resolutions:[],
+      durations:[4,6,8],seconds:{minimum:4,maximum:8}})):{status:'needs_review'}
+    assert.equal(input.action,'quote')
+    assert.equal(input.prompt,row.prompt.value)
+    assert.equal(input.durationSeconds,drama?6:4)
+    assert.equal(input.model,'image_to_video')
+    return {status:'quoted',projectId:id(1),revisionId:id(2),uncertain:false,lines:['本次免费']}
+  }})
+  const mount=()=>ui.mount('components/ProjectWorkbench.vue',{reader,page:'desk',focus:object,link:()=>'/projects'},'/projects',{routerView:true})
+  const page=await mount()
+  try{
+    await page.imageLoaded('本镜首帧')
+    assert.match(page.html(),/分镜作首帧/)
+    assert.match(page.html(),/分镜仅作参考/)
+    assert.doesNotMatch(page.html(),/文生视频/)
+    if(drama){
+      assert.match(page.html(),/模型不支持计划时长/)
+      await page.fill('generation-duration',6)
+    }
+    await page.click('generate')
+    assert.match(page.html(),/本次免费/)
+    await page.click('cancel-cost')
+    assert.deepEqual(calls,['catalog','quote'])
+    assert.doesNotMatch(page.html(),/确认生成/)
+  }finally{page.unmount()}
+  const stamp=[previewInputsFor(project,row),object,id(11),pin.version,pin.file_version].join('|')
+  row.generation={human:true,value:'',version:id(16),candidate_inputs:{[id(12)]:stamp,[id(13)]:stamp.replace(object,'shot/other')}}
+  row.candidate={human:true,value:id(5),file_version:id(12),version:id(17)}
+  for(const stale of [false,true]){
+    if(stale)row.prompt.version=id(22)
+    allow=!stale
+    const view=await mount()
+    try{
+      if(stale){
+        assert.doesNotMatch(view.html(),/data-testid="generate"|shot-playback/)
+        await view.fill('preview-version',id(5))
+        await view.settle()
+      }
+      assert.ok(view.html().includes('blob:'+id(5)))
+      assert.ok(!view.html().includes('blob:'+id(6)))
+    }finally{view.unmount()}
+  }
+})

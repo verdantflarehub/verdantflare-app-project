@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const sourceWorkKey = "studio.source_work"
@@ -425,6 +427,13 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 				return "", ErrConflict
 			}
 		}
+		if shotFrameKey(source.Category, op.Object) != "" && slices.ContainsFunc(source.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" }) {
+			inputs := independentInputs(source, original, op.Object)
+			if op.Field != "candidate" || strings.TrimSpace(row["prompt"].Value) == "" || inputs == "" || inputs != receipt.Versions {
+				return "", ErrConflict
+			}
+			return inputs, nil
+		}
 		if strings.TrimSpace(row["prompt"].Value) == "" || receipt.Versions == "" ||
 			(previewInputsFor(source, row) != receipt.Versions && generationInputs(source.Category, row) != receipt.Versions) {
 			return "", ErrConflict
@@ -541,7 +550,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	} else if op.TaskID != "" || v.Source != (Source{Kind: "user_import", ProjectID: r.ProjectID}) {
 		return Result{}, ErrForbidden
 	}
-	return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) {
+	return s.commitPreparedTx(ctx, p, r, r, false, func(tx pgx.Tx, m Manifest, req CommitRequest) (preparePlan, error) {
 		if frameUpload {
 			if !imageScope(m.Category, op.Object) {
 				return preparePlan{}, ErrForbidden
@@ -564,12 +573,34 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 			if imageScope(m.Category, op.Object) {
 				provider = "image"
 			}
-			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || (provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" })) || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
+			if provider == "" || !strings.HasPrefix(v.MIME, map[string]string{"music": "audio", "image": "image", "video": "video"}[provider]+"/") || v.Source.ServiceID != provider && v.Source.ServiceID != provider+"-mcp" {
 				return preparePlan{}, ErrForbidden
 			}
 			w, err := readWorkbench(m)
 			if err != nil {
 				return preparePlan{}, err
+			}
+			if provider == "video" && slices.ContainsFunc(m.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" }) {
+				var receipt previewReceipt
+				if op.Field != "candidate" || json.Unmarshal([]byte(w[op.Object]["generation"].Value), &receipt) != nil || !ValidID(receipt.Revision) {
+					return preparePlan{}, ErrForbidden
+				}
+				original, _, err := revision(ctx, tx, p.OrganizationID, r.ProjectID, receipt.Revision)
+				if err != nil {
+					return preparePlan{}, err
+				}
+				version, err := s.independentShot(ctx, tx, p, original, receipt.Revision, op.Object)
+				if err != nil {
+					return preparePlan{}, err
+				}
+				if version == "" || !strings.HasSuffix(inputs, "|"+version) || original.Category != m.Category {
+					return preparePlan{}, ErrForbidden
+				}
+				for key, row := range w {
+					if key != op.Object && row["generation"].CandidateInputs[v.VersionID] != "" {
+						return preparePlan{}, ErrConflict
+					}
+				}
 			}
 			field := w[op.Object]["generation"]
 			if field.CandidateInputs == nil {

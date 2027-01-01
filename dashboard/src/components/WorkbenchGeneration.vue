@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { shotInputs } from '../platform/shot-video'
 import { useHost } from '../platform/host'
 import { commitID } from '../platform/asset-import'
 import type { Json } from '../platform/types'
@@ -41,6 +42,9 @@ const props = defineProps<{
   object: string
   medium: string
   disabled: boolean
+  shotFrame?: WorkField
+  shotSeconds?: number
+  frameReady?: boolean
   selecting?: boolean
   selectionValid?: boolean
   unsaved?: boolean
@@ -57,6 +61,8 @@ const models = ref<Model[]>([]),
   seconds = ref(5)
 const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
+const personal = computed(() => video.value && !!props.shotFrame && /^(shot|board)\//.test(props.object))
+const reviewOnly = ref(false)
 const musicBounds = ref<{ min: number; max: number }>()
 const frame = computed(()=>props.medium==='image' && (props.project.manifest.category==='ai_short_drama'
   ? /^(frame|look)\//.test(props.object)
@@ -72,7 +78,7 @@ const choices = computed(() =>
     (m) =>
       !m.personalBlockers.length &&
       (video.value
-        ? props.fields.reference?.value
+        ? personal.value || props.fields.reference?.value
           ? m.mode !== 'text_to_video' && m.referenceCount === 1
           : m.mode === 'text_to_video'
         : selecting.value ? !!m.inpaint : frame.value
@@ -82,7 +88,8 @@ const choices = computed(() =>
 )
 function modelLabel(m: Model) {
   const mode = selecting.value ? '局部重绘' : frame.value ? (!props.fields.reference?.value?'文字生成':editing(m)?'原图编辑':'参考生成') : video.value && videoModes.get(m.mode)
-  return [mode, m.label, m.path].filter(Boolean).join(' · ')
+  const role = personal.value ? (m.mode==='image_to_video' ? '分镜作首帧' : '分镜仅作参考') : mode
+  return [role, m.label, m.path].filter(Boolean).join(' · ')
 }
 const videoModes = new Map([
   ['text_to_video', '文生视频'],
@@ -105,7 +112,8 @@ onBeforeUnmount(() => {
 })
 const category = computed(() => props.project.manifest.category)
 const prompt = computed(() => generationPrompt(category.value, (k) => props.fields[k]?.value || ''))
-const versions = computed(() => previewInputsFor(props.project, props.fields))
+const versions = computed(() => props.shotFrame ? shotInputs(props.project,props.object,props.fields,props.shotFrame)
+  : previewInputsFor(props.project, props.fields))
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const invalid = computed(() => {
   if (selecting.value) {
@@ -113,6 +121,13 @@ const invalid = computed(() => {
     if (!props.fields.guide?.value) return '请再上传或选择一张图片，点「用作参考图」。'
   }
   const ref = props.fields.reference
+  if (personal.value) {
+    if (ref?.value && (ref.value!==props.shotFrame?.value || ref.file_version!==props.shotFrame?.file_version))
+      return '当前模型只使用已采用分镜。请先在参考资料中选择「不使用参考」。'
+    if (!props.frameReady) return '本镜分镜图显示后即可生成。'
+    if (!props.fields.prompt?.value.trim()) return '请填写本镜拍摄要求。'
+    if (option.value?.durations?.length && !option.value.durations.includes(seconds.value)) return '模型不支持计划时长，请选择秒数。'
+  }
   if (ref?.value) {
     const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
     if (!file || file.content_ref.version_id !== ref.file_version) return '原参考已变化，请重新选择。'
@@ -154,8 +169,8 @@ const invalid = computed(() => {
     return '请检查视频时长。'
   return ''
 })
-// The Studio host accepts direct video submissions only for workbench drafts.
-const direct = computed(() => !video.value || /^(main|draft\/[a-z0-9_-]+)$/.test(props.object))
+// The host reopens a personal shot before exposing its model choices.
+const direct = computed(() => !video.value || personal.value || /^(main|draft\/[a-z0-9_-]+)$/.test(props.object))
 const ready = computed(
   () =>
     direct.value &&
@@ -179,7 +194,7 @@ function finished(r: Receipt) {
     (['completed', 'succeeded'].includes(r.status) && !!r.outputs?.length)
 }
 const outstanding = computed(() => result.value && (!finished(result.value) || !recorded.value))
-const compared = computed(() => frame.value && recorded.value && result.value?.outputs?.length === 1 &&
+const compared = computed(() => (frame.value || personal.value) && recorded.value && result.value?.outputs?.length === 1 &&
   props.fields.candidate?.file_version === result.value.outputs[0].artifactId.slice(5))
 // Follow the current image task while this shot stays open. On interruption
 // or reopening, only a deliberate status lookup can resume the original task.
@@ -187,7 +202,7 @@ const following = ref('')
 let checks = 0
 watch(() => {
   const task = result.value
-  return frame.value && task && following.value === task.intentId && recorded.value &&
+  return (frame.value || personal.value) && task && following.value === task.intentId && recorded.value &&
     !props.disabled && !busy.value && !message.value && !finished(task) &&
     ['accepted','queued','pending','processing','running','collecting'].includes(task.status)
 }, (ready, _, cleanup) => {
@@ -240,16 +255,16 @@ watch(option, (m) => {
   aspect.value = m?.aspectRatios[0] || ''
   resolution.value = m?.resolutions[0] || ''
   quality.value = m?.qualityProfiles[0] || ''
-  seconds.value = m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
+  seconds.value = (personal.value ? props.shotSeconds : undefined) ?? m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
 })
 const modelKey = (m: Model) => JSON.stringify([m.model, m.path, m.mode, m.revision])
 function rememberModel() {
-  if (!frame.value || !option.value) return
+  if ((!frame.value && !personal.value) || !option.value) return
   try { sessionStorage.setItem(key+'.model', modelKey(option.value)) } catch { /* Optional preference. */ }
 }
 watch(choices, available => {
   selected.value = 0
-  if (!frame.value) return
+  if (!frame.value && !personal.value) return
   try {
     const saved = sessionStorage.getItem(key+'.model')
     const index = available.findIndex(m => modelKey(m) === saved)
@@ -271,11 +286,17 @@ function call(args: Record<string, unknown>) {
 }
 async function load() {
   loading.value = true
+  reviewOnly.value = false
   unavailable.value = false
   accessHint.value = ''
   try {
     const raw = await call({ action: 'catalog' })
     if (!active) return
+    if (personal.value && (raw as {status?:string})?.status==='needs_review') {
+      reviewOnly.value=true
+      models.value=[]
+      return
+    }
     if (music.value) {
       const spec = raw as {
         style: number
@@ -368,6 +389,20 @@ function useOutput(artifactId: string, sha256: string) {
     },
   ])
 }
+// Only a single result from an operation started or resumed here is
+// auto-archived. Reopening a page alone must never issue a write.
+let archived = ''
+watch(() => {
+  const r=result.value
+  if (!personal.value || !r || !recorded.value || props.disabled || props.unsaved ||
+      busy.value || compared.value || following.value!==r.intentId || r.outputs?.length!==1) return
+  return r
+}, r => {
+  if (!r || archived===r.intentId) return
+  archived=r.intentId
+  const output=r.outputs![0]
+  useOutput(output.artifactId,output.sha256)
+}, {flush:'post'})
 function draftRequest(action: 'quote'|'submit', intentId: string) {
   const m = option.value
   return music.value
@@ -521,7 +556,7 @@ async function run(submit: boolean, confirmCost = false) {
       (result.value.taskId && result.value.taskId !== raw.taskId)
     )
       throw Error()
-    if (frame.value && submit) following.value = intentId
+    if ((frame.value && submit) || personal.value) following.value = intentId
     result.value = { ...result.value, status: raw.status, ...(raw.taskId ? { taskId: raw.taskId } : {}) }
     localStorage.setItem(key, journal())
     if (['completed', 'succeeded'].includes(raw.status)) {
@@ -576,6 +611,7 @@ async function run(submit: boolean, confirmCost = false) {
   <div class="generate" :class="{appearance:object.startsWith('look/')}">
     <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
     <small v-else-if="loading" role="status">正在读取可用模型…</small>
+    <small v-else-if="reviewOnly" role="status">未核实本人的分镜采用记录，或本镜已进入制作流程。请核对分镜和原任务。</small>
     <div v-else-if="unavailable">
       <small v-if="accessHint" role="status">{{ accessHint }}</small>
       <template v-else>
@@ -607,8 +643,9 @@ async function run(submit: boolean, confirmCost = false) {
       <select v-else-if="option.qualityProfiles.length" v-model="quality" aria-label="画质">
         <option v-for="v in option.qualityProfiles" :key="v">{{ v }}</option>
       </select>
-      <span v-if="option.durations?.length === 1">{{ seconds }} 秒</span>
+      <span v-if="option.durations?.length === 1 && (!personal || seconds===option.durations[0])">{{ seconds }} 秒</span>
       <select data-testid="generation-duration" v-else-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
+        <option v-if="personal && !option.durations.includes(seconds)" :value="seconds" disabled>计划 {{ seconds }} 秒</option>
         <option v-for="n in option.durations" :key="n" :value="n">{{ n }} 秒</option>
       </select>
       <label v-else-if="option.seconds"
@@ -624,7 +661,7 @@ async function run(submit: boolean, confirmCost = false) {
     <small v-else-if="imageCount===2">当前没有支持两张图片的模型，请移除参考或直接替换{{object.startsWith('look/')?'造型图':'分镜'}}。</small>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>
     <small v-if="frame && fields.reference?.value && !selecting && option && !editing(option)">按原图参考生成，画面其他部分也可能变化。</small>
-    <small v-if="invalid && (!music || musicBounds) && (!selecting || (option && selectionValid))" role="status">{{ invalid }}</small>
+    <small v-if="!reviewOnly && !unavailable && invalid && (!music || musicBounds) && (!selecting || (option && selectionValid))" role="status">{{ invalid }}</small>
     <template v-if="cost">
       <p role="status">{{ cost.detail }} · {{ cost.lines.join('，') }}</p>
       <button class="btn" data-testid="cancel-cost" @click="cancelQuote">取消</button>
@@ -639,17 +676,17 @@ async function run(submit: boolean, confirmCost = false) {
       data-testid="generate"
       @click="run(true)"
     >
-      {{ object.startsWith('frame/') ? (exempt ? '生成分镜图' : '生成分镜图 · 查看消耗') : exempt ? (unsaved ? '保存并生成图片' : '生成图片') : (unsaved ? '保存并查看消耗' : '查看消耗') }}
+      {{ personal ? '生成视频 · 查看消耗' : object.startsWith('frame/') ? (exempt ? '生成分镜图' : '生成分镜图 · 查看消耗') : exempt ? (unsaved ? '保存并生成图片' : '生成图片') : (unsaved ? '保存并查看消耗' : '查看消耗') }}
     </button>
     <p v-if="result && !compared">
       {{ result.model }} · {{ statusLabel }}
-      <button v-if="!frame || (outstanding && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || (unsaved && !frame)" data-testid="query-generation" @click="run(false)">
+      <button v-if="(!frame && !personal) || (outstanding && (message || !following || !recorded))" class="btn" :disabled="busy || disabled || (unsaved && !frame)" data-testid="query-generation" @click="run(false)">
         查询原单
       </button>
     </p>
     <p v-if="stale && !frame">当前稿与生成时不同，旧任务只能作为候选查看。</p>
     <small v-if="result && !busy && !disabled && !recorded && finished(result)">待存入项目，请查询原单确认。</small>
-    <small v-if="!frame && recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
+    <small v-if="!frame && !compared && recorded && result?.outputs?.length">查看候选会将原件归档至项目，保留当前选用。</small>
     <select v-if="lookOutputs" aria-label="查看造型候选" data-testid="look-output" :disabled="disabled || busy" @change="pickLook">
       <option value="" disabled selected>查看候选（{{lookOutputs.length}}）</option>
       <option v-for="(o,i) in lookOutputs" :key="o.artifactId" :value="o.artifactId" :disabled="fields.candidate?.file_version===o.artifactId.slice(5)">

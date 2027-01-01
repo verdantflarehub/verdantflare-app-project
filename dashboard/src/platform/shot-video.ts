@@ -1,5 +1,5 @@
 import type {DramaShot,ProjectContent,ProjectFile,ProjectOpen} from './project-content.ts'
-import {mediaKind} from './workbench.ts'
+import {mediaKind,dramaDocumentVersion,previewInputsFor,type Workbench,type WorkField} from './workbench.ts'
 
 // Follow the producer's lineage. A review or re-import never makes an older take newer.
 export function shotVideoChoices(shot:DramaShot,files:Map<string,ProjectFile>,current?:string) {
@@ -64,4 +64,30 @@ export function filmCandidates(content: ProjectContent | null, files: Map<string
 
 export function filmClips(content: ProjectContent | null, files: Map<string, ProjectFile>) {
   return new Map([...filmCandidates(content, files)].map(([key, ids]) => [key, ids[0]]))
+}
+
+// Keep the same stamp as Project. Changing the picture or requirements
+// removes the clip from automatic playback but keeps it in this shot's history.
+export function shotInputs(project:ProjectOpen, object:string, row:Record<string,WorkField>, pin:WorkField) {
+  return [previewInputsFor(project,row),object,dramaDocumentVersion(project),pin.version,pin.file_version].join('|')
+}
+
+export function personalVideos(project:ProjectOpen, object:string, board:Workbench, files:Map<string,ProjectFile>) {
+  const row=board[object]
+  const inputs=row?.generation?.candidate_inputs
+  const pin=board[object.replace(/^[^/]+\//,'frame/')]?.adopted
+  const history:string[]=[], current:string[]=[]
+  if (!inputs || !row.generation.human) return {history,current}
+  const stamp=pin?.human && files.get(pin.value)?.content_ref.version_id===pin.file_version &&
+    shotInputs(project,object,row,pin)
+  for (const file of files.values()) {
+    const source=inputs[file.content_ref.version_id]
+    if (!source || source.split('|').at(-4)!==object || mediaKind(file.path)!=='video') continue
+    history.push(file.file_id)
+    if (stamp===source) {
+      if (row.candidate?.value===file.file_id && row.candidate.file_version===file.content_ref.version_id) current.unshift(file.file_id)
+      else current.push(file.file_id)
+    }
+  }
+  return {history,current}
 }

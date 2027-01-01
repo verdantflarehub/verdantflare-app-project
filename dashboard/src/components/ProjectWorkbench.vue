@@ -49,7 +49,7 @@ import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ShotCardMedia from './ShotCardMedia.vue'
 import {useShotFilms} from '../platform/use-shot-films'
-import {filmCandidates,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
+import {personalVideos,filmCandidates,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -178,7 +178,15 @@ const visibleItems = computed(() => {
   return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
 const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
-const filmVideos = computed(() => filmCandidates(props.reader.content, shotFiles.value))
+const personal = computed(() => new Map(objects.value.filter(o=>o.formal).map(o=>
+  [o.key,personalVideos(project.value,o.key,data.value,shotFiles.value)])))
+const filmVideos = computed(() => {
+  const clips=filmCandidates(props.reader.content,shotFiles.value)
+  for (const [key,{current}] of personal.value) {
+    if (current.length && !clips.has(key)) clips.set(key,current)
+  }
+  return clips
+})
 // A lone playable shot is unambiguous. Never infer completion order from
 // file names, manifest order, or a user's approval date.
 const onlyFilm = computed(() => {
@@ -187,7 +195,7 @@ const onlyFilm = computed(() => {
   let key: string | undefined
   if (drama) {
     for (const ep of drama.episodes) for (const sc of ep.scenes) for (const sh of sc.shots) {
-      if (!shotVideo(sh, shotFiles.value)) continue
+      if (!shotVideo(sh, shotFiles.value) && !personal.value.get(['shot',ep.key,sc.key,sh.key].join('/'))?.current.length) continue
       if (key) return
       key = ['shot',ep.key,sc.key,sh.key].join('/')
     }
@@ -411,7 +419,7 @@ const canSelect = computed(() => previewMatchesKind.value && selectable(preview.
 watch(
   () => [current.value.key, fields.value.candidate?.file_version] as const,
   ([key, version], [before, oldVersion]) => {
-    if (version && key === before && version !== oldVersion && !shotOptions.value)
+    if (version && key === before && version !== oldVersion && !current.value.formal && !shotOptions.value)
       preview.value = fields.value.candidate.value
   },
 )
@@ -432,7 +440,8 @@ const available = computed(() => {
   const ids = new Set(media.value.map(f => f.file_id))
   if (filmShot.value) {
     const clips = new Set(filmVideos.value.get(current.value.key))
-    return [...new Set(current.value.files.filter(id => ids.has(id) && (mediaKind(fileName(id)) === 'image' || clips.has(id))))]
+    return [...new Set([...current.value.files.filter(id => ids.has(id) && (mediaKind(fileName(id)) === 'image' || clips.has(id))),
+      ...(personal.value.get(current.value.key)?.history || [])])]
   }
   return [...new Set([...current.value.files.filter(id => ids.has(id)), ...ids])]
 })
@@ -463,6 +472,11 @@ function shootingFrame(item: WorkObject){
     props.reader.content?.video?.storyboards.find(t=>t.key===item.position?.item)?.image_file_id
 }
 const firstFrame=computed(()=>shootingFrame(current.value))
+const personalFrame=computed(()=>{
+  if (!shooting.value || !writer.value || !firstFrame.value || !current.value.formal) return
+  const pin=data.value[current.value.key.replace(/^[^/]+\//,'frame/')]?.adopted
+  if (pin?.human && pin.value===firstFrame.value && pin.file_version===fileVersion(pin.value)) return pin
+})
 const shotSeconds=computed(()=>{
   const item=current.value
   const planned=props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.planned_frames
@@ -477,7 +491,7 @@ type ShotInfo = {model:string;seconds:number;prompt:string;pending:boolean;statu
 const shotInfo=ref<ShotInfo>()
 const frameReady=ref(false)
 const needsFrame=computed(()=>!checkAttempt.value && shotInfo.value?.status!=='submitted' && !frameReady.value)
-watch([firstFrame,()=>current.value.key,()=>project.value.revision_id,skill,()=>props.page],()=>{frameReady.value=false})
+watch([firstFrame,()=>current.value.key,()=>personalFrame.value?.file_version || project.value.revision_id,skill,()=>props.page],()=>{frameReady.value=false})
 const shootHint=computed(()=>{
   if (shootStatus.value) return shootStatus.value
   if (!project.value.can_write || project.value.revision_id!==project.value.head_revision_id) return '只读'
@@ -487,7 +501,8 @@ const shootHint=computed(()=>{
     case 'archived': return filmVideos.value.has(current.value.key) ? '' : '本镜尚未收到视频。'
     case 'cut': return '已进入剪辑。'
   }
-  if (category.value==='ai_short_drama') return '短剧暂不能在这里直接拍摄。可保存本镜要求。'
+  if (shooting.value && !firstFrame.value && !project.value.manifest.files.some(f=>f.path.startsWith('Production/'))) return '请先在分镜中为本镜采用一张图片。'
+  if (category.value==='ai_short_drama') return '请在分镜中采用本镜图片。已委托的镜头按原流程拍摄。'
   if (category.value==='video') return '旧版项目暂不能直接拍摄。可保存本镜要求。'
   return '本镜暂无可核对的拍摄稿。可保存拍摄要求。'
 })
@@ -568,7 +583,9 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
   const path = (id: string) => valid.has(id) ? fileName(id) : undefined
   const movie = shotVideo(frame,shotFiles.value,take?.file_id)
   if (movie) return movie
-  if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) &&
+  const clips=personal.value.get(item.key)
+  if (clips?.current.length) return clips.current[0]
+  if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && !clips?.history.includes(candidate.value) &&
       mediaKind(fileName(candidate.value))==='video' &&
       !frame.versions?.some(v=>v.purpose==='shot_video' && v.file_refs.some(r=>r.file_id===candidate.value))) return candidate.value
   const selectedFrame = shootingFrame(item)
@@ -610,8 +627,10 @@ function filmSource(item: WorkObject) {
     const ref = shotFiles.value.get(id)?.content_ref
     if (ref) excluded.push(ref.version_id)
   }
+  const clips=personal.value.get(item.key)
+  if (!ids.length && clips) ids.push(...clips.current)
   const candidate = data.value[item.key]?.candidate
-  if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) &&
+  if (candidate?.file_version && !clips?.history.includes(candidate.value) && candidate.file_version === fileVersion(candidate.value) &&
       mediaKind(fileName(candidate.value)) === 'video' && !excluded.includes(candidate.file_version) && !ids.includes(candidate.value))
     ids.push(candidate.value)
   return {key:item.key,ids,run,excluded}
@@ -1882,7 +1901,7 @@ function exportText() {
           <div v-if="firstFrame && !skill" class="shoot-frame">
             <ProjectMedia :key="project.revision_id + current.key + firstFrame" :reader="reader" :file-id="firstFrame" kind="image" label="本镜首帧"
               thumbnail contain @image-size="(width,height)=>frameReady=width>0 && height>0" @denied="emit('denied')"/>
-            <span>首帧</span>
+            <span>{{ personalFrame ? '已采用分镜' : '首帧' }}</span>
           </div>
           <fieldset v-if="!project.production_phase || skill" :disabled="busy || generating || !writer || recovery">
             <template v-if="script && !skill">
@@ -1961,7 +1980,7 @@ function exportText() {
               /></template>
             </div>
             <template v-else>
-              <label v-if="!script && (references.length || read('reference'))"
+              <label v-if="!script && (!personalFrame || read('reference')) && (references.length || read('reference'))"
                 >参考资料<select :value="read('reference')" @change="input('reference', $event)">
                   <option value="">不使用参考</option>
                   <option v-for="f in references" :key="f.file_id" :value="f.file_id">
@@ -1969,7 +1988,7 @@ function exportText() {
                   </option>
                 </select></label
               >
-              <label v-if="!script && writer" class="btn"
+              <label v-if="!script && writer && !personalFrame" class="btn"
                 >{{ dirty ? '保存并添加参考' : '＋ 本机参考' }}<input
                   type="file"
                   hidden
@@ -2102,7 +2121,7 @@ function exportText() {
             </div>
           </div>
           <div v-if="!script && !missingVersion && (writer || project.production_phase)" :hidden="!!skill">
-            <div v-if="formal || project.production_phase" class="shoot-approved">
+            <div v-if="(formal && !personalFrame) || project.production_phase" class="shoot-approved">
               <template v-if="shotInfo">
                 <p>{{ shotInfo.prompt.replace(/^<Picture 1>\s*/, '') }}</p>
                 <p>{{ shotInfo.model }} · {{ shotInfo.seconds }} 秒 · {{ shotInfo.status==='preview'?'待确认':'已审稿' }}</p>
@@ -2121,6 +2140,9 @@ function exportText() {
               :project="project"
               :object="current.key"
               :medium="generationMedium"
+              :shot-frame="personalFrame"
+              :shot-seconds="shotSeconds || undefined"
+              :frame-ready="frameReady"
               :disabled="!!skill || busy || recovery || conflict || unresolved"
               :unsaved="dirty"
               :prepare="saveBeforeAction"

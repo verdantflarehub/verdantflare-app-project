@@ -133,6 +133,11 @@
         "require_write": {
           "type": "boolean",
           "description": "When true, opening the selected revision also requires the current project owner/editor permission; the default remains read access."
+        },
+        "shot_object": {
+          "type": "string",
+          "pattern": "^(shot/[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128})?|board/[A-Za-z0-9_-]{1,128})$",
+          "description": "Check one independently created shot on the writable head."
         }
       }
     }

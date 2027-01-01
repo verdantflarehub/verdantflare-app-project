@@ -109,8 +109,9 @@ type Result struct {
 	Invalidated []string   `json:"invalidated_selections"`
 }
 type OpenResult struct {
-	ProductionPhase string         `json:"production_phase,omitempty"`
-	AccessSources   []AccessSource `json:"access_sources,omitempty"`
+	IndependentShots map[string]string `json:"independent_shots,omitempty"`
+	ProductionPhase  string            `json:"production_phase,omitempty"`
+	AccessSources    []AccessSource    `json:"access_sources,omitempty"`
 	Result
 	HeadRevisionID   string    `json:"head_revision_id"`
 	ParentRevisionID string    `json:"parent_revision_id"`
