@@ -1715,14 +1715,14 @@ import { shotPreviewOptions } from '../src/platform/shot-preview-options.ts'
 import { projectAssets } from '../src/platform/workbench-assets.ts'
 
 test('shot imports require a single human attachment to a complete shot address and exact version',()=>{
-  const op={object:'shot/E1/C/S2',field:'original',action:'attach',value:'vfa1_'+id(5),sha256:'b'.repeat(64)}
+  const op={object:'shot/E1/C/S2',field:'imported_take',action:'attach',value:'vfa1_'+id(5),sha256:'b'.repeat(64)}
   for (const object of [op.object,'shot/S2','board/S2']) assert.deepEqual(orderWorkbench([{...op,object}]),[{...op,object}])
-  for (const change of [{object:'main'},{object:'shot/C/S2'},{object:'board/E1/C/S2'},{task_id:'foreign'},{action:'edit',sha256:undefined}])
+  for (const change of [{field:'original'},{object:'main'},{object:'shot/C/S2'},{object:'board/E1/C/S2'},{task_id:'foreign'},{action:'edit',sha256:undefined}])
     assert.throws(()=>orderWorkbench([{...op,...change}]))
   assert.throws(()=>orderWorkbench([op,{...op,object:'shot/E2/C/S2'}]))
-  const files=[5,6,7].map(n=>({path:'workbench/original/'+id(n)+'.mp4',role:'video',file_id:id(10+n),content_ref:{version_id:id(n)}}))
+  const files=[5,6,7].map(n=>({path:'workbench/imported_take/'+id(n)+'.mp4',role:'video',file_id:id(10+n),content_ref:{version_id:id(n)}}))
   const original={value:id(15),version:id(8),human:true,file_version:id(5),original_history:{[id(16)]:id(6),[id(17)]:id(9)}}
-  const board={[op.object]:{original}}
+  const board={[op.object]:{imported_take:original}}
   const project={manifest:{category:'ai_short_drama',files,extensions:{'studio.workbench':board}}}
   verifyWorkbench(project,[op],id(8))
   assert.throws(()=>verifyWorkbench(project,[{...op,value:'vfa1_'+id(6)}],id(8)))
@@ -1751,7 +1751,7 @@ for(const drama of [false,true]) test((drama?'短剧':'MV')+' · 原片留在本
   const original={value:id(5),version:id(7),human:true,file_version:id(12),original_history:{[id(6)]:id(13)}}
   const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,
     manifest:{category:drama?'ai_short_drama':'creative_video',name:'夜渡',files,domain_documents:[{document_type:'project-content',file_id:id(4)}],
-      extensions:{'studio.workbench':{[focus]:{original}}}}}
+      extensions:{'studio.workbench':{[focus]:{imported_take:original}}}}}
   const shot={key:'S2',title:'江边',duration_seconds:5,image_file_id:id(3),versions:[],selected_versions:[],result_file_ids:[],reference_file_ids:[]}
   const content=drama?{ai_short_drama:{episodes:[{key:'E',title:'夜渡',scenes:[{key:'S',title:'渡口',shots:[shot]}]}],globals:[],deliverables:[],usages:[],continuity:[]}}:
     {creative_video:{shots:[{key:'S2',storyboard_file_id:id(3),take_keys:[],planned_frames:96}],sequences:[],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}}

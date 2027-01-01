@@ -584,7 +584,7 @@ func TestShotOriginalIsPinnedAndDoesNotChangeInputs(t *testing.T) {
 			row := map[string]workField{"reference": {Human: true, Version: newID(), workValue: workValue{Value: m.EntryDocumentID, FileVersion: m.Files[0].Content.VersionID}}}
 			raw, _ := json.Marshal(workbench{object: row})
 			m.Extensions = map[string]json.RawMessage{workbenchKey: raw}
-			change := WorkbenchChange{Object: object, Field: "original", Action: "edit", Value: &first.ID}
+			change := WorkbenchChange{Object: object, Field: "imported_take", Action: "edit", Value: &first.ID}
 			apply := func(human, verified bool, want error) string {
 				t.Helper()
 				id := newID()
@@ -602,6 +602,9 @@ func TestShotOriginalIsPinnedAndDoesNotChangeInputs(t *testing.T) {
 				change.Action = action
 				apply(false, false, ErrForbidden)
 			}
+			change.Field = "original"
+			apply(true, true, ErrForbidden)
+			change.Field = "imported_take"
 			change.Object = "main"
 			apply(true, true, ErrForbidden)
 			change.Object = object
@@ -613,7 +616,7 @@ func TestShotOriginalIsPinnedAndDoesNotChangeInputs(t *testing.T) {
 			verify := func(current, old File) {
 				t.Helper()
 				board, err := readWorkbench(m)
-				clip := board[object]["original"]
+				clip := board[object]["imported_take"]
 				if err != nil || len(board) != 1 || len(board[object]) != 2 || !clip.Human || clip.Value != current.ID ||
 					clip.FileVersion != current.Content.VersionID || len(clip.OriginalHistory) != 1 ||
 					clip.OriginalHistory[old.ID] != old.Content.VersionID || previewInputsFor(m, board[object]) != previewInputsFor(m, row) {

@@ -1110,7 +1110,7 @@ async function save(ops: WorkbenchChange[] = edits(), mode: 'save' | 'query' | '
       await editor.clearTerminal()
       // A query after a lost reply must also release the matching upload slot.
       const op = original.changes.workbench?.[0]
-      if (op?.field === 'original' && op.action === 'attach') {
+      if (op?.field === 'imported_take' && op.action === 'attach') {
         const uploader = deliveryUploader(appSDK, localStorage, original.project_id, fetch, 'original/' + op.object)
         const saved = uploader.pending()
         if (saved && saved.artifact_id === op.value && saved.sha256 === op.sha256) uploader.clear(saved)
@@ -1313,7 +1313,7 @@ async function upload(event: Event, song = false, original = false) {
       return
     }
     const object = shot || (original ? slot + '/' + fileRef.sha256 : slot)
-    const field = shot ? 'original' : 'reference'
+    const field = shot ? 'imported_take' : 'reference'
     if (
       await save([
         {

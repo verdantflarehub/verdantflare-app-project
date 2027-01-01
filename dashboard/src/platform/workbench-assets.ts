@@ -326,7 +326,7 @@ export function projectAssets(
   const originals = originalFiles(board)
   for (const row of files.values()) {
     const path = row.file!.path
-    if (!/^workbench\/(reference|candidate|selected|original)\/[0-9a-f-]{36}\.\w+$/i.test(path)) continue
+    if (!/^workbench\/(reference|candidate|selected|imported_take)\/[0-9a-f-]{36}\.\w+$/i.test(path)) continue
     const primary = row.uses.find((u) => u.label.endsWith(' · 当前选用')) || row.uses[0]
     const format = path.slice(path.lastIndexOf('.') + 1).toUpperCase()
     row.generatedPath = true

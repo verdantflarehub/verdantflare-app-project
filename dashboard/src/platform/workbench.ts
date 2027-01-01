@@ -65,7 +65,7 @@ export function originalFiles(board: Workbench) {
 }
 // Current and earlier local imports are pinned independently of references and generated outputs.
 export function shotOriginals(row?: Record<string, WorkField>): [string,string][] {
-  const field=row?.original
+  const field=row?.imported_take
   if (!field?.human || !field.file_version || !field.value) return []
   return [[field.value,field.file_version], ...Object.entries(field.original_history ?? {})]
 }
@@ -121,13 +121,14 @@ export function orderWorkbench(changes: WorkbenchChange[]): WorkbenchChange[] {
   return changes.map((c) => {
     const { object, field, action, base, value, suggestion, sha256, task_id } = c
     const frameUpload = field === 'upload' && (filmFrameKey.test(object) || /^look((\/[a-zA-Z0-9_-]{1,128}){2}){1,2}$/.test(object) || /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object))
-    const original = field === 'original' && /^(?:shot\/[a-zA-Z0-9_-]{1,96}|board\/[a-zA-Z0-9_-]{1,128}|shot(?:\/[a-zA-Z0-9_-]{1,64}){3})$/.test(object)
+    const original = field === 'imported_take' && /^(?:shot\/[a-zA-Z0-9_-]{1,96}|board\/[a-zA-Z0-9_-]{1,128}|shot(?:\/[a-zA-Z0-9_-]{1,64}){3})$/.test(object)
     const key = object + ':' + field
     if (
       keys.has(key) ||
       !objectKey.test(object) ||
       !fieldKey.test(field) ||
-      (field === 'original' && (action !== 'attach' || !original || changes.length !== 1)) ||
+      field === 'original' ||
+      (field === 'imported_take' && (action !== 'attach' || !original || changes.length !== 1)) ||
       !['attach', 'draft', 'edit', 'keep', 'adopt'].includes(action) ||
       (base !== undefined && !uuid.test(base)) ||
       Object.keys(c).some(

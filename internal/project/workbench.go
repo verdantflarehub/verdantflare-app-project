@@ -165,8 +165,8 @@ func checkWorkbenchFiles(previous, next Manifest, pending map[string]bool) error
 	}
 	for object, row := range data {
 		keys := []string{"reference", "selected", "candidate"}
-		if original := row["original"]; original.FileVersion != "" {
-			keys = append(keys, "original")
+		if original := row["imported_take"]; original.FileVersion != "" {
+			keys = append(keys, "imported_take")
 			for id, version := range original.OriginalHistory {
 				if version == "" || files[id] != version {
 					return ErrConflict
@@ -230,7 +230,7 @@ func (f *workField) apply(m Manifest, c WorkbenchChange, id string, human bool) 
 			return ErrInvalid
 		}
 		field := c.Field
-		if field == "original" || dramaImage(c.Object) && (field == "upload" || field == "guide") {
+		if field == "imported_take" || dramaImage(c.Object) && (field == "upload" || field == "guide") {
 			field = "reference"
 		}
 		v, err := pinnedValue(m, field, *c.Value)
@@ -520,7 +520,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 	}
 	op := ops[0]
 	frameUpload := dramaImage(op.Object) && op.Field == "upload"
-	original := op.Field == "original"
+	original := op.Field == "imported_take"
 	if op.Value == nil || !ValidID(r.ProjectID) || !ValidID(r.ExpectedRevisionID) || !ValidID(r.CommitID) || !strings.HasPrefix(*op.Value, "vfa1_") || !ValidID(strings.TrimPrefix(*op.Value, "vfa1_")) ||
 		len(op.SHA256) != 64 || strings.Trim(op.SHA256, "0123456789abcdef") != "" || op.Field != "reference" && op.Field != "selected" && op.Field != "candidate" && !frameUpload && !original {
 		return Result{}, ErrInvalid
@@ -743,7 +743,11 @@ func prepareWorkbenchWrite(human, original bool) func(Manifest, CommitRequest) (
 			if (op.Field == "generation" || op.Field == "candidate") && (!human || op.Action != "edit") {
 				return preparePlan{}, ErrForbidden
 			}
-			if op.Field == "original" && (!original || !human || op.Action != "edit" || len(*c.Workbench) != 1 ||
+			// Studio reserves "original" for media transport, including nested replies.
+			if op.Field == "original" {
+				return preparePlan{}, ErrForbidden
+			}
+			if op.Field == "imported_take" && (!original || !human || op.Action != "edit" || len(*c.Workbench) != 1 ||
 				shotFrameKey(m.Category, op.Object) == "" || op.Value == nil || !ValidID(*op.Value)) {
 				return preparePlan{}, ErrForbidden
 			}
@@ -751,7 +755,7 @@ func prepareWorkbenchWrite(human, original bool) func(Manifest, CommitRequest) (
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
 			}
-			if op.Field == "original" {
+			if op.Field == "imported_take" {
 				prior := w[op.Object][op.Field]
 				if prior.FileVersion != "" && prior.workValue != field.workValue {
 					if field.OriginalHistory == nil {
