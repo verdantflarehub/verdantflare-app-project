@@ -138,10 +138,45 @@ for (const [kind,script,boards,desk] of [
     requests[1].finish()
     await settled()
     await confirm(boards)
-    assert.equal(current(),desk)
+    assert.equal(current(),script)
     assert.equal(requests[2].path,desk)
     requests[2].finish()
     await confirm(desk)
     assert.equal(current(),desk)
   })
 }
+
+for (const [kind,overview,desk] of [
+  ['drama',production+'panorama',production+'desk'],
+  ['creative',film+'overview',film+'desk'],
+  ['legacy',film.replace('creative_video','video')+'overview',film.replace('creative_video','video')+'desk'],
+]) {
+  test(kind+' shooting opens only when reload will return to shooting',async t=>{
+    const {router,current,requests,confirm,stop,reload}=await mount(overview)
+    t.after(stop)
+    await router.push(desk)
+    assert.equal(requests[0].path,desk)
+    assert.equal(current(),overview)
+    requests[0].reject()
+    await settled()
+    assert.equal(current(),overview)
+    await router.push(desk)
+    requests[1].finish()
+    await settled()
+    assert.equal(current(),reload())
+    await confirm(desk)
+    assert.equal(current(),desk)
+    assert.equal(current(),reload())
+    assert.equal(requests.length,2)
+  })
+}
+test('a shot change within the creative desk remains immediate',async t=>{
+  const desk=film+'desk&target=shot/SH002'
+  const {router,current,requests,stop}=await mount(desk)
+  t.after(stop)
+  const target=desk.replace('SH002','SH003')
+  await router.replace(target)
+  assert.equal(current(),target)
+  assert.equal(requests.length,1)
+  requests[0].finish()
+})
