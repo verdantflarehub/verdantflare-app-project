@@ -51,7 +51,7 @@ import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ShotCardMedia from './ShotCardMedia.vue'
 import {useShotFilms} from '../platform/use-shot-films'
-import {originalLabel,personalVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
+import {projectAspect,originalLabel,personalVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -2316,6 +2316,7 @@ function exportText() {
               :object="current.key"
               :medium="generationMedium"
               :shot-frame="personalFrame"
+              :project-aspect="personalFrame ? projectAspect(reader.content) : undefined"
               :shot-seconds="shotSeconds || undefined"
               :frame-ready="frameReady"
               :disabled="!!skill || busy || recovery || conflict || unresolved"

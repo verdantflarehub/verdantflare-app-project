@@ -44,6 +44,7 @@ const props = defineProps<{
   disabled: boolean
   shotFrame?: WorkField
   shotSeconds?: number
+  projectAspect?: string
   frameReady?: boolean
   selecting?: boolean
   selectionValid?: boolean
@@ -55,10 +56,9 @@ const emit = defineEmits<{ record: [ops: WorkbenchChange[]]; pending: [busy: boo
 const { appSDK } = useHost()
 const models = ref<Model[]>([]),
   selected = ref(0),
-  aspect = ref(''),
   resolution = ref(''),
   quality = ref(''),
-  seconds = ref(5)
+  defaultSeconds = ref(5)
 const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
 const personal = computed(() => video.value && !!props.shotFrame && /^(shot|board)\//.test(props.object))
@@ -115,18 +115,62 @@ const prompt = computed(() => generationPrompt(category.value, (k) => props.fiel
 const versions = computed(() => props.shotFrame ? shotInputs(props.project,props.object,props.fields,props.shotFrame)
   : previewInputsFor(props.project, props.fields))
 const musicLimits = ref<{ style: number; lyrics: number }>()
+const key =
+  'project.generation:' +
+  JSON.stringify([
+    appSDK.context.get().stationId,
+    appSDK.context.get().installationId,
+    appSDK.context.get().organizationId,
+    appSDK.context.get().userId,
+    props.project.project_id,
+    props.object,
+  ])
+// Store only explicit choices, never a model default or an order. Each
+// stage has its own object key. A change of plan retires its old preference.
+const shotSettings = personal.value || (frame.value && props.object.startsWith('frame/'))
+const formatKey = key+'.format'
+const chosenAspect = ref<string>()
+const chosenSeconds = ref<number>()
+if(shotSettings){
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(formatKey) || 'null')
+    if(saved && saved.projectAspect===props.projectAspect && typeof saved.aspect==='string' && saved.aspect)
+      chosenAspect.value=saved.aspect
+    if(personal.value && saved?.planned===props.shotSeconds && Number.isInteger(saved?.seconds) && saved.seconds>0)
+      chosenSeconds.value=saved.seconds
+  }catch{ /* Preferences are optional. */ }
+  watch(()=>props.projectAspect,()=>{chosenAspect.value=undefined})
+  watch(()=>props.shotSeconds,()=>{chosenSeconds.value=undefined})
+  watch([chosenAspect,chosenSeconds],([aspect,seconds])=>{
+    try{
+      sessionStorage.setItem(formatKey,JSON.stringify({projectAspect:props.projectAspect,planned:props.shotSeconds,aspect,seconds}))
+    }catch{ /* Keep this edit in memory. */ }
+  },{flush:'sync'})
+}
+const aspect = computed({
+  get:()=>chosenAspect.value ?? props.projectAspect ?? option.value?.aspectRatios[0] ?? '',
+  set:(value:string)=>{chosenAspect.value=value}
+})
+const seconds = computed({
+  get:()=>chosenSeconds.value ?? (personal.value ? props.shotSeconds : undefined) ?? defaultSeconds.value,
+  set:(value:number)=>{chosenSeconds.value=value}
+})
+const inheritAspect = computed(()=>selecting.value || (option.value && editing(option.value) && option.value.edit?.inheritAspect))
+const incompatibleAspect = computed(()=>!!option.value && !inheritAspect.value && !!aspect.value &&
+  !option.value.aspectRatios.includes(aspect.value))
 const invalid = computed(() => {
   if (selecting.value) {
     if (!props.selectionValid || !props.fields.region?.value) return '请在原图上圈选修改范围。'
     if (!props.fields.guide?.value) return '请再上传或选择一张图片，点「用作参考图」。'
   }
+  if(incompatibleAspect.value)return '当前模型不支持 '+aspect.value+' 画幅，请调整画幅或更换模型。'
   const ref = props.fields.reference
   if (personal.value) {
     if (ref?.value && (ref.value!==props.shotFrame?.value || ref.file_version!==props.shotFrame?.file_version))
       return '当前模型只使用已采用分镜。请先在参考资料中选择「不使用参考」。'
     if (!props.frameReady) return '本镜分镜图显示后即可生成。'
     if (!props.fields.prompt?.value.trim()) return '请填写本镜拍摄要求。'
-    if (option.value?.durations?.length && !option.value.durations.includes(seconds.value)) return '模型不支持计划时长，请选择秒数。'
+    if (option.value?.durations?.length && !option.value.durations.includes(seconds.value)) return chosenSeconds.value===undefined ? '模型不支持计划时长，请选择秒数。' : '模型不支持所选时长，请选择秒数。'
   }
   if (ref?.value) {
     const file = props.project.manifest.files.find((f) => f.file_id === ref.value)
@@ -225,16 +269,6 @@ watch(() => {
   }, checks < 3 ? 4000 : 10000)
   cleanup(() => clearTimeout(timer))
 })
-const key =
-  'project.generation:' +
-  JSON.stringify([
-    appSDK.context.get().stationId,
-    appSDK.context.get().installationId,
-    appSDK.context.get().organizationId,
-    appSDK.context.get().userId,
-    props.project.project_id,
-    props.object,
-  ])
 const statusLabel = computed(() => {
   const receipt = result.value
   if (!receipt) return ''
@@ -262,10 +296,11 @@ const statusNames: Record<string, string> = {
   cancelled: '已取消',
 }
 watch(option, (m) => {
-  aspect.value = m?.aspectRatios[0] || ''
+  if(!shotSettings)chosenAspect.value=undefined
+  if(!personal.value)chosenSeconds.value=undefined
   resolution.value = m?.resolutions[0] || ''
   quality.value = m?.qualityProfiles[0] || ''
-  seconds.value = (personal.value ? props.shotSeconds : undefined) ?? m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
+  defaultSeconds.value = m?.durations?.[0] ?? m?.seconds?.minimum ?? 5
 })
 const modelKey = (m: Model) => JSON.stringify([m.model, m.path, m.mode, m.revision])
 function rememberModel() {
@@ -432,7 +467,7 @@ function draftRequest(action: 'quote'|'submit', intentId: string) {
             path: m.path,
             revision: m.revision,
             ...(selecting.value ? {inpaint:true} : editing(m) ? {edit:true} : {}),
-            ...(selecting.value || (editing(m) && m.edit?.inheritAspect) ? {} : {aspectRatio: aspect.value}),
+            ...(inheritAspect.value ? {} : {aspectRatio: aspect.value}),
             ...(resolution.value && m.path !== 'midjourney' ? { resolution: resolution.value } : {}),
             ...(video.value
               ? {
@@ -473,7 +508,7 @@ async function run(submit: boolean, confirmCost = false) {
   if (submit) {
     const detail = music.value
       ? 'Music3 · ' + seconds.value + ' 秒'
-      : selecting.value ? modelLabel(m) : [video.value ? modelLabel(m) : m.label, aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
+      : selecting.value ? modelLabel(m) : [video.value ? modelLabel(m) : m.label, inheritAspect.value ? '沿用原画幅' : aspect.value, resolution.value, quality.value, video.value ? seconds.value + ' 秒' : '']
           .filter(Boolean)
           .join(' · ')
     const directImage = exempt.value
@@ -640,9 +675,10 @@ async function run(submit: boolean, confirmCost = false) {
       <select v-else data-testid="generation-model" aria-label="生成模型" v-model="selected" @change="rememberModel">
         <option v-for="(m, i) in choices" :key="i" :value="i">{{ modelLabel(m) }}</option>
       </select>
-      <span v-if="selecting || (editing(option) && option.edit?.inheritAspect)">沿用原画幅</span>
-      <span v-else-if="option.aspectRatios.length === 1">{{ aspect }}</span>
-      <select v-else-if="option.aspectRatios.length > 1" data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
+      <span v-if="inheritAspect">沿用原画幅</span>
+      <span v-else-if="option.aspectRatios.length === 1 && !incompatibleAspect">{{ aspect }}</span>
+      <select v-else-if="option.aspectRatios.length" data-testid="generation-aspect" v-model="aspect" aria-label="画幅">
+        <option v-if="incompatibleAspect" :value="aspect" disabled>{{ aspect }}（不支持）</option>
         <option v-for="v in option.aspectRatios" :key="v">{{ v }}</option>
       </select>
       <span v-if="option.resolutions.length === 1">{{ resolution }}</span>
@@ -655,7 +691,7 @@ async function run(submit: boolean, confirmCost = false) {
       </select>
       <span v-if="option.durations?.length === 1 && (!personal || seconds===option.durations[0])">{{ seconds }} 秒</span>
       <select data-testid="generation-duration" v-else-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
-        <option v-if="personal && !option.durations.includes(seconds)" :value="seconds" disabled>计划 {{ seconds }} 秒</option>
+        <option v-if="personal && !option.durations.includes(seconds)" :value="seconds" disabled>{{ chosenSeconds===undefined?'计划':'已选' }} {{ seconds }} 秒</option>
         <option v-for="n in option.durations" :key="n" :value="n">{{ n }} 秒</option>
       </select>
       <label v-else-if="option.seconds"

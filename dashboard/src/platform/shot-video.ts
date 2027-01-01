@@ -1,6 +1,27 @@
 import type {DramaShot,ProjectContent,ProjectFile,ProjectOpen} from './project-content.ts'
 import {mediaKind,shotOriginals,dramaDocumentVersion,previewInputsFor,type Workbench,type WorkField} from './workbench.ts'
 
+// Creative deliveries can include both landscape and portrait versions.
+// Only one unambiguous ratio can seed a new storyboard or shot.
+export function projectAspect(content?:ProjectContent|null) {
+  const explicit=content?.ai_short_drama?.aspect ?? content?.video?.aspect
+  if(explicit){
+    const match=/^(\d{1,5}(?:\.\d{1,4})?)\s*[:：∶]\s*(\d{1,5}(?:\.\d{1,4})?)$/.exec(explicit.trim())
+    if(match && Number(match[1])>0 && Number(match[2])>0)return Number(match[1])+':'+Number(match[2])
+    return
+  }
+  let ratio:string|undefined
+  for(const {width,height} of content?.creative_video?.delivery_variants ?? []){
+    if(!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<=0 || height<=0)return
+    let a=width,b=height
+    while(b)[a,b]=[b,a%b]
+    const next=width/a+':'+height/a
+    if(ratio && ratio!==next)return
+    ratio=next
+  }
+  return ratio
+}
+
 // Follow the producer's lineage. A review or re-import never makes an older take newer.
 export function shotVideoChoices(shot:DramaShot,files:Map<string,ProjectFile>,current?:string) {
   const versions=(shot.versions||[]).filter(v=>v.purpose==='shot_video')

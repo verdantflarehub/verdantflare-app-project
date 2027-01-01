@@ -1728,7 +1728,7 @@ test('reload validates the exact shot in the newly read document, including epis
   assert.equal(hasShot(null,'shot/SH002'), false)
 })
 
-import { personalVideos, filmPreviews } from '../src/platform/shot-video.ts'
+import { personalVideos, filmPreviews, projectAspect } from '../src/platform/shot-video.ts'
 import { shotPreviewOptions } from '../src/platform/shot-preview-options.ts'
 import { projectAssets } from '../src/platform/workbench-assets.ts'
 
@@ -2012,3 +2012,87 @@ for (const state of ['ready','missing','unrelated','oversize','duplicate','late'
     assert.deepEqual(shot.result_file_ids,[])
   })
 }
+
+test('project aspect and edited seconds survive model changes, unsupported choices and reopening the same shot', async t=>{
+  const old=globalThis.sessionStorage, data=new Map()
+  globalThis.sessionStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)}
+  t.after(()=>{globalThis.sessionStorage=old})
+  const project={project_id:id(1),revision_id:id(2),manifest:{category:'ai_short_drama',files:[],domain_documents:[]}}
+  const fields={prompt:{value:'走向江边',version:id(3),human:true}}
+  const model={mode:'image_to_video',path:'sample',referenceCount:1,personalBlockers:[],aspectRatios:['16:9','9:16','1:1'],
+    durations:[4,6,8],seconds:{minimum:4,maximum:8},qualityProfiles:[],resolutions:[]}
+  const requests=[]
+  const ui=renderer({capability:async(_,req)=>{
+    if(req.action==='catalog')return [{...model,model:'A',label:'A'},{...model,model:'B',label:'B',aspectRatios:['16:9']},
+      {...model,model:'C',label:'C',durations:[4],aspectRatios:['9:16','16:9','1:1']}]
+    requests.push([req.action,req.object,req.aspectRatio,req.durationSeconds])
+    return {status:'quoted',projectId:id(1),revisionId:id(2),uncertain:false,lines:['测试消耗']}
+  }})
+  const mount=(object='shot/E/S/S2',projectAspect='9:16',shotSeconds=4)=>ui.mount('components/WorkbenchGeneration.vue',{
+    project,object,projectAspect,shotSeconds,medium:'video',fields,shotFrame:{version:id(6),file_version:id(7)},frameReady:true,disabled:false
+  })
+  const view=await mount()
+  t.after(view.unmount)
+  await view.click('generate')
+  assert.deepEqual(requests.at(-1),['quote','shot/E/S/S2','9:16',4])
+  await view.fill('generation-aspect','1:1')
+  assert.doesNotMatch(view.html(),/确认生成/)
+  await view.fill('generation-duration',6)
+  await view.fill('generation-model',1)
+  assert.match(view.html(),/不支持.*1:1/)
+  await view.click('generate')
+  assert.equal(requests.length,1)
+  assert.match(view.html(),/data-testid="generation-aspect"/)
+  await view.fill('generation-model',2)
+  assert.match(view.html(),/不支持.*时长/)
+  await view.fill('generation-model',0)
+  await view.click('generate')
+  assert.deepEqual(requests.at(-1),['quote','shot/E/S/S2','1:1',6])
+  for(const [object,ratio,duration,want,seconds] of [
+    ['shot/E/S/S2','9:16',4,'1:1',6],['shot/E2/S/S2','9:16',4,'9:16',4],
+    ['shot/E/S/S2','16:9',8,'16:9',8]
+  ]){
+    const opened=await mount(object,ratio,duration)
+    try{
+      await opened.click('generate')
+      assert.deepEqual(requests.at(-1),['quote',object,want,seconds])
+    }finally{opened.unmount()}
+  }
+  assert.equal(requests.length,5)
+})
+
+test('storyboard generation uses the project aspect except for editing at original dimensions',async t=>{
+  const project={project_id:id(1),revision_id:id(2),manifest:{category:'creative_video',files:[
+    {file_id:id(3),path:'original.png',content_ref:{version_id:id(4)}}]}}
+  const fields={prompt:{value:'雨中的渡口',version:id(5),human:true}}
+  const quoted=[]
+  const ui=renderer({capability:async(_,req)=>{
+    if(req.action==='catalog')return [{mode:'generate',path:'sample',model:'A',label:'A',personalBlockers:[],
+      aspectRatios:['16:9','9:16'],edit:{max:1,inheritAspect:true},qualityProfiles:[],resolutions:[]}]
+    quoted.push(req)
+    return {status:'quoted',projectId:id(1),revisionId:id(2),uncertain:false,lines:['费用']}
+  }})
+  for(const edit of [false,true]){
+    if(edit)fields.reference={value:id(3),file_version:id(4)}
+    const page=await ui.mount('components/WorkbenchGeneration.vue',{project,object:'frame/S2',medium:'image',
+      fields,projectAspect:'9:16',disabled:false})
+    try{
+      await page.click('generate')
+      assert.equal(quoted.at(-1).aspectRatio,edit?undefined:'9:16')
+      assert.equal(quoted.at(-1).edit,edit?true:undefined)
+    }finally{page.unmount()}
+  }
+})
+
+test('video aspect reads explicit project proportions or consistent creative delivery sizes only',()=>{
+  const variants=(...sizes)=>projectAspect({creative_video:{delivery_variants:sizes.map(([width,height])=>({width,height}))}})
+  assert.equal(projectAspect({ai_short_drama:{aspect:' 9 ∶ 16 '}}),'9:16')
+  assert.equal(projectAspect({video:{aspect:'2.39：1'}}),'2.39:1')
+  assert.equal(projectAspect({video:{aspect:'横版或竖版'}}),undefined)
+  assert.equal(projectAspect({ai_short_drama:{aspect:'0:9'}}),undefined)
+  assert.equal(variants([1080,1920],[720,1280]),'9:16')
+  assert.equal(variants([1080,1080]),'1:1')
+  assert.equal(variants([720,1280],[1280,720]),undefined)
+  assert.equal(variants([1080,1920],[0,0]),undefined)
+  assert.equal(variants(),undefined)
+})

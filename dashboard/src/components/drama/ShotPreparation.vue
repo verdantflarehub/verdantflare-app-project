@@ -5,6 +5,7 @@ import {ProjectReader, readerError} from '../../platform/project-reader'
 import {type EditChanges,createProjectEditor,verifyEditReadback} from '../../platform/project-edit'
 import {deliveryUploader, type SavedUpload} from '../../platform/delivery-import'
 import {rangeChanges,shotRange} from '../../platform/shot-range'
+import {projectAspect} from '../../platform/shot-video'
 import {frameIdentity,shotFrames} from '../../platform/shot-work'
 import type {LookTarget,LookEdit} from '../../platform/shot-looks'
 import {dramaDocumentVersion,previewSelectable,workbench,mediaKind,type WorkbenchChange} from '../../platform/workbench'
@@ -397,6 +398,7 @@ onBeforeUnmount(()=>{emit('locked',false);alive=false;uploader?.dispose();editor
         <button type="button" class="btn" data-testid="remove-guide" :disabled="busy || uploading || generating || pending" @click="setGuide('')">移除参考</button>
       </div>
       <WorkbenchGeneration :project="project" :object="key" medium="image" :fields="preview"
+        :project-aspect="single ? projectAspect(reader.content) : undefined"
         :selecting="selecting" :selection-valid="validRegion && !!canSelect" @inpaint="inpaint=$event"
         :disabled="busy || uploading || pending || (!!props.look && !props.look.default && !props.look.shots.length)" :unsaved="changed" :prepare="prepare" @record="record" @pending="generating=$event"/>
     </div>
