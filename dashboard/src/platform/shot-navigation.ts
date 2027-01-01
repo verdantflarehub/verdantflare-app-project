@@ -24,8 +24,23 @@ export function shotNavigation(episodes: DramaEpisode[], board: Workbench, focus
     shots.find(item => item.first) || shots[0]
   const index = shots.indexOf(active)
   const offset = Math.max(0, index - 2)
+  function findShots(text: string) {
+    const query = text.normalize('NFKC').trim().toLowerCase()
+    const number = query.match(/^(?:sh?[-_ ]?|第)?\s*0*(\d+)\s*镜?$/)?.[1]
+    return episodes.flatMap((e, ei) => e.scenes.flatMap((s, si) => {
+      if (!query && (e !== episode || s !== scene)) return []
+      return s.shots.flatMap((t, i) => {
+        const code = t.key.normalize('NFKC').toLowerCase()
+        if (query && (number
+          ? (code.match(/^(?:sh?[-_ ]?)?0*(\d+)$/)?.[1] ?? String(i+1)) !== number
+          : !code.includes(query) && !t.title.normalize('NFKC').toLowerCase().includes(query))) return []
+        const key = shotKey(e,s,t.key)
+        return [{key, shot:t, first:board[key]?.first?.value === '1', episode:e, scene:s, ei, si}]
+      })
+    }))
+  }
   return {
-    episodes, episode, scene, shots, active, index,
+    episodes, episode, scene, shots, active, index, findShots,
     sample: shots.slice(offset, offset + 3),
     enterEpisode: (key: string) => {
       const target = episodes.find(e => e.key === key)

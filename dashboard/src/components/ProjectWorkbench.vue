@@ -189,35 +189,44 @@ const filmVideos = computed(() => {
   }
   return clips
 })
-// A verified run is only an initial location. Never infer completion order
-// from file names, manifest order, or a user's approval date.
+// Inspect the open revision only. A task ID by itself is not evidence of a movie.
+const dramaFilms = computed(() => {
+  const clips = new Set<string>()
+  const hint = project.value.latest_video_run_id
+  const matches: string[] = []
+  for (const ep of props.reader.content?.ai_short_drama?.episodes || []) {
+    for (const sc of ep.scenes) for (const sh of sc.shots) {
+      const key = ['shot',ep.key,sc.key,sh.key].join('/')
+      const personalClips = personal.value.get(key)
+      if (hint && sh.run_ref?.run_id === hint && linkedVideo(project.value,sh) === hint) matches.push(key)
+      if (shotVideo(sh,shotFiles.value) || personalClips?.current.length || personalClips?.originals.length)
+        clips.add(key)
+    }
+  }
+  return { clips, recent: matches.length === 1 ? matches[0] : undefined }
+})
+const played = ref(new Set<string>())
+watch(project, () => played.value.clear(), {flush:'sync'})
+const markedShots = computed(() => {
+  const {clips,recent} = dramaFilms.value
+  const marked = new Set([...clips, ...played.value, ...ranges.value.keys()])
+  if (recent) marked.add(recent)
+  return marked
+})
+// An attached take may have no producer time. Never move an explicit choice.
 const initialFilm = computed(() => {
   if (props.focus || props.page !== 'desk' || !video.value) return
-  const drama = props.reader.content?.ai_short_drama
+  if (props.reader.content?.ai_short_drama) {
+    const {clips,recent} = dramaFilms.value
+    if (!clips.size) return recent
+    if (clips.size === 1) return clips.values().next().value
+    return
+  }
   let key: string | undefined
-  if (drama) {
-    const hint = project.value.latest_video_run_id
-    let recent: string | undefined, matches = 0
-    for (const ep of drama.episodes) for (const sc of ep.scenes) for (const sh of sc.shots) {
-      const object = ['shot',ep.key,sc.key,sh.key].join('/')
-      const films = personal.value.get(object)
-      if (hint && sh.run_ref?.run_id === hint && linkedVideo(project.value,sh) === hint) {
-        matches++
-        recent = object
-      }
-      if (!shotVideo(sh, shotFiles.value) && !films?.current.length && !films?.originals.length) continue
-      if (key) return
-      key = object
-    }
-    // A locally available take may lack producer time. Do not displace it,
-    // or choose between two shots linked to the same task.
-    if (!key && matches === 1) return recent
-  } else {
-    for (const item of objects.value) {
-      if (!item.formal || !filmVideos.value.get(item.key)) continue
-      if (key) return
-      key = item.key
-    }
+  for (const item of objects.value) {
+    if (!item.formal || !filmVideos.value.get(item.key)) continue
+    if (key) return
+    key = item.key
   }
   return key
 })
@@ -1786,7 +1795,7 @@ function exportText() {
     </div>
     <template v-else>
       <DramaShotNav v-if="navigation" :nav="navigation" :current="current.key" :drafts="looseDrafts"
-        :disabled="switchingLocked" :can-add="writer && !dirty" :panorama="false" @choose="choose" @add="add()" />
+        :disabled="switchingLocked" :can-add="writer && !dirty" :marked="markedShots" :panorama="false" @choose="choose" @add="add()" />
       <div v-else-if="!song || objects.length > 1" class="row scroll">
         <select
           v-if="batch && candidates.length"
@@ -1891,7 +1900,7 @@ function exportText() {
                 @denied="emit('denied')"
               />
               <p v-else-if="waiting && !preview && !checking" role="status">正在读取视频…</p>
-              <ShotRunVideo v-else-if="playingRun" :project="project"
+              <ShotRunVideo v-else-if="playingRun" :project="project" @playing.capture="played.add(current.key)"
                   :task="playingRun" :excluded="deskSource?.excluded" :artifact="extraFilm?.artifact" :label="current.name">
                 <ProjectMedia v-if="runPoster" inert :reader="reader" :file-id="runPoster" kind="image" thumbnail :edge="640" contain :label="current.name + ' · 分镜参考'"/>
               </ShotRunVideo>

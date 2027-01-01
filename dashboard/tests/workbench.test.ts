@@ -497,7 +497,8 @@ test('the workbench resumes the selected formal shot without opening a different
   await view.change('shot-episode','ep1')
   assert.match(view.html(), /第一集的手写动作/)
   await view.change('shot-episode','ep2')
-  await view.change('shot-current','shot/ep2/s1/SH004')
+  await view.click('shot-current')
+  await view.click('pick-shot/ep2/s1/SH004')
   assert.match(view.html(), /第二集的补拍/)
   assert.match(view.html(), /data-testid="shot-next"[^>]*disabled/)
   const missing = await ui.render('components/ProjectWorkbench.vue', {
@@ -1804,11 +1805,12 @@ test('a recent original run locates just one shot on entry and never overrides a
   async function open(){
     return ui.mount('pages/ProjectBrowser.vue',{testReader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
   }
-  const current=(view)=>view.html().match(/<select[^>]*data-testid="shot-current".*?<\/select>/)?.[0]??''
+  const current=(view)=>view.html().match(/<button[^>]*data-testid="shot-current".*?<\/button>/)?.[0]??''
   const view=await open()
   try{
     assert.match(view.html(),/▶ 播放视频/)
     assert.match(current(view),/船靠岸/)
+    assert.match(current(view),/有视频/)
     assert.doesNotMatch(current(view),/出发/)
     await view.change('shot-episode','E1')
     assert.match(current(view),/出发/)
@@ -1823,7 +1825,7 @@ test('a recent original run locates just one shot on entry and never overrides a
   ]){
     change()
     const back=await open()
-    try{assert.match(current(back),/出发/);assert.doesNotMatch(current(back),/船靠岸/)}finally{back.unmount()}
+    try{assert.match(current(back),/出发/);assert.doesNotMatch(current(back),/船靠岸|有视频/)}finally{back.unmount()}
   }
   assert.equal(requests.length,0)
 })
@@ -1852,4 +1854,55 @@ test('one fixed movie has one choice even when the selected file is a second ali
   await view.fill('preview-version','')
   assert.equal(played.at(-1),id(4))
   assert.equal(shot.selected_result_file_id,id(4))
+})
+
+test('shot lookup searches the full drama, scopes repeated numbers, and retains each unsaved direction', async t=>{
+  const old=globalThis.window
+  globalThis.window={localStorage:{getItem:()=>null}}
+  t.after(()=>{globalThis.window=old})
+  const files=[3,4].map(n=>({file_id:id(n),path:'clip'+n+'.mp4',content_ref:{store_id:id(6),artifact_id:id(n+10),version_id:id(n+20)}}))
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,
+    manifest:{name:'夜渡',category:'ai_short_drama',files,domain_documents:[{document_type:'project-content'}]}}
+  const episodes=['上集','下集'].map((title,i)=>({key:'E'+i,title,scenes:[{key:'S',title:'码头',shots:[
+    {key:'SH003',title:i?'风灯熄灭':'风灯亮起',versions:[],selected_versions:[],reference_file_ids:[id(4)],result_file_ids:i?[id(3)]:[]},
+    {key:'SH013',title:'船靠岸',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[]},
+  ]}]}))
+  episodes[0].scenes[0].shots[1].result_file_ids=[id(4)]
+  const media=[],calls=[]
+  const testReader={projectID:id(1),project,content:{ai_short_drama:{episodes,globals:[],deliverables:[],usages:[],continuity:[]}},
+    media:async key=>{media.push(key);return 'blob:'+key},dispose(){}}
+  const ui=renderer({capability:async name=>{calls.push(name);throw Error('unexpected capability')}})
+  const view=await ui.mount('pages/ProjectBrowser.vue',{testReader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
+  t.after(()=>view.unmount())
+  const results=()=>view.html().match(/<div[^>]*role="listbox"[^>]*>(.*?)<\/div>/s)?.[1] || ''
+  await view.input('workbench-input','上集留灯')
+  await view.click('shot-current')
+  assert.match(results(),/风灯亮起/)
+  assert.doesNotMatch(results(),/风灯熄灭/)
+  await view.input('shot-query','无此镜')
+  assert.match(view.html(),/没有找到镜头/)
+  for (const q of ['３','sh003','风灯','第 3 镜','ＳＨ-００３','S3']) {
+    await view.input('shot-query',q)
+    assert.match(results(),/上集/)
+    assert.match(results(),/下集/)
+    assert.match(results(),/码头/)
+    assert.equal(results().match(/role="option"/g)?.length,2)
+    assert.equal(results().match(/有视频/g)?.length,1)
+    assert.doesNotMatch(results(),/船靠岸/)
+  }
+  assert.deepEqual(media,[])
+  await view.click('pick-shot/E1/S/SH003')
+  assert.doesNotMatch(view.html(),/上集留灯|data-testid="shot-query"/)
+  assert.ok(view.html().includes('/production/shots/E1/S/SH003'))
+  assert.deepEqual(media,[id(3)])
+  await view.input('workbench-input','下集灭灯')
+  await view.click('shot-current')
+  await view.input('shot-query','亮起')
+  assert.equal(results().match(/role="option"/g)?.length,1)
+  await view.click('pick-shot/E0/S/SH003')
+  assert.match(view.html(),/上集留灯/)
+  await view.change('shot-episode','E1')
+  assert.match(view.html(),/下集灭灯/)
+  assert.deepEqual(calls,[])
+  assert.equal(project.manifest.extensions,undefined)
 })
