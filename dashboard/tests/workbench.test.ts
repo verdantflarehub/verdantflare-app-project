@@ -1291,6 +1291,11 @@ test('first frame can submit on the confirmed save click, but never if the promp
   }
 })
 
+function videoChoices(view) {
+  const select=view.html().match(/<select[^>]*data-testid="preview-version"[^>]*>(.*?)<\/select>/s)?.[1] || ''
+  return [...select.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map(([,key,label])=>[key,label.trim()])
+}
+
 test('an unattached result remains accessible alongside the archived film only on its own shot', async t => {
   const prior = globalThis.window
   globalThis.window = { localStorage: { getItem: () => null } }
@@ -1313,7 +1318,8 @@ test('an unattached result remains accessible alongside the archived film only o
   }})
   const view = await ui.mount('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
   t.after(()=>view.unmount())
-  assert.match(view.html(), /本镜回片 · 未归档/)
+  assert.deepEqual(videoChoices(view),[['','已选用'],['run','本镜回片']])
+  assert.doesNotMatch(view.html(),/未归档/)
   assert.deepEqual(requests,[['artifact.read',{mode:'metadata',project_video_run_id:run.run_id,project_id:id(1),project_revision_id:id(2)}]])
   await view.fill('preview-version','run')
   assert.match(view.html(), /▶ 播放视频/)
@@ -1323,7 +1329,8 @@ test('an unattached result remains accessible alongside the archived film only o
   artifact = 'vfa1_'+file.content_ref.version_id
   await view.click('shot-previous')
   assert.equal(requests.length,2)
-  assert.doesNotMatch(view.html(), /本镜回片 · 未归档/)
+  assert.deepEqual(videoChoices(view),[])
+  assert.doesNotMatch(view.html(), /本镜回片|未归档/)
   assert.equal(shot.selected_result_file_id,file.file_id)
 })
 
@@ -1425,19 +1432,23 @@ test('short drama previews the verified newer task, preserves the selection and 
     manifest:{category:'ai_short_drama',name:'试片',files:[file],run_refs:[run],domain_documents:[{document_type:'project-content'}]}}
   const shot={key:'SH1',title:'江边',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[file.file_id],selected_result_file_id:file.file_id,run_ref:run}
   const episodes=[{key:'e',title:'上集',scenes:[{key:'s',title:'渡口',shots:[shot,{key:'SH2',title:'山顶',versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[]}]}]}]
+  const alternate={file_id:id(8),path:'alternate.mp4',content_ref:{store_id:id(4),artifact_id:id(9),version_id:id(10)}}
   const media=[]
   const reader={projectID:id(1),project,content:{ai_short_drama:{episodes,globals:[],deliverables:[],usages:[],continuity:[]}},
-    media:async id=>{media.push(id);return 'blob:old'},dispose(){}}
+    media:async id=>{media.push(id);return id===alternate.file_id?'blob:alternate':'blob:old'},dispose(){}}
   let release,signal
   for(const mode of ['direct','manual','late','older']){
     media.length=0
+    const files=mode==='manual'?[file,alternate]:[file]
+    project.manifest.files=files
+    shot.result_file_ids=files.map(f=>f.file_id)
     const ui=renderer({capability:async (name,input,opts)=>{
       if(input.project_video_run_id){
         signal=opts.signal
         if(mode==='late'||mode==='manual') await new Promise(resolve=>{release=resolve})
         return {status:'hit',mime:'video/mp4',artifact_id:'vfa1_'+id(7),size:3,sha256:'a'.repeat(64),video_window:mode==='older'?[1,2]:[30,40]}
       }
-      return {mode:'metadata',version:{...file.content_ref,mime:'video/mp4'},video_window:[5,10]}
+      return {mode:'metadata',version:{...input.content_ref,mime:'video/mp4'},video_window:[5,10]}
     }})
     const view=await ui.mount('pages/ProjectBrowser.vue',{testReader:reader},'/ai_short_drama/'+id(1)+'/desk',{routerView:true})
     try{
@@ -1448,19 +1459,22 @@ test('short drama previews the verified newer task, preserves the selection and 
         await view.settle()
         assert.doesNotMatch(view.html(),/本镜回片|▶ 播放视频|最新视频/)
       }else if(mode==='manual'){
-        await view.fill('preview-version',file.file_id)
+        assert.deepEqual(videoChoices(view).map(([key])=>key),['',alternate.file_id])
+        await view.fill('preview-version',alternate.file_id)
         release()
         await view.settle()
-        assert.match(view.html(),/blob:old/)
+        assert.match(view.html(),/blob:alternate/)
         await view.click('latest-film')
         assert.match(view.html(),/▶ 播放视频/)
       }else if(mode==='older'){
         assert.match(view.html(),/blob:old/)
+        assert.deepEqual(videoChoices(view),[['','最新视频 · 已选用'],['run','本镜回片']])
         assert.doesNotMatch(view.html(),/▶ 播放视频/)
       }else{
         assert.match(view.html(),/最新视频/)
         assert.match(view.html(),/▶ 播放视频/)
         assert.deepEqual(media,[])
+        assert.deepEqual(videoChoices(view),[['','最新视频'],[file.file_id,'已选用']])
         await view.fill('preview-version',file.file_id)
         assert.match(view.html(),/blob:old/)
       }
@@ -1501,6 +1515,10 @@ test('MV and legacy video desk and overview agree, ignoring a rejected and anoth
         if(desk){
           assert.deepEqual(media,[id(4)])
           assert.match(view.html(),/最新视频/)
+          const choices=videoChoices(view)
+          assert.deepEqual(choices.map(([key])=>key),['',id(3)])
+          assert.equal(choices[0][1],'最新视频')
+          if(category==='creative_video') assert.match(choices[1][1],/已选用/)
           await view.fill('preview-version',id(3))
           assert.equal(media.at(-1),id(3))
         }else assert.equal(posters.at(-1),id(4))
@@ -1576,8 +1594,7 @@ for (const drama of [false,true]) test((drama?'短剧':'MV')+' · 本镜采用�
       if(stale){
         assert.doesNotMatch(view.html(),/data-testid="generate"/)
         assert.match(view.html(),/上一版视频 · 拍摄要求已修改/)
-        await view.fill('preview-version',id(5))
-        await view.settle()
+        assert.deepEqual(videoChoices(view),[])
       }
       assert.ok(view.html().includes('blob:'+id(5)))
       assert.ok(!view.html().includes('blob:'+id(6)))
@@ -1761,7 +1778,7 @@ for(const drama of [false,true]) test((drama?'短剧':'MV')+' · 原片留在本
   const view=await ui.mount('components/ProjectWorkbench.vue',{page:'desk',reader,focus,link:()=>'/projects'},'/projects',{routerView:true})
   try{
     assert.match(view.html(),/导入本镜原片/)
-    assert.match(view.html(),/最近导入的原片/)
+    assert.deepEqual(videoChoices(view),[['','最近导入的原片'],[id(6),'历史原片 1']])
     assert.equal(media.at(-1),id(5))
     await view.fill('preview-version',id(6))
     assert.equal(media.at(-1),id(6))
@@ -1809,4 +1826,30 @@ test('a recent original run locates just one shot on entry and never overrides a
     try{assert.match(current(back),/出发/);assert.doesNotMatch(current(back),/船靠岸/)}finally{back.unmount()}
   }
   assert.equal(requests.length,0)
+})
+
+test('one fixed movie has one choice even when the selected file is a second alias, and references stay out',async t=>{
+  const old=globalThis.window
+  globalThis.window={localStorage:{getItem:()=>null}}
+  t.after(()=>{globalThis.window=old})
+  const files=[3,4,5,6].map(n=>({file_id:id(n),path:'video/'+n+'.mp4',
+    content_ref:{store_id:id(7),artifact_id:id(n===4?13:n+10),version_id:id(n===4?23:n+20)}}))
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),
+    manifest:{category:'ai_short_drama',name:'夜渡',files,domain_documents:[{document_type:'project-content'}]}}
+  const shot={key:'SH1',title:'船',versions:[],selected_versions:[],reference_file_ids:[id(6)],
+    result_file_ids:[id(3),id(4),id(5)],selected_result_file_id:id(4)}
+  const episodes=[{key:'E',title:'夜',scenes:[{key:'S',title:'渡口',shots:[shot]}]}]
+  const played=[]
+  const reader={project,content:{ai_short_drama:{episodes,globals:[],deliverables:[],usages:[],continuity:[]}},
+    media:async file=>{played.push(file);return 'blob:'+file}}
+  const ui=renderer({capability:async()=>({})})
+  const view=await ui.mount('components/ProjectWorkbench.vue',{reader,focus:'shot/E/S/SH1',page:'desk',link:()=>'/projects'},'/projects',{routerView:true})
+  t.after(()=>view.unmount())
+  assert.deepEqual(videoChoices(view),[['','已选用'],[id(5),'视频 1']])
+  assert.equal(played.at(-1),id(4))
+  await view.fill('preview-version',id(5))
+  assert.equal(played.at(-1),id(5))
+  await view.fill('preview-version','')
+  assert.equal(played.at(-1),id(4))
+  assert.equal(shot.selected_result_file_id,id(4))
 })

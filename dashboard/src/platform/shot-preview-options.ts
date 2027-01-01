@@ -4,7 +4,7 @@ import { shotDisplayFiles } from './drama-presentation.ts'
 import { framePin, shotAt } from './shot-work.ts'
 import { mediaKind, type WorkObject, type Workbench } from './workbench.ts'
 
-export type ShotOption = { file: string; version?: string; label: string; selected: boolean }
+export type ShotOption = { file: string; version?: string; movie?: string; label: string; selected: boolean }
 
 // Keep the production version distinct from its file: several edits may reuse one frame.
 export function shotPreviewOptions(
@@ -31,6 +31,7 @@ export function shotPreviewOptions(
         .filter(Boolean).join(' · ')
       items.set('version:' + [v.key, file.file_id, fixed.version_id].join(':'), {
         file: file.file_id, version: v.key, label, selected,
+        movie: v.purpose === 'shot_video' && r.purpose === 'video' && v.review?.state !== 'rejected' ? v.label : undefined,
       })
       included.add(file.file_id)
     }

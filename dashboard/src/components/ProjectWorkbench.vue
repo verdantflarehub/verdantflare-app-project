@@ -473,7 +473,8 @@ watch(
       preview.value = fields.value.candidate.value
   },
 )
-if (props.shotVersion && current.value.key === props.focus && shotOptions.value) {
+const fromProductionVersion = !!props.shotVersion && current.value.key === props.focus
+if (fromProductionVersion && shotOptions.value) {
   preview.value = [...shotOptions.value].find(([, item]) => item.version === props.shotVersion)?.[0] || 'version:missing'
 }
 function previewTake(file: string) {
@@ -495,12 +496,6 @@ const available = computed(() => {
   }
   return [...new Set([...current.value.files.filter(id => ids.has(id)), ...ids])]
 })
-function filmVersionLabel(id:string, index:number) {
-  if (mediaKind(fileName(id)) === 'image') return '分镜图'
-  const pos = personal.value.get(current.value.key)?.originals.indexOf(id) ?? -1
-  const label = pos < 0 ? '视频 ' + (index + (firstFrame.value ? 0 : 1)) : originalLabel(pos)
-  return label + (shotReview.value?.current.file?.file_id === id ? ' · 已选用' : '')
-}
 const continuePosition = computed(() => {
   const version = shownVersion.value?.version
   return version ? { ...current.value.position, version } : current.value.position || {}
@@ -710,19 +705,26 @@ function openLatest() {
   showLatest()
   preview.value = ''
 }
-const previousTake = computed(()=>{
-  if (props.page!=='desk' || !shooting.value || !personalFrame.value || checking.value || preview.value ||
+const previousFile = computed(()=>{
+  if (props.page!=='desk' || !shooting.value || !personalFrame.value || checking.value ||
       deskSource.value?.ids.length || deskSource.value?.run) return
   return personal.value.get(current.value.key)?.previous
 })
+// The empty value returns to automatic playback. Resolve it independently
+// of the current preview so the menu stays stable while comparing takes.
+const defaultFile = computed(() => {
+  if (reviewConflict.value || reviewFile.value) return reviewFile.value?.file_id
+  if (previousFile.value) return previousFile.value
+  if (!checking.value && latest.value && latest.value !== 'run') return latest.value
+  return shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) : cover(current.value)
+})
+const defaultRun = computed(() => !checking.value && (latest.value === 'run'
+  ? extraFilm.value?.run : runFor(current.value,defaultFile.value)))
 const visibleMedia = computed(() =>
   missingVersion.value ? undefined :
-  !preview.value && (reviewConflict.value || reviewFile.value) ? reviewFile.value?.file_id :
   shownVersion.value ? shownVersion.value.file :
-  previousTake.value ? previousTake.value :
-  !preview.value && !checking.value && latest.value && latest.value !== 'run' ? latest.value :
-  shotOptions.value ? defaultShotMedia(current.value, shotOptions.value) :
-  filmShot.value ? (available.value.includes(preview.value) ? preview.value : cover(current.value)) :
+  shotOptions.value ? defaultFile.value :
+  filmShot.value ? (available.value.includes(preview.value) ? preview.value : defaultFile.value) :
   pictures.value ? (available.value.includes(preview.value) ? preview.value : pictures.value.initial) :
   [preview.value, filmVideos.value.get(current.value.key)?.[0] || '', shotReview.value?.current.file?.file_id || '', selected.value,
     read('candidate'), ...current.value.files, read('reference')].find((id) =>
@@ -741,8 +743,67 @@ const originals=computed(()=>{
   const clips=originalShots(props.reader.content!.ai_short_drama!.episodes,project.value,rangeRows.value,row.episode_key,row.scene_key)
   return row.shot_keys?.map(key=>clips.get(key) ?? {key,file:undefined})
 })
-const playingRun = computed(() => !checking.value && (preview.value === 'run' || (!preview.value && latest.value === 'run')
-  ? extraFilm.value?.run : !preview.value ? runFor(current.value,visibleMedia.value) : undefined))
+const playingRun = computed(() => preview.value === 'run' && !checking.value
+  ? extraFilm.value?.run : !preview.value ? defaultRun.value : undefined)
+const filmChoices = computed(() => {
+  if (!shotOptions.value && !filmShot.value) return []
+  const clips = personal.value.get(current.value.key)
+  const ids = new Set([...(deskSource.value?.ids ?? []), ...(clips?.history ?? []), ...(clips?.originals ?? [])])
+  const main = defaultRun.value ? 'run' : defaultFile.value
+  const selected = shotReview.value?.current.file?.file_id
+  const newest = !checking.value && latest.value
+  const primaryRange = ranges.value.get(current.value.key)?.find(r => r.file === main)
+  const fixed = (file?:string) => file && (shotFiles.value.get(file)?.content_ref.version_id || file)
+  const selectedVersion = fixed(selected)
+  const newestVersion = fixed(newest || undefined)
+  const rows: {key:string; label:string; primary:boolean}[] = []
+  const seen = new Set<string>()
+  let index = 0
+  function add(key:string, file:string, title?:string, chosen=false) {
+    const primary = file === main && (!primaryRange || key === primaryRange.key) && !rows.some(r => r.primary)
+    const pos = clips?.originals.indexOf(file) ?? -1
+    const adopted = chosen || selectedVersion === fixed(file)
+    const name = title || (pos >= 0 ? originalLabel(pos) : '')
+    const status = file === reviewFile.value?.file_id ? '本次用片'
+      : fixed(file) === newestVersion ? '最新视频' : file === previousFile.value ? '按旧要求拍摄' : ''
+    const label = [status, name, adopted && !key.startsWith('range:') && '已选用'].filter(Boolean).join(' · ')
+    rows.push({key, primary, label: label || '视频 ' + (++index)})
+  }
+  if (defaultRun.value) add('run','run',newest === 'run' ? '' : '本镜回片')
+  const options = shotOptions.value
+  // Prefer the actual playback key when another file aliases the same original.
+  const keys = options ? [...options.keys()] : available.value
+  const preferred = primaryRange?.key ?? main
+  const ordered = preferred && keys.includes(preferred) ? [preferred,...keys.filter(k => k !== preferred)] : keys
+  for (const key of ordered) {
+    const item = options?.get(key)
+    const file = item?.file || key
+    const range = key.startsWith('range:')
+    if ((!ids.has(file) && file !== reviewFile.value?.file_id) || mediaKind(fileName(file)) !== 'video') continue
+    if (item?.version && !item.movie) continue
+    // Keep distinct production versions and ranges navigable even when they reuse a file.
+    const version = fixed(file)!
+    if (!range && !item?.version && seen.has(version)) continue
+    seen.add(version)
+    add(key,file,range ? item?.label : item?.movie,item?.selected)
+  }
+  if (!defaultRun.value && extraFilm.value && !checking.value) add('run','run','本镜回片')
+  // An explicit production link keeps its version context, including two
+  // plans that share a frame. Ordinary shooting never lists stills as takes.
+  if (options && (fromProductionVersion || missingVersion.value)) {
+    for (const [key,item] of options) {
+      if (item.version && !rows.some(r => r.key === key)) rows.push({key,label:item.label,primary:false})
+    }
+  }
+  if (!rows.some(r => r.primary) && (rows.length || missingVersion.value)) {
+    rows.unshift({key:'',primary:true,label:'本镜预览'})
+  }
+  return rows
+})
+const filmChoice = computed({
+  get: () => filmChoices.value.some(r => r.primary && r.key === preview.value) ? '' : preview.value,
+  set: (key:string) => { preview.value = key },
+})
 const runPoster = computed(() => {
   const file = firstFrame.value || visibleMedia.value
   return file && mediaKind(fileName(file)) === 'image' ? file : undefined
@@ -927,7 +988,7 @@ const playback = computed(() =>
     : undefined,
 )
 const playbackLabel = computed(()=>{
-  if (previousTake.value) return '上一版视频 · 拍摄要求已修改'
+  if (!preview.value && previousFile.value) return '上一版视频 · 拍摄要求已修改'
   if (playingRange.value) return playingRange.value.label
   if (navigation.value) return navigation.value.active.shot.title
   const chosen=playback.value?.current.file?.file_id===visibleMedia.value
@@ -1791,18 +1852,11 @@ function exportText() {
             </button>
             <button v-if="pending && pending !== visibleMedia && !checking && !inSequence" class="btn" type="button"
               data-testid="latest-film" @click="openLatest">有新视频</button>
-            <select v-if="shotOptions && (shotOptions.size || missingVersion || extraFilm)" v-model="preview" data-testid="preview-version" aria-label="预览版本">
+            <select v-if="filmChoices.length > 1 || missingVersion" v-model="filmChoice" data-testid="preview-version" aria-label="本镜版本">
               <option v-if="missingVersion" :value="preview" disabled>原版本不可用</option>
-              <option value="">{{ reviewFile ? '本次用片 · ' + fileLabel(reviewFile.file_id) : latest && !checking ? '最新视频' : '本镜预览' }}</option>
-              <option v-if="extraFilm && !checking && latest !== 'run'" value="run">本镜回片 · 未归档</option>
-              <option v-for="[key, item] in shotOptions" :key="key" :value="key">{{ item.label }}</option>
+              <option v-for="item in filmChoices" :key="item.key" :value="item.primary ? '' : item.key">{{ item.label }}</option>
             </select>
-            <select v-else-if="filmShot && available.length > 1" v-model="preview" data-testid="preview-version" aria-label="本镜版本">
-              <option value="">{{ latest ? '最新视频' : '本镜预览' }}</option>
-              <option v-for="(id,i) in available" :key="id" :value="id">
-                {{ filmVersionLabel(id,i) }}
-              </option>
-            </select>
+            <small v-else-if="filmChoices.length && !playingRun && !previousFile">{{ filmChoices[0].label }}</small>
             <small v-if="shooting && !preview && !playingRun && (!visibleMedia || mediaKind(fileName(visibleMedia))!=='video')">还没有拍摄视频</small>
             <select
               v-if="objects.length > 1"
