@@ -12,11 +12,11 @@ const other = root + 'editing/E1'
 const back = root + 'quality/E2/S1/SH003'
 const settled = () => new Promise<void>(resolve => setImmediate(resolve))
 
-async function mount() {
+async function mount(start = initial) {
   const router = createRouter({ history: createProjectHistory(), routes: [{path:'/:pathMatch(.*)*', component:{}}] })
-  await router.replace(initial)
+  await router.replace(start)
   const current = () => router.currentRoute.value.fullPath
-  let host = {path:initial, revision:1}
+  let host = {path:start, revision:1}
   const requests: {path:string; finish:()=>void; reject:()=>void}[] = []
   let receive: ((r: typeof host) => void) | undefined
   const stop = bindProjectNavigation(router, {
@@ -105,3 +105,43 @@ test('leaving editing for quality keeps local return history and sends only one 
   requests[0].finish()
   assert.equal(requests.length,1)
 })
+
+const production = root.slice(0,-'production/'.length)
+const film = '/projects?category=creative_video&project='+production.split('/')[2]+'&tab='
+for (const [kind,script,boards,desk] of [
+  ['drama',production+'script/body',root+'boards',production+'desk'],
+  ['creative',film+'brief',film+'storyboards',film+'desk'],
+]) {
+  test(kind+' storyboard is visible only once a refresh would reopen it',async t=>{
+    const {router,current,requests,confirm,stop,reload}=await mount(script)
+    t.after(stop)
+    await router.push(boards)
+    assert.equal(current(),script)
+    assert.equal(requests[0].path,boards)
+    requests[0].finish()
+    await settled()
+    assert.equal(current(),reload())
+    await confirm(boards)
+    assert.equal(current(),boards)
+    assert.equal(current(),reload())
+    assert.equal(requests.length,1)
+  })
+  test(kind+' rejected storyboard navigation stays on script and a later stage wins',async t=>{
+    const {router,current,requests,confirm,stop}=await mount(script)
+    t.after(stop)
+    await router.push(boards)
+    requests[0].reject()
+    await settled()
+    assert.equal(current(),script)
+    await router.push(boards)
+    await router.push(desk)
+    requests[1].finish()
+    await settled()
+    await confirm(boards)
+    assert.equal(current(),desk)
+    assert.equal(requests[2].path,desk)
+    requests[2].finish()
+    await confirm(desk)
+    assert.equal(current(),desk)
+  })
+}

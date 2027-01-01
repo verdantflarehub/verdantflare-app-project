@@ -62,14 +62,20 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
     const path = canonicalRoute('project', route.path)
     if (navigation.accept(path)) followHost(path)
   })
-  // The cut and its download target must not switch while Studio still
-  // checks the session. Only the confirmed route may select a new source.
-  const stopEditing = router.beforeResolve((to, from) => {
-    if (disposed || hostPaths.has(to.fullPath) || to.path === from.path) return
+  // A visible storyboard must survive an immediate browser reload. As with
+  // the cut and its download target, wait for the host's route notification.
+  const stopGuard = router.beforeResolve((to, from) => {
+    if (disposed || hostPaths.has(to.fullPath)) return
     const target = parseDramaPath(to.path)
-    if (target?.view !== 'editing') return
     const current = parseDramaPath(from.path)
-    if (current?.view !== 'editing' || current.projectId !== target.projectId) return
+    const sameDrama = target?.projectId && current?.projectId === target.projectId
+    const changingCut = sameDrama && target.view === 'editing' && current?.view === 'editing' && to.path !== from.path
+    const enteringBoards = sameDrama && target.view === 'boards' && current?.view !== 'boards'
+    const enteringFilmBoards = to.path === '/projects' && from.path === to.path &&
+      (to.query.category === 'creative_video' || to.query.category === 'video') &&
+      !!to.query.project && to.query.project === from.query.project &&
+      to.query.tab === 'storyboards' && from.query.tab !== 'storyboards'
+    if (!changingCut && !enteringBoards && !enteringFilmBoards) return
     void navigation.request(to.fullPath)
     return false
   })
@@ -81,7 +87,7 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
     disposed = true
     navigation.stop()
     stopRoute()
-    stopEditing()
+    stopGuard()
     stopAfter()
   }
 }
