@@ -18,7 +18,7 @@ function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement
   emit('imageSize', image.naturalWidth, image.naturalHeight)
 }
-const props = withDefaults(defineProps<{ reader: ProjectReader; fileId?: string | null; kind: 'image' | 'audio' | 'video' | 'file'; label: string; thumbnail?: boolean; contain?: boolean; edge?: 320 | 640; objectPosition?: { x: number; y: number }; gallery?: MediaGallery }>(), { thumbnail: false, contain: false })
+const props = withDefaults(defineProps<{ reader: ProjectReader; fileId?: string | null; kind: 'image' | 'audio' | 'video' | 'file'; label: string; thumbnail?: boolean; posterFrame?: string | null; contain?: boolean; edge?: 320 | 640; objectPosition?: { x: number; y: number }; gallery?: MediaGallery }>(), { thumbnail: false, contain: false })
 const root = ref<HTMLElement | null>(null), visible = useVisible(root)
 function resolvedEdge(): 320 | 640 {
   if (props.edge === 640 || !props.thumbnail) return 640
@@ -230,6 +230,21 @@ watch(() => [visible.value, props.reader, props.fileId, props.kind, props.thumbn
       .finally(() => { if (current === generation) posterBusy.value = false })
   }
 }, { flush: 'post' })
+// Load only a thumbnail when a provider has no poster or is slow.
+// The playback target is always the video, never the reference image.
+const referencePoster=ref('')
+watch([visible,()=>props.reader,()=>props.fileId,()=>props.posterFrame,posterSource,posterFailed,()=>props.kind,()=>props.thumbnail],
+  ([shown,reader,file,frame,poster,failed,kind,thumbnail],_,cleanup)=>{
+    referencePoster.value=''
+    if (!shown || !file || !frame || poster || kind!=='video' || !thumbnail || typeof reader.thumbnail!=='function')return
+    let active=true
+    const loadFrame=()=>reader.thumbnail(frame,resolvedEdge(),()=>active && visible.value)
+      .then(url=>{ if(active)referencePoster.value=url })
+      .catch(()=>{ /* Playback is still available without a still. */ })
+    const timer=failed || typeof reader.poster!=='function' ? undefined : setTimeout(loadFrame,250)
+    if(timer===undefined)void loadFrame()
+    cleanup(()=>{ active=false; if (timer!==undefined) clearTimeout(timer) })
+  },{immediate:true})
 watch(visible, value => { if (!value) closeLightbox(false) })
 onBeforeUnmount(() => { generation++; closeLightbox(false) })
 </script>
@@ -240,7 +255,11 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
     <button v-if="kind === 'video' && thumbnail && fileId" type="button" class="video-open" :aria-label="`播放${label}`" :disabled="busy" @click="openVideo($event)">
       <span v-if="busy" role="status">正在读取…</span>
       <span v-else-if="error" role="alert">{{ error }}</span>
-      <template v-else><img v-if="posterSource" :src="posterSource" alt="" class="video-poster"><span class="video-open-badge">▶ 播放视频</span></template>
+      <template v-else>
+        <img v-if="posterSource" :src="posterSource" alt="" class="video-poster" @error="posterFailed=true; posterSource=''">
+        <img v-else-if="referencePoster" :src="referencePoster" alt="" class="video-poster" @error="referencePoster=''">
+        <span class="video-open-badge">▶ 播放视频{{ !posterSource && referencePoster ? ' · 分镜参考' : '' }}</span>
+      </template>
     </button>
     <button v-else-if="kind === 'image' && oversizedThumb && fileId" type="button" class="image-open oversized-thumb" :aria-label="`放大${label}`" @click="openLightbox($event)">
       <span>原图较大 · 点击查看</span>
@@ -306,9 +325,10 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
 .image, .video { border-radius: 12px; background: var(--subtle); overflow: hidden; border: 0.5px solid var(--vf-hairline-outer, var(--line)); }
 .image-open, .video-open { position: relative; display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; cursor: zoom-in; }
 .oversized-thumb { min-height: 120px; padding: 16px; color: var(--muted); font-size: 13px; }
-.video-poster { width: 100%; max-height: 100%; object-fit: contain; }
+.video-poster { position:absolute; inset:0; max-height:100%; object-fit:contain; }
 .video-open { cursor: pointer; padding: 16px; color: var(--muted); }
-.video-open-badge { font-size: 13px; }
+.video-open-badge { position:relative; font-size:13px; }
+.video-poster + .video-open-badge { align-self:end; color:white; background:#111b; border-radius:16px; padding:4px 10px; }
 .video-dialog video { width: min(92vw, 1280px); max-height: 80vh; object-fit: contain; background: #111; }
 img { display: block; width: 100%; height: auto; }
 .thumbnail { aspect-ratio: 16 / 10; }

@@ -19,24 +19,32 @@ export function useShotFilms(project: () => ProjectOpen, files: () => Map<string
     pending.value = ''
   }
   const current = computed(source)
-  watch([project, () => JSON.stringify(current.value)], async ([p], _, cleanup) => {
+  let previous:FilmSource | undefined
+  watch([project, () => JSON.stringify(current.value)], async ([p], [old], cleanup) => {
     const input = current.value
-    held = false
-    latest.value = pending.value = ''
-    extra.value = undefined
+    const same = p===old && !!input?.key && input.key===previous?.key
+    const before = latest.value || previous?.fallback
+    previous = input
+    if (!same) held = false
+    // A range can arrive after playback starts. Keep a still-valid take mounted.
+    const keep = same && before && (held || busy()) &&
+      (input.ids.includes(before) || (before==='run' && extra.value?.run===input.run))
+    latest.value = keep ? before : ''
+    pending.value = ''
+    if(!same || extra.value?.run!==input?.run) extra.value = undefined
     waiting.value = false
     if (!input?.ids.length || (input.ids.length === 1 && !input.run)) return
     const op = new AbortController()
     // Give quick metadata a chance to select the correct file before loading
     // bytes. A slow or offline provider must not stall the existing player.
-    waiting.value = true
+    waiting.value = !same
     const timer = setTimeout(() => { waiting.value = false }, 350)
     cleanup(() => { op.abort(); clearTimeout(timer) })
     const result = await resolveFilms(appSDK, p, files(), input, op.signal)
     if (op.signal.aborted) return
     clearTimeout(timer)
     waiting.value = false
-    extra.value = result.extra
+    if(!keep || before!=='run' || result.extra) extra.value = result.extra
     if (!result.latest) return
     if (held || busy()) pending.value = result.latest
     else latest.value = result.latest

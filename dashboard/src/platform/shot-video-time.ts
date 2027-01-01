@@ -5,6 +5,9 @@ type Bounds = [number, number]
 export type FilmResult = { latest?: string; extra?: { run: string; artifact: string } }
 export type FilmSource = {
   ids: string[]
+  key?: string
+  fallback?: string
+  ranges?: {file:string;label:string}[]
   run?: string
   // Includes rejected and reference files. A task receipt must not reintroduce them.
   excluded?: string[]

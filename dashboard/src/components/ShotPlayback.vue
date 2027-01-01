@@ -11,6 +11,7 @@ const props = defineProps<{
   file: string
   label: string
   standalone?: boolean
+  quiet?: boolean
   originals?: ReviewShots['current'][]
 }>()
 const emit = defineEmits<{ ready:[file:string]; denied: []; preview: [id: string]; sequence: [playing: boolean] }>()
@@ -105,19 +106,19 @@ onBeforeUnmount(() => {
     <div class="controls">
       <strong v-if="active">{{ active.name }}</strong>
       <slot v-else><strong>{{ label }}</strong></slot>
-      <button v-if="!active && chosen && alternate && alternate !== chosen" class="btn" type="button"
+      <button v-if="!originals && !active && chosen && alternate && alternate !== chosen" class="btn" type="button"
         data-testid="switch-take" @click="emit('preview', file === chosen ? alternate : chosen)">
         {{ file === chosen ? '同位置看对照条' : '同位置看已选条' }}
       </button>
       <template v-if="!standalone && clips.length > 1">
-        <small v-if="missing">{{ missing }} 缺少选用原片，暂不能连播。</small>
-        <button v-else class="btn" type="button" data-testid="play-neighbours" @click="toggle">
+        <small v-if="missing && !quiet">{{ missing }} 缺少选用原片，暂不能连播。</small>
+        <button v-else-if="!missing" class="btn" type="button" data-testid="play-neighbours" @click="toggle">
           {{ originals ? (active ? '返回合拍版' : '连播原分镜') : active ? '返回本镜' : '连播相邻镜头' }}
         </button>
       </template>
     </div>
     <p v-if="problem" role="alert">{{ problem }} <button type="button" class="btn" @click="show(index)">重试</button></p>
-    <video v-else-if="source" :key="serial" ref="player" controls playsinline preload="metadata"
+    <video v-else-if="source" data-testid="playback-video" :key="serial" ref="player" controls playsinline preload="metadata"
       :src="source" :aria-label="active?.name || label" @loadedmetadata="loaded" @ended="advance"
       @error="($event.currentTarget === player) && (emit('ready',''), problem = '无法播放此条，请检查视频格式。')" />
     <p v-else role="status">正在读取视频…</p>

@@ -1583,3 +1583,26 @@ for (const drama of [false,true]) test((drama?'短剧':'MV')+' · 本镜采用�
     }finally{view.unmount()}
   }
 })
+
+test('MV overview falls back to its own storyboard when the poster fails without downloading the movie',async t=>{
+  const prior=globalThis.IntersectionObserver
+  globalThis.IntersectionObserver=class {
+    constructor(callback){this.callback=callback}
+    observe(target){this.callback([{target,isIntersecting:true,intersectionRect:{width:240,height:150}}])}
+    unobserve(){}
+    disconnect(){}
+  }
+  t.after(()=>{globalThis.IntersectionObserver=prior})
+  const calls=[]
+  const files=[{file_id:id(3),path:'movie.mp4',content_ref:{version_id:id(5)}},{file_id:id(4),path:'frame.webp',content_ref:{version_id:id(6)}}]
+  const project={project_id:id(1),revision_id:id(2),manifest:{category:'creative_video',files}}
+  const content={creative_video:{direction:'music_video',shots:[{key:'a',storyboard_file_id:id(4),reference_file_ids:[],take_keys:['v']}],
+    takes:[{key:'v',file_id:id(3),shot_key:'a',status:'selected'}],brief:{},sequences:[],edits:[],reviews:[],rights:[],packages:[],concepts:[]}}
+  const reader={project,content,media:async id=>calls.push(['video',id]),poster:async id=>{calls.push(['poster',id]);throw Error()},
+    thumbnail:async id=>{calls.push(['thumb',id]);return 'blob:frame'}}
+  const page=await renderer().mount('components/video/VideoOverview.vue',{reader,link:()=>'/projects'})
+  try{
+    assert.deepEqual(calls,[['poster',id(3)],['thumb',id(4)]])
+    assert.match(page.html(),/blob:frame.*播放视频 · 分镜参考/)
+  }finally{page.unmount()}
+})

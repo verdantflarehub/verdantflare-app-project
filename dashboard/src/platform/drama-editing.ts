@@ -46,10 +46,10 @@ export function editingSources(episodes: DramaEpisode[], files: ProjectFile[], t
         if (selected) ids.add(selected)
         const id = ids.size === 1 ? [...ids][0] : undefined
         const file = id && byId.get(id)
-        const version = shot.versions.find(v => v.purpose === 'shot_video' &&
+        const version = shot.versions?.find(v => v.purpose === 'shot_video' &&
           v.file_refs.some(r => r.purpose === 'video' && r.file_id === id))
         const ref = version?.file_refs.find(r => r.purpose === 'video')
-        const states = [shot.review?.state, version?.review.state]
+        const states = [shot.review?.state, version?.review?.state]
         const issue = states.includes('rejected') ? '已退回' :
           states.includes('in_review') ? '审核中' :
           ids.size > 1 ? '有不同选用记录，请核对本镜' :

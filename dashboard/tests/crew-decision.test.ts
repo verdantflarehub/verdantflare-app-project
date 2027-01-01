@@ -990,3 +990,53 @@ test('same-range replacement binds the previous decision and the range progress 
     assert.deepEqual(restoreDecision(JSON.stringify(sent[0]),project_id,revision_id),sent[0])
   }finally{panel.unmount()}
 })
+
+test('shooting desk opens the whole take from its last shot and decides only after playback is ready',async t=>{
+  const {view,state,sent}=setup(t)
+  const combined={...row,target_kind:'shot_range',target_key:'first',shot_keys:['first','s']}
+  const selected={...combined,phase:'selected',selected_event_id:row.candidate_event_id,selection_event_id:id(91),
+    selected_file:row.candidate_file,candidate_file:undefined,candidate_event_id:undefined}
+  state.items=[combined]
+  const shots=['first','s','next'].map(key=>({key,title:key,reference_file_ids:[],result_file_ids:[],versions:[],selected_versions:[]}))
+  const body={episodes:[{key:'e1',title:'第一集',scenes:[{key:'c',title:'室内',shots}]}],globals:[],deliverables:[],usages:[],continuity:[]}
+  const project={project_id,revision_id,head_revision_id:revision_id,can_write:true,manifest:{category:'ai_short_drama',files,domain_documents:[{document_type:'project-content'}]}}
+  const reader={project,content:{ai_short_drama:body},media:async id=>'blob:'+id}
+  const open=(focus:string)=>view.mount('components/ProjectWorkbench.vue',{reader,page:'desk',focus,link:()=>'/projects'},'/projects',{routerView:true})
+  const panel=await open('shot/e1/c/s')
+  try{
+    assert.match(panel.html(),/first–s 合拍/)
+    assert.match(panel.html(),new RegExp('blob:'+id(3)))
+    assert.doesNotMatch(panel.html(),/review-select/)
+    await panel.mediaMetadata('playback-video',5)
+    assert.equal(panel.html().match(/data-testid="shot-playback"/g)?.length,1)
+    assert.match(panel.html(),/选用合拍版/)
+    state.items=[selected]
+    await panel.click('review-select')
+    assert.equal(sent[0].action,'select')
+    assert.equal(sent[0].submission.candidate_event_id,row.candidate_event_id)
+    assert.match(panel.html(),/恢复分镜选用/)
+    state.items=[combined]
+    await panel.click('restore-shots')
+    assert.equal(sent[1].submission.previous_selection_event_id,id(91))
+    assert.match(panel.html(),/选用合拍版/)
+  }finally{panel.unmount()}
+  const next=await open('shot/e1/c/next')
+  try{assert.doesNotMatch(next.html(),/合拍|playback-video/)}finally{next.unmount()}
+})
+
+test('combined previews require the exact scene, ordered members, input and output versions and revision',()=>{
+  const {rangeVideos,rangeKey}=renderer().module('platform/shot-selection.ts')
+  const shots=['first','s','third'].map(key=>({key}))
+  const ep=[{key:'e1',scenes:['c','other'].map(key=>({key,shots}))}]
+  const project={revision_id,manifest:{files}}
+  const range={...row,target_kind:'shot_range',target_key:'first',shot_keys:['first','s']}
+  const alternate={...range,generation:id(90),task_id:id(91)}
+  const byShot=rangeVideos(ep,project,[range,alternate])
+  assert.deepEqual([...byShot.keys()],['shot/e1/c/first','shot/e1/c/s'])
+  assert.deepEqual(byShot.get('shot/e1/c/s').map(t=>t.key),[rangeKey(range),rangeKey(alternate)])
+  assert.notEqual(rangeKey(range),rangeKey(alternate))
+  for(const change of [{shot_keys:['first','third']},{production_revision_id:id(82)},{inputs_changed:true},
+      {candidate_file:{...row.candidate_file,version_id:id(11)}},{timed_out:true},{input_files:[]}]){
+    assert.equal(rangeVideos(ep,project,[{...range,...change}]).size,0)
+  }
+})

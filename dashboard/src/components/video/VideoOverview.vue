@@ -66,7 +66,7 @@ const counts=computed(()=>{
   </nav>
   <div v-if="sample.length" class="overview-shots">
     <article v-for="shot in sample" :key="shot.key">
-      <ShotCardMedia v-if="shot.video" :reader="reader" :files="files" :source="shot.source" :fallback="shot.video" :label="shot.label"/>
+      <ShotCardMedia v-if="shot.video" :reader="reader" :files="files" :source="shot.source" :fallback="shot.video" :poster="shot.frame" :label="shot.label"/>
       <ProjectMedia v-else-if="shot.frame" :reader="reader" :file-id="shot.frame" kind="image" thumbnail contain :label="shot.label"/>
       <RouterLink :to="shoot(shot.key)">{{ shot.label }} ›</RouterLink>
     </article>

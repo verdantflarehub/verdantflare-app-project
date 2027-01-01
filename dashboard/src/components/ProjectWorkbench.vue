@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationRaw } from 'vue-router'
 import { editingSources, editNeighbours, unselectedTake } from '../platform/drama-editing'
+import { readShotTasks, rangeVideos, originalShots } from '../platform/shot-selection'
+import { useProductionWatch } from '../platform/production-watch'
 import type { WorkItem } from '../platform/production-board'
 import { shotPreviewOptions } from '../platform/shot-preview-options'
 import { callTool } from '../platform/mcp'
@@ -380,6 +382,35 @@ const previewMatchesKind = computed(
 )
 const continuity = ref<InstanceType<typeof WorkbenchContinuity>>()
 const reviewRows = shallowRef<WorkItem[]>()
+// The same production snapshot supplies every member of a combined take.
+const rangeRows = shallowRef<WorkItem[]>([])
+const rangeProject = computed(() => (props.page==='desk' || props.page==='panorama') &&
+  navigation.value && project.value.can_write && project.value.revision_id===project.value.head_revision_id &&
+  project.value.manifest.files.some(f=>mediaKind(f.path)==='video') ? project.value : undefined)
+let requestRanges:AbortController | undefined
+function acceptRows(rows:WorkItem[]) {
+  requestRanges?.abort()
+  if(rangeProject.value) rangeRows.value=rows
+}
+async function loadRanges() {
+  const owner=rangeProject.value
+  if (!owner || props.page!=='desk' || rangePaused.value) return
+  requestRanges?.abort()
+  const op=requestRanges=new AbortController()
+  try {
+    const rows=await readShotTasks(props.reader,op.signal)
+    if (!op.signal.aborted && owner===rangeProject.value) rangeRows.value=rows ?? []
+  } catch {
+    if(!op.signal.aborted) rangeRows.value=[]
+  }
+}
+const rangePaused=useProductionWatch(loadRanges,()=>requestRanges?.abort(),false)
+watch([rangeProject,()=>props.page],()=>{
+  requestRanges?.abort()
+  rangeRows.value=[]
+  void loadRanges()
+})
+const ranges=computed(()=>rangeVideos(props.reader.content?.ai_short_drama?.episodes ?? [],project.value,rangeRows.value))
 const checking = computed(() => skill.value === '检查前后镜' || skill.value === '补拍这一镜')
 const checkDrama = computed(() => checking.value && !!props.reader.content?.ai_short_drama && !!current.value.position?.shot)
 const shotReview = computed<ReviewShots | undefined>(() => {
@@ -414,7 +445,15 @@ const shotReview = computed<ReviewShots | undefined>(() => {
 })
 const reviewConflict = computed(() => [shotReview.value?.previous, shotReview.value?.current, shotReview.value?.next].some(clip => clip?.issue))
 const reviewFile = computed(() => checkDrama.value && reviewRows.value ? shotReview.value?.current.file : undefined)
-const shotOptions = computed(() => shotPreviewOptions(project.value, props.reader.content, current.value, data.value, reviewFile.value?.file_id))
+const shotOptions = computed(() => {
+  const options=shotPreviewOptions(project.value, props.reader.content, current.value, data.value, reviewFile.value?.file_id)
+  const group=ranges.value.get(current.value.key)
+  group?.forEach(({key,label,file,selected},index)=>{
+    const suffix=selected ? ' · 已选用' : group.length>1 ? ' · 候选 '+(index+1) : ' · 候选'
+    options?.set(key,{file,selected,label:label+suffix})
+  })
+  return options
+})
 const canSelect = computed(() => previewMatchesKind.value && selectable(preview.value))
 watch(
   () => [current.value.key, fields.value.candidate?.file_version] as const,
@@ -432,7 +471,7 @@ function previewTake(file: string) {
     [...(shotOptions.value || [])].find(([, item]) => item.file === file)?.[0] || file
 }
 const shownVersion = computed(() => shotOptions.value?.get(preview.value))
-const missingVersion = computed(() => !!shotOptions.value && preview.value.startsWith('version:') && !shownVersion.value)
+const missingVersion = computed(() => !!shotOptions.value && /^(version|range):/.test(preview.value) && !shownVersion.value)
 const filmShot = computed(() => video.value && !navigation.value && !!current.value.formal)
 const shooting = computed(() => !!navigation.value || filmShot.value)
 const available = computed(() => {
@@ -502,7 +541,7 @@ const shootHint=computed(()=>{
     case 'cut': return '已进入剪辑。'
   }
   if (shooting.value && !firstFrame.value && !project.value.manifest.files.some(f=>f.path.startsWith('Production/'))) return '请先在分镜中为本镜采用一张图片。'
-  if (category.value==='ai_short_drama') return '请在分镜中采用本镜图片。已委托的镜头按原流程拍摄。'
+  if (category.value==='ai_short_drama') return firstFrame.value ? '' : '请在分镜中采用本镜图片。'
   if (category.value==='video') return '旧版项目暂不能直接拍摄。可保存本镜要求。'
   return '本镜暂无可核对的拍摄稿。可保存拍摄要求。'
 })
@@ -581,6 +620,8 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
   if (!frame) return
   const valid = new Set(choices.map(o => o.file))
   const path = (id: string) => valid.has(id) ? fileName(id) : undefined
+  const group = ranges.value.get(item.key)
+  if (group?.[0].selected) return group[0].file
   const movie = shotVideo(frame,shotFiles.value,take?.file_id)
   if (movie) return movie
   const clips=personal.value.get(item.key)
@@ -588,6 +629,7 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
   if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && !clips?.history.includes(candidate.value) &&
       mediaKind(fileName(candidate.value))==='video' &&
       !frame.versions?.some(v=>v.purpose==='shot_video' && v.file_refs.some(r=>r.file_id===candidate.value))) return candidate.value
+  if (group?.length) return group[0].file
   const selectedFrame = shootingFrame(item)
   if (selectedFrame) return selectedFrame
   // Ambiguous or broken selections cannot silently turn another image into the shooting frame.
@@ -633,7 +675,9 @@ function filmSource(item: WorkObject) {
   if (candidate?.file_version && !clips?.history.includes(candidate.value) && candidate.file_version === fileVersion(candidate.value) &&
       mediaKind(fileName(candidate.value)) === 'video' && !excluded.includes(candidate.file_version) && !ids.includes(candidate.value))
     ids.push(candidate.value)
-  return {key:item.key,ids,run,excluded}
+  const combined=ranges.value.get(item.key)
+  for (const take of combined ?? []) if(!ids.includes(take.file)) ids.push(take.file)
+  return {key:item.key,ids,run,excluded,fallback:cover(item),ranges:combined?.map(({file,label})=>({file,label}))}
 }
 const cardSources = computed(() => new Map(props.page === 'panorama' && video.value ?
   panoramaItems.value.filter(o => o.formal).map(o => [o.key,filmSource(o)]) : []))
@@ -660,6 +704,18 @@ const visibleMedia = computed(() =>
     available.value.includes(id),
   ),
 )
+const playingRange=computed(()=>{
+  if (checking.value || !visibleMedia.value) return
+  const group=ranges.value.get(current.value.key)
+  if(preview.value)return group?.find(t=>t.key===preview.value)
+  return group?.find(t=>t.file===visibleMedia.value)
+})
+const originals=computed(()=>{
+  const row=playingRange.value?.row
+  if(!row?.episode_key || !row.scene_key)return
+  const clips=originalShots(props.reader.content!.ai_short_drama!.episodes,project.value,rangeRows.value,row.episode_key,row.scene_key)
+  return row.shot_keys?.map(key=>clips.get(key) ?? {key,file:undefined})
+})
 const playingRun = computed(() => !checking.value && (preview.value === 'run' || (!preview.value && latest.value === 'run')
   ? extraFilm.value?.run : !preview.value ? runFor(current.value,visibleMedia.value) : undefined))
 const runPoster = computed(() => {
@@ -835,7 +891,9 @@ const playerChoice = computed(() => {
   const pos = current.value.position
   const shot = shotFor(current.value)
   if (playingRun.value || !shot || !pos?.episode || !pos.scene || !writer.value || checking.value || inSequence.value ||
-      !visibleMedia.value || playableFile.value!==visibleMedia.value || !shot.result_file_ids.includes(visibleMedia.value) || !playback.value) return
+      !visibleMedia.value || playableFile.value!==visibleMedia.value || (!playingRange.value && !shot.result_file_ids.includes(visibleMedia.value)) || !playback.value) return
+  if (!preview.value && playingRange.value && !playingRange.value.selected &&
+      (ranges.value.get(current.value.key)?.filter(r=>r.file===visibleMedia.value).length ?? 0)>1) return
   return {target:{kind:'shot' as const,episode:pos.episode,scene:pos.scene,key:shot.key},label:shot.title,original:shot.overview || ''}
 })
 const playback = computed(() =>
@@ -1547,6 +1605,7 @@ function exportText() {
           </RouterLink>
         </div>
         <ProductionBoard
+          @tasks="acceptRows"
           :single="singleFilm(form, drama.episodes)"
           :reader="reader"
           :body="drama"
@@ -1736,11 +1795,12 @@ function exportText() {
                 :key="JSON.stringify([project.project_id, project.revision_id, current.key])"
                 :reader="reader"
                 :shots="playback"
-                :standalone="visibleMedia !== playback.current.file?.file_id && !current.files.includes(visibleMedia)"
+                :standalone="!playingRange && visibleMedia !== playback.current.file?.file_id && !current.files.includes(visibleMedia)"
+                :originals="originals" :quiet="!checking && !playingRange"
                 @play.capture="hold" @pointerdown.capture="hold"
                 @ready="playableFile=$event" @sequence="inSequence = $event"
                 :file="visibleMedia"
-                :label="navigation ? navigation.active.shot.title : filmShot ? (playback.current.file?.file_id === visibleMedia ? '本镜视频 · 已选用' : '本镜视频') : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
+                :label="playingRange ? playingRange.label : navigation ? navigation.active.shot.title : filmShot ? (playback.current.file?.file_id === visibleMedia ? '本镜视频 · 已选用' : '本镜视频') : (playback.current.file?.file_id === visibleMedia ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia)"
                 @preview="previewTake"
                 @denied="emit('denied')"
               />
@@ -1756,8 +1816,8 @@ function exportText() {
               />
               <div ref="reviewHost" />
               <DramaEditPanel v-if="playerChoice && reviewHost && !dirty && !busy && !generating && !recovery && !conflict"
-                :key="JSON.stringify([project.revision_id,current.key,visibleMedia])" :reader="reader" player-only shot-detail
-                :choices="[playerChoice]" :review-host="reviewHost" :playing-take="visibleMedia" @saved="refresh"/>
+                :key="JSON.stringify([project.revision_id,current.key,visibleMedia,playingRange?.key])" :reader="reader" player-only shot-detail
+                :choices="[playerChoice]" :review-host="reviewHost" :playing-take="visibleMedia" :playing-range="playingRange?.key" @tasks="acceptRows" @saved="refresh"/>
               <p v-if="shotCaption && !visibleMedia && !playingRun" class="shot-caption">{{ shotCaption }}</p>
               <MusicUsage v-if="listeningFile" :reader="reader" :file-id="listeningFile" />
               <p v-if="pictures && pictures.items.size && !visibleMedia">尚未指定展示版，请选择图片预览。</p>
@@ -2130,7 +2190,7 @@ function exportText() {
                   {{ generating?'核对中…':shotInfo.status==='preview'?'确认拍摄稿':checkAttempt || shotInfo.status==='submitted'?'查询原任务':'生成视频' }}
                 </button>
               </template>
-              <small v-if="shootStatus || !shotInfo" role="status">{{ shootHint }}</small>
+              <small v-if="shootHint && (shootStatus || !shotInfo)" role="status">{{ shootHint }}</small>
               <button v-if="retryShoot" class="btn" :disabled="generating || busy" @click="refresh">刷新拍摄稿</button>
               <RouterLink v-else-if="navigation" :to="link('production', continuePosition)">查看本镜详情</RouterLink>
             </div>

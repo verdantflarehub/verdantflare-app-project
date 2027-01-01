@@ -6,8 +6,7 @@ import {manuscriptText} from '../../platform/manuscript'
 import ProjectMedia from '../ProjectMedia.vue'
 import ShotPlayback from '../ShotPlayback.vue'
 import type { RunRef } from '../../platform/project-content'
-import { singleChoice } from '../../platform/shot-selection'
-import { editingSources } from '../../platform/drama-editing'
+import { singleChoice, originalShots, rangeKey } from '../../platform/shot-selection'
 import { workbench, type ReviewShots } from '../../platform/workbench'
 import ShotComparison from './ShotComparison.vue'
 import { reviewScope, newDecision, restoreDecision, candidateKey, type Decision } from '../../platform/crew-decision'
@@ -20,8 +19,8 @@ import { createProjectEditor, hasProjectEditRecovery, verifyEditReadback } from 
 import { allowsRewrite, previewChange, draftOf, checkEditAccess } from '../../platform/drama-rewrite'
 import { matchesPendingEdit, textComparison, orderedDramaEdit, type DramaChoice } from '../../platform/drama-edit'
 
-const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; playerOnly?: boolean; reviewHost?: HTMLElement; playingTake?: string; playingRun?: RunRef | null }>()
-const emit = defineEmits<{ saved: [] }>()
+const props = defineProps<{ reader: ProjectReader; choices: DramaChoice[]; shotDetail: boolean; playerOnly?: boolean; playingRange?: string; reviewHost?: HTMLElement; playingTake?: string; playingRun?: RunRef | null }>()
+const emit = defineEmits<{ saved: []; tasks:[rows:WorkItem[]] }>()
 const { appSDK, dashboardHost } = useHost()
 const project = props.reader.project!
 const open = ref(false), busy = ref(false), pending = ref(false), terminal = ref(false)
@@ -421,20 +420,9 @@ async function loadReviews(preserveMessage=false) {
       r.episode_key===target.episode && r.scene_key===target.scene && r.selection_event_id && r.selected_event_id)
     const next=reviewForShot(body.episodes, rows, target, project.manifest.files,project.revision_id)
     adopted.value=reviewForShot(body.episodes,rows,target,project.manifest.files,project.revision_id,true)
-    const originals=new Map<string,ReviewShots['current']>()
-    if ([...next,...adopted.value].some(item=>item.row.target_kind==='shot_range')) {
-      const ep=body.episodes.filter(e=>e.key===target.episode)
-      const singles=rows.filter(r=>r.target_kind==='shot')
-      const group=editingSources(ep,project.manifest.files,singles,project.revision_id)[0]
-      const board=workbench(project)
-      for (const clip of group?.scenes.find(s=>s.scene.key===target.scene)?.shots??[]) {
-        const key=clip.shot.key, manual=board['shot/'+clip.key]?.selected
-        const file=manual ? project.manifest.files.find(f=>manual.human && f.file_id===manual.value &&
-          f.content_ref.version_id===manual.file_version && /[.](mp4|mov|webm)$/i.test(f.path)) : clip.file
-        originals.set(key,{key,file})
-      }
-    }
-    originalClips.value=originals
+    if(props.playerOnly)emit('tasks',rows)
+    else originalClips.value=[...next,...adopted.value].some(item=>item.row.target_kind==='shot_range')
+      ? originalShots(body.episodes,project,rows,target.episode,target.scene) : new Map()
     reviews.value=next
     feedback.value=Object.fromEntries(next.map(({row})=>[candidateKey(row),readDraft(feedbackKey(row))||'']))
     const raw=readDraft(key)
@@ -498,7 +486,11 @@ function decide(row:WorkItem,action:Decision['action']){
       !(action==='restore_shots' ? activeRanges.value.includes(row) && target?.kind==='shot' && row.shot_keys?.includes(target.key)
         : reviews.value.some(item=>item.row===row))) return
   const item=reviews.value.find(item=>item.row===row)
-  if (item && inPlayer(item) && item.file.file_id!==props.playingTake) return
+  if (props.playerOnly) {
+    const shown=action==='restore_shots' ? adopted.value.find(entry=>entry.row.task_id===row.task_id &&
+      entry.row.selection_event_id===row.selection_event_id) : item
+    if (!shown || !inPlayer(shown) || shown.file.file_id!==props.playingTake) return
+  } else if (item && inPlayer(item) && item.file.file_id!==props.playingTake) return
   let previous:string|undefined
   if (action==='select' && row.target_kind==='shot_range') {
     const selected=activeRanges.value.find(r=>r.shot_keys?.some(k=>row.shot_keys?.includes(k)))
@@ -566,7 +558,8 @@ async function submitDecision(){
       if(request.action!=='restore_shots')reviews.value=reviews.value.filter(({row})=>candidateKey(row)!==candidateKey(request))
       if(request.action==='select'&&!adopted.value.some(({row})=>row.task_id===request.task_id&&row.generation===request.generation&&row.selected_event_id===request.submission.candidate_event_id)){
         reviewStatus.value+='尚未从当前修订核对到作品。'
-      }
+      } else if (props.playerOnly && request.action==='select') reviewStatus.value=''
+      else if (props.playerOnly && request.action==='restore_shots') reviewStatus.value='已恢复分镜选用。'
     }
   } catch (error) {
     if (!active()) return
@@ -687,10 +680,12 @@ const singleSelected=computed(()=>shot.value && {
   ...singleChoice(shot.value,adopted.value), unknown:failed.value || outdated.value || loading.value || unavailableRanges.value.length>0
 })
 function inPlayer(item:typeof reviews.value[number]) {
+  if (props.playingRange) return !!props.reviewHost && item.row.target_kind==='shot_range' &&
+    !item.row.timed_out && rangeKey(item.row)===props.playingRange && item.file.file_id===props.playingTake
   return !!props.reviewHost && item.kind==='video' && item.row.stage==='shooting' && item.row.target_kind==='shot' &&
     shot.value?.result_file_ids.includes(item.file.file_id)
 }
-const separateAdopted=computed(()=>props.playerOnly ? [] : adopted.value.filter(item=>!inPlayer(item)))
+const separateAdopted=computed(()=>adopted.value.filter(item=>props.playerOnly ? !!props.playingRange && inPlayer(item) : !inPlayer(item)))
 const visibleReviews=computed(()=>reviews.value.map(item=>({...item,inline:inPlayer(item)}))
   .filter(item=>item.inline ? item.file.file_id===props.playingTake : !props.playerOnly))
 const reviewableTakes=computed(()=>reviews.value.filter(inPlayer).map(item=>item.file.file_id))
@@ -796,7 +791,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <p v-if="playerOnly && !singleSelected?.unknown && !singleSelected?.combined && singleSelected?.file===playingTake && !reviewStatus">已选用</p>
+  <p v-if="playerOnly && !playingRange && !singleSelected?.unknown && !singleSelected?.combined && singleSelected?.file===playingTake && !reviewStatus">已选用</p>
   <p v-if="accessWarning" role="status">{{accessWarning}} <button v-if="outdated && !pending" class="btn" data-testid="refresh-project" @click="emit('saved')">读取最新项目</button></p>
   <section v-if="shot && frameVisible && !stale && frames.length" class="shot-review" aria-label="当前镜头作品">
     <header><h3>{{frame?.label||'选择镜头画面'}}</h3><button class="btn" aria-label="收起当前画面" @click="hideFrame">×</button></header>
@@ -814,8 +809,8 @@ onBeforeUnmount(() => {
       @click="reviewAction(() => decide(row,'restore_shots'))">恢复分镜选用</button>
   </section>
   <section v-for="{row,file,kind} in separateAdopted" :key="row.selected_event_id" class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}">
-    <h3>{{rangeLabel(row) || '已采用作品'}} · {{row.brief}}</h3>
-    <ShotPlayback v-if="row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
+    <h3 v-if="!playerOnly">{{rangeLabel(row) || '已采用作品'}} · {{row.brief}}</h3>
+    <ShotPlayback v-if="!playerOnly && row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
       :file="file.file_id" :originals="originalsFor(row)" label="已选用合拍版" @denied="mediaDenied"/>
     <div v-if="row.target_kind==='shot_range'" class="review-actions">
       <p>已选用整段，剪辑只放一次。{{row.inputs_changed?'分镜已修改，当前仍保留原合拍版。':''}}</p>
@@ -828,7 +823,7 @@ onBeforeUnmount(() => {
   </section>
   <section v-if="key && !stale && (decision || reviewStatus || failed)" class="shot-review" aria-label="审核进度">
     <p v-if="reviewStatus" role="status">{{ reviewStatus }}</p>
-    <button v-if="!paused && (failed||reviewStatus)" class="btn" :disabled="busy || loading || verifying" data-testid="reload-reviews" @click="loadReviews()">重新读取制作任务</button>
+    <button v-if="!paused && (failed||reviewStatus && !playerOnly)" class="btn" :disabled="busy || loading || verifying" data-testid="reload-reviews" @click="loadReviews()">重新读取制作任务</button>
     <div v-if="decision" class="review-actions">
       <strong>上次{{decision.action==='restore_shots'?'恢复分镜':decision.action==='select'?'采用':'返修'}}尚未确认</strong>
       <p v-if="decision.submission.note">{{decision.submission.note}}</p>
@@ -838,7 +833,7 @@ onBeforeUnmount(() => {
   <Teleport v-for="{row,file,kind,originals,inline} in visibleReviews" :key="candidateKey(row)" :to="reviewHost" :disabled="!inline">
   <section class="shot-review" :class="{'range-review':row.target_kind==='shot_range'}" :aria-label="'待审 · '+row.brief">
     <h3 v-if="!inline">待审作品 · {{rangeLabel(row) ? rangeLabel(row)+' · '+row.brief : row.brief}}</h3>
-    <ShotPlayback v-if="row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
+    <ShotPlayback v-if="!playerOnly && row.target_kind==='shot_range'" :reader="reader" :shots="{current:{key:rangeLabel(row),file:undefined}}"
       :file="file.file_id" :originals="originalsFor(row)" label="合拍版" @denied="mediaDenied"/>
     <ShotComparison v-else-if="originals.length" :reader="reader" :candidate="file.file_id" :originals="originals"
       @denied="mediaDenied"/>

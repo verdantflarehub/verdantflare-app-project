@@ -12,7 +12,7 @@ import { workMedia, importedOutputs, stageNames, readProduction, currentWork, ep
 import type { ProjectFile } from '../../platform/project-content'
 import type { DramaBody } from '../../platform/drama-edit'
 const refreshProject=ref(false)
-const emit=defineEmits<{refresh:[]}>()
+const emit=defineEmits<{refresh:[]; tasks:[items:WorkItem[]]}>()
 const props = defineProps<{
   single?:boolean; reader:ProjectReader; body: DramaBody; files: ProjectFile[]; projectId: string; revision: string; authorized: boolean
   link: (change:Record<string,string|undefined>)=>RouteLocationRaw
@@ -25,6 +25,7 @@ const season=ref(''), search=ref('')
 const seasons=computed(()=>Array.from(new Set(episodes.value.map(e=>seasonOf(e.ep.title)).filter(Boolean))))
 const visibleEpisodes=computed(()=>episodes.value.filter(({ep},i)=>
   (!season.value || seasonOf(ep.title)===season.value) && episodeMatches(ep.title,i,search.value)))
+watch(rows,items=>emit('tasks',items))
 watch(season,()=>remember())
 watch([season,search],()=>{if(selectedEpisode.value&&!visibleEpisodes.value.some(e=>e.ep.key===selectedEpisode.value))filterEpisode('')})
 const work = computed(()=>currentWork(props.body.episodes, rows.value,props.files,props.revision))
