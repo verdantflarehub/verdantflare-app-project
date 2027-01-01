@@ -47,6 +47,12 @@ export function hostNavigation(send: (path: string) => Promise<void>, restore: (
 export function bindProjectNavigation(router: Router, host: AppSDK['navigation']) {
   let disposed = false, revision = host.get().revision
   const hostPaths = new Set<string>()
+  function localPath(path: string) {
+    // router.replace serializes the parsed query again. Compare its spelling
+    // for both the pending request and the echoed route (shot/SH002 vs %2F).
+    const route = router.resolve(canonicalRoute('project', path))
+    return router.resolve({ path: route.path, query: route.query }).fullPath
+  }
   function followHost(path: string) {
     if (path === router.currentRoute.value.fullPath) return
     hostPaths.add(path)
@@ -54,12 +60,12 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
   }
   const navigation = hostNavigation(
     path => host.request({ target: 'app', path }),
-    () => followHost(canonicalRoute('project', host.get().path)),
+    () => followHost(localPath(host.get().path)),
   )
   const stopRoute = host.subscribe(route => {
     if (disposed || route.revision <= revision) return
     revision = route.revision
-    const path = canonicalRoute('project', route.path)
+    const path = localPath(route.path)
     if (navigation.accept(path)) followHost(path)
   })
   // Visible storyboards and shooting must survive a reload. As with

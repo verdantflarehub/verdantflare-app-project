@@ -180,3 +180,39 @@ test('a shot change within the creative desk remains immediate',async t=>{
   assert.equal(requests.length,1)
   requests[0].finish()
 })
+
+for(const [kind,base,key] of [
+  ['creative',film,'shot'],
+  ['legacy',film.replace('creative_video','video'),'board'],
+]) {
+  test(kind+' opens a specific shot when the host escapes the slash in its query',async t=>{
+    const from=base+'storyboards&shot=SH002'
+    const desk=base+'desk&target='+key+'/SH002'
+    const {router,current,requests,confirm,stop}=await mount(from)
+    t.after(stop)
+    await router.push(desk)
+    assert.equal(current(),from)
+    requests[0].finish()
+    await settled()
+    await confirm(canonicalRoute('project',desk))
+    assert.equal(current(),desk)
+    assert.equal(requests.length,1)
+  })
+}
+test('a delayed encoded desk address cannot override the following shot',async t=>{
+  const first=film+'desk&target=shot/SH002'
+  const next=film+'desk&target=shot/SH003'
+  const from=film+'storyboards'
+  const {router,current,requests,confirm,stop}=await mount(from)
+  t.after(stop)
+  await router.push(first)
+  await router.push(next)
+  requests[0].finish()
+  await settled()
+  await confirm(canonicalRoute('project',first))
+  assert.equal(current(),from)
+  requests[1].finish()
+  await confirm(canonicalRoute('project',next))
+  assert.equal(current(),next)
+  assert.equal(requests.length,2)
+})
