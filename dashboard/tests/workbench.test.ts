@@ -1326,3 +1326,91 @@ test('an unattached result remains accessible alongside the archived film only o
   assert.doesNotMatch(view.html(), /本镜回片 · 未归档/)
   assert.equal(shot.selected_result_file_id,file.file_id)
 })
+
+test('formal film desk checks this frame before review, generation or querying the same attempt', async t=>{
+  const oldWindow=globalThis.window, observer=globalThis.IntersectionObserver
+  globalThis.window={localStorage:{getItem:()=>null}}
+  globalThis.IntersectionObserver=class {
+    constructor(callback){this.callback=callback}
+    observe(target){this.callback([{target,isIntersecting:true,intersectionRect:{width:240,height:150}}])}
+    unobserve(){}
+    disconnect(){}
+  }
+  t.after(()=>{globalThis.window=oldWindow;globalThis.IntersectionObserver=observer})
+  const calls=[]
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,production_phase:'preview',
+    manifest:{category:'creative_video',name:'风铃',domain_documents:[{document_type:'project-content'}],
+      files:[{file_id:id(3),path:'Production/S03/'+id(4)+'/start.png',content_ref:{version_id:id(5)}}]}}
+  const reader={project,content:{creative_video:{shots:[{key:'S03',storyboard_file_id:id(3),take_keys:[],planned_frames:144}],
+    sequences:[],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}},thumbnail:async()=> 'blob:frame'}
+  let mode='preview'
+  const ui=renderer({capability:async(name,input)=>{
+    assert.equal(name,'project.creation')
+    assert.equal(input.object,'shot/S03')
+    calls.push(input.action)
+    if(input.action!=='shoot_info')return {status:'cancelled'}
+    if(mode==='unsupported')throw Error('unavailable')
+    if(mode==='other_shot')return {status:mode}
+    return {model:'minimax-h3-ref2va',prompt:'<Picture 1> 风铃晃动',seconds:6,status:project.production_phase,
+      frameFile:id(3),frameVersion:mode==='mismatch'?id(8):id(5),pending:mode==='submitted'}
+  }})
+  for(mode of ['preview','approved','submitted','mismatch','other_shot','unsupported','unprepared']){
+    calls.length=0
+    project.production_phase=mode==='unprepared'?'':['preview','submitted'].includes(mode)?mode:'approved'
+    const page=await ui.mount('components/ProjectWorkbench.vue',{reader,page:'desk',focus:'shot/S03',link:()=>'/projects'},'/projects',{routerView:true})
+    try{
+      assert.doesNotMatch(page.html(),/按原拍摄流程继续|进入拍摄流程/)
+      if(['mismatch','unsupported','other_shot','unprepared'].includes(mode)){
+        assert.doesNotMatch(page.html(),/shoot-action|生成视频|风铃晃动/)
+        assert.match(page.html(),{mismatch:/不一致/,unsupported:/暂时无法核对/,other_shot:/属于另一镜/,unprepared:/暂无可核对/}[mode])
+        assert.deepEqual(calls,mode==='unprepared'?[]:['shoot_info'])
+        continue
+      }
+      assert.match(page.html(),/风铃晃动/)
+      assert.match(page.html(),/minimax-h3-ref2va · 6 秒/)
+      if(mode!=='submitted'){
+        await page.click('shoot-action')
+        assert.deepEqual(calls,['shoot_info'])
+        await page.imageLoaded('本镜首帧')
+      }
+      assert.match(page.html(),{preview:/确认拍摄稿/,approved:/生成视频/,submitted:/查询原任务/}[mode])
+      await page.click('shoot-action')
+      assert.deepEqual(calls,['shoot_info',{preview:'shoot_approve',approved:'shoot',submitted:'shoot_status'}[mode]])
+    }finally{page.unmount()}
+  }
+})
+
+test('drama uses the same shooting image on both sides and never reopens a rejected take as the default',async t=>{
+  const oldWindow=globalThis.window, observer=globalThis.IntersectionObserver
+  globalThis.window={localStorage:{getItem:()=>null}}
+  globalThis.IntersectionObserver=class {
+    constructor(callback){this.callback=callback}
+    observe(target){this.callback([{target,isIntersecting:true,intersectionRect:{width:240,height:150}}])}
+    unobserve(){}
+    disconnect(){}
+  }
+  t.after(()=>{globalThis.window=oldWindow;globalThis.IntersectionObserver=observer})
+  const files=['board.png','key.png','bad.mp4'].map((path,i)=>({file_id:id(i+3),path,
+    content_ref:{version_id:id(i+10),artifact_id:id(i+20),store_id:id(30)}}))
+  const versions=['storyboard','keyframe','shot_video'].map((purpose,i)=>({
+    key:purpose,purpose,label:purpose,review:{state:i===2?'rejected':'approved'},
+    file_refs:[{...files[i],purpose:i===2?'video':'image'}]}))
+  const shot={key:'SH1',title:'江边',versions,duration_seconds:5,reference_file_ids:[],
+    selected_versions:versions.slice(0,2).map(v=>({purpose:v.purpose,version_key:v.key})),result_file_ids:[id(5)]}
+  const episodes=[{key:'e',title:'上集',scenes:[{key:'s',title:'渡口',shots:[shot]}]}]
+  const row={candidate:{value:id(5),file_version:id(12),human:true,version:id(8)}}
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,
+    manifest:{category:'ai_short_drama',files,domain_documents:[{document_type:'project-content'}],
+      extensions:{'studio.workbench':{'shot/e/s/SH1':row}}}}
+  const reader={project,thumbnail:async id=>'blob:'+id,content:{ai_short_drama:{episodes,globals:[],deliverables:[],usages:[],continuity:[]}}}
+  const ui=renderer()
+  const page=await ui.mount('components/ProjectWorkbench.vue',{reader,page:'desk',focus:'shot/e/s/SH1',link:()=>'/projects'},'/projects',{routerView:true})
+  t.after(()=>page.unmount())
+  assert.match(page.html(), /计划 5 秒/)
+  const images=page.html().match(/<button[^>]*image-open[^>]*><img [^>]*>/g) || []
+  assert.equal(images.length,2)
+  assert.ok(images.every(image=>image.includes('src="blob:'+id(4)+'"')))
+  assert.ok(!page.html().includes('src="blob:'+id(3)+'"'))
+  assert.doesNotMatch(page.html(),/▶ 播放视频|进入拍摄流程|生成视频/)
+  assert.match(page.html(), /还没有拍摄视频/)
+})

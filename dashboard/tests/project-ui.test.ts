@@ -1006,6 +1006,8 @@ test('shooting retains the scene, draft and human direction across the panorama 
   assert.match(page.html(), /低机位跟拍 · 接住绳子再回头/)
   assert.doesNotMatch(page.html(), /分镜与动作 · 接住绳子再回头/)
   assert.ok(page.html().includes('/production/shots/'+where+'SH003'))
+  assert.match(page.html(), /短剧暂不能在这里直接拍摄/)
+  assert.doesNotMatch(page.html(), /进入拍摄流程|按原拍摄流程继续/)
   await page.input('workbench-input','留住灯影')
   await page.change('shot-scene','second')
   assert.doesNotMatch(page.html(), /留住灯影/)

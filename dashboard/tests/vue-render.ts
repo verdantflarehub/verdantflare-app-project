@@ -123,6 +123,15 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
         target.props.onToggle({ currentTarget: Object.assign(target, { open }) })
         await settle()
       }
+      async function imageLoaded(label: string) {
+        function findImage(n:Node):Node|undefined {
+          return n.tag==='img' && n.props.alt===label ? n : n.children.map(findImage).find(Boolean)
+        }
+        const el=findImage(root)
+        if(!el || typeof el.props.onLoad!=='function')throw Error('Missing image: '+label)
+        el.props.onLoad({target:{naturalWidth:640,naturalHeight:360}})
+        await settle(2)
+      }
       async function mediaMetadata(testid: string, duration: number, currentTime = 0) {
         const el = find(testid)
         if (!el || typeof el.props.onLoadedmetadata !== 'function') throw Error('Missing media: ' + testid)
@@ -158,7 +167,7 @@ export function renderer(options: { capability?: (name:string,target:unknown,opt
       async function navigate(to: string) { await router.push(to); await settle() }
       // v-model updates the live value property, not the HTML attribute.
       const inputValue = (testid:string) => (find(testid) as (Node & {value:string}) | undefined)?.value
-      return { html: () => serialize(root), inputValue, settle, click, toggle, mediaMetadata, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
+      return { html: () => serialize(root), inputValue, settle, click, toggle, imageLoaded, mediaMetadata, fill, input, change, submit, navigate, unmount: () => app.unmount(), router }
     },
     /** The client-mode instance of a source module, e.g. to throw the same MCPRequestError class the page checks. */
     module(path: string) { return load(resolve(frontend, 'src', path), false) },

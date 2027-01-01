@@ -447,8 +447,8 @@ function shotFor(item: WorkObject){
   return props.reader.content?.ai_short_drama?.episodes.find(ep => ep.key === item.position?.episode)
     ?.scenes.find(scene => scene.key === item.position?.scene)?.shots.find(shot => shot.key === item.position?.shot)
 }
-const firstFrame=computed(()=>{
-  const item=current.value,shot=shotFor(item)
+function shootingFrame(item: WorkObject){
+  const shot=shotFor(item)
   if(shot){
     const pin=data.value[item.key.replace(/^shot\//,'frame/')]?.adopted
     const frames=shotFrames(shot,shotFiles.value,pin)
@@ -456,46 +456,94 @@ const firstFrame=computed(()=>{
   }
   return props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.storyboard_file_id ??
     props.reader.content?.video?.storyboards.find(t=>t.key===item.position?.item)?.image_file_id
+}
+const firstFrame=computed(()=>shootingFrame(current.value))
+const shotSeconds=computed(()=>{
+  const item=current.value
+  const planned=props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.planned_frames
+  return shotFor(item)?.duration_seconds || (planned ? planned/24 :
+    props.reader.content?.video?.storyboards.find(t=>t.key===item.position?.item)?.duration_seconds)
 })
 const reviewedProject=computed(()=>category.value==='creative_video' && /^shot\/[^/]+$/.test(current.value.key) &&
   project.value.can_write && project.value.revision_id===project.value.head_revision_id &&
-  ['approved','submitted'].includes(project.value.production_phase||''))
-const shootStatus=ref(''),checkAttempt=ref(false)
-const approvedShoot=ref<{model:string;seconds:number;prompt:string;pending:boolean}>()
-watch([reviewedProject,()=>current.value.key,()=>project.value.revision_id,()=>props.page],async(_,__,cleanup)=>{
+  ['preview','approved','submitted'].includes(project.value.production_phase||''))
+const shootStatus=ref(''), checkAttempt=ref(false), retryShoot=ref(false)
+type ShotInfo = {model:string;seconds:number;prompt:string;pending:boolean;status:string;frameFile:string;frameVersion:string}
+const shotInfo=ref<ShotInfo>()
+const frameReady=ref(false)
+const needsFrame=computed(()=>!checkAttempt.value && shotInfo.value?.status!=='submitted' && !frameReady.value)
+watch([firstFrame,()=>current.value.key,()=>project.value.revision_id,skill,()=>props.page],()=>{frameReady.value=false})
+const shootHint=computed(()=>{
+  if (shootStatus.value) return shootStatus.value
+  if (!project.value.can_write || project.value.revision_id!==project.value.head_revision_id) return '只读'
+  switch (project.value.production_phase) {
+    case 'planned': return '已排好镜头，等待本镜拍摄稿。'
+    case 'failed': return '拍摄未成功，需核对原任务。'
+    case 'archived': return filmVideos.value.has(current.value.key) ? '' : '本镜尚未收到视频。'
+    case 'cut': return '已进入剪辑。'
+  }
+  if (category.value==='ai_short_drama') return '短剧暂不能在这里直接拍摄。可保存本镜要求。'
+  if (category.value==='video') return '旧版项目暂不能直接拍摄。可保存本镜要求。'
+  return '本镜暂无可核对的拍摄稿。可保存拍摄要求。'
+})
+watch([reviewedProject,()=>current.value.key,project,firstFrame,()=>props.page],async(_,__,cleanup)=>{
   shootStatus.value=''
-  checkAttempt.value=false
-  approvedShoot.value=undefined
+  checkAttempt.value=retryShoot.value=false
+  shotInfo.value=undefined
   if(!reviewedProject.value || props.page!=='desk')return
   const op=new AbortController()
   cleanup(()=>op.abort())
+  shootStatus.value='正在核对本镜拍摄稿…'
   try {
     const info=await appSDK.capabilities.call('project.creation',{
       action:'shoot_info',medium:'video',object:current.value.key,projectId:project.value.project_id,revisionId:project.value.revision_id
-    },{signal:op.signal}) as {model:string;seconds:number;prompt:string;pending:boolean}
-    if(op.signal.aborted || !info?.model || !info.prompt || !Number.isInteger(info.seconds))return
-    approvedShoot.value=info
+    },{signal:op.signal}) as ShotInfo
+    if(op.signal.aborted)return
+    if(info?.status==='other_shot'){
+      shootStatus.value='当前拍摄稿属于另一镜，本镜尚未签发。'
+      return
+    }
+    if(!info?.model || !info.prompt || !Number.isInteger(info.seconds) || info.status!==project.value.production_phase ||
+       typeof info.pending!=='boolean')throw Error('INVALID_SHOT')
+    if(!firstFrame.value || info.frameFile!==firstFrame.value || !info.frameVersion ||
+       info.frameVersion!==fileVersion(firstFrame.value)){
+      shootStatus.value='首帧与当前分镜不一致，请重新核对拍摄稿。'
+      retryShoot.value=true
+      return
+    }
+    shotInfo.value=info
     checkAttempt.value=info.pending
-  } catch { /* Other shots retain their original workflow. */ }
+    shootStatus.value=''
+  } catch {
+    if(op.signal.aborted)return
+    shootStatus.value='暂时无法核对本镜拍摄稿。'
+    retryShoot.value=true
+  }
 },{immediate:true})
 async function shoot(){
-  if(!approvedShoot.value || generating.value || dirty.value || busy.value)return
+  const info=shotInfo.value
+  if(!info || needsFrame.value || generating.value || dirty.value || busy.value || retryShoot.value)return
   const object=current.value.key, {project_id:projectId,revision_id:revisionId}=project.value
-  const action=checkAttempt.value || project.value.production_phase==='submitted' ? 'shoot_status':'shoot'
+  const action=info.status==='preview'?'shoot_approve':checkAttempt.value || info.status==='submitted'?'shoot_status':'shoot'
   generating.value=true
   try{
     const result=await appSDK.capabilities.call('project.creation',{projectId,revisionId,object,medium:'video',action}) as {status:string}
-    if(!alive || object!==current.value.key || revisionId!==project.value.revision_id)return
+    if(!alive || info!==shotInfo.value)return
     if(result.status==='cancelled'){shootStatus.value='已取消，未提交。';return}
+    if(result.status==='reviewed' || result.status==='archived' || result.status==='submitted' || result.status==='failed'){
+      retryShoot.value=true
+      shootStatus.value='请刷新核对最新进度。'
+      await refresh()
+      return
+    }
+    if(action==='shoot_approve')throw Error('INVALID_REVIEW')
     checkAttempt.value=result.status!=='approved'
-    if(result.status==='archived' || result.status==='submitted'){await refresh();return}
     if(result.status==='approved'){shootStatus.value='未提交，可重新核对费用。';return}
-    shootStatus.value=['accepted','submitted','running','collecting'].includes(result.status)?'已受理，正在拍摄。':
-      result.status==='failed'?'拍摄失败，请核对原任务。':'请核对原任务，未重复提交。'
+    shootStatus.value=['accepted','running','collecting'].includes(result.status)?'已受理，正在拍摄。':'请核对原任务，未重复提交。'
   }catch{
-    if(alive && object===current.value.key && revisionId===project.value.revision_id){
-      checkAttempt.value=true
-      shootStatus.value='未能核对拍摄结果，请查询原任务。'
+    if(alive && info===shotInfo.value){
+      retryShoot.value=true
+      shootStatus.value='未能核对结果，请刷新确认。'
       await refresh()
     }
   }finally{generating.value=false}
@@ -513,10 +561,17 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
   if (!frame) return
   const valid = new Set(choices.map(o => o.file))
   const path = (id: string) => valid.has(id) ? fileName(id) : undefined
-  const board = stagePreview(frame, 'boards', path)
-  return shotVideo(frame,shotFiles.value,take?.file_id) ||
-    (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) && mediaKind(fileName(candidate.value))==='video' && candidate.value) ||
-    choices.find(o => o.selected && mediaKind(fileName(o.file))==='image')?.file || board.fileId || undefined
+  const movie = shotVideo(frame,shotFiles.value,take?.file_id)
+  if (movie) return movie
+  if (candidate?.file_version && candidate.file_version === fileVersion(candidate.value) && valid.has(candidate.value) &&
+      mediaKind(fileName(candidate.value))==='video' &&
+      !frame.versions?.some(v=>v.purpose==='shot_video' && v.file_refs.some(r=>r.file_id===candidate.value))) return candidate.value
+  const selectedFrame = shootingFrame(item)
+  if (selectedFrame) return selectedFrame
+  // Ambiguous or broken selections cannot silently turn another image into the shooting frame.
+  if (data.value[item.key.replace(/^shot\//,'frame/')]?.adopted?.human || frame.image_file_id ||
+      frame.selected_versions?.some(s=>s.purpose==='keyframe' || s.purpose==='storyboard')) return
+  return stagePreview(frame, 'boards', path).fileId || undefined
 }
 const covers = computed(() => new Map(panoramaItems.value.filter(o => o.formal && navigation.value).map(o => [
   o.key, defaultShotMedia(o, shotPreviewOptions(project.value, props.reader.content, o, data.value)),
@@ -1797,16 +1852,18 @@ function exportText() {
         <div class="box editor">
           <div class="row">
             <h3>{{ skill ? '本次要求' : script ? '故事起点' : shooting ? '拍摄要求' : config.prompt }}</h3>
+            <small v-if="shooting && shotSeconds && !skill && !shotInfo">计划 {{ Number(shotSeconds.toFixed(2)) }} 秒</small>
             <select :disabled="generating" v-model="skill" data-testid="choose-skill" aria-label="VF 技能">
               <option value="">VF 技能</option>
               <option v-for="[name] in config.skills" :key="name">{{ name }}</option>
             </select>
           </div>
           <div v-if="firstFrame && !skill" class="shoot-frame">
-            <ProjectMedia :key="firstFrame" :reader="reader" :file-id="firstFrame" kind="image" label="本镜首帧" thumbnail contain/>
+            <ProjectMedia :key="project.revision_id + current.key + firstFrame" :reader="reader" :file-id="firstFrame" kind="image" label="本镜首帧"
+              thumbnail contain @image-size="(width,height)=>frameReady=width>0 && height>0" @denied="emit('denied')"/>
             <span>首帧</span>
           </div>
-          <fieldset v-if="!approvedShoot || skill" :disabled="busy || generating || !writer || recovery">
+          <fieldset v-if="!project.production_phase || skill" :disabled="busy || generating || !writer || recovery">
             <template v-if="script && !skill">
               <label v-if="form === 'adapt'"
                 >原作片段<textarea rows="5" :value="read('source')" @input="input('source', $event)" />
@@ -1963,8 +2020,7 @@ function exportText() {
             >
               取消换用
             </button>
-            <small v-if="project.production_phase">本片正在制作，请在原镜头继续修改。</small>
-            <small v-if="!project.production_phase || (writer && note)">{{ writer ? note : '只读' }}</small>
+            <small v-if="!project.production_phase && (!writer || note)">{{ writer ? note : '只读' }}</small>
           </div>
           <div v-for="(value, k) in changes" :key="k" class="prior">
             <p v-if="fields[k] || needsReview(k)">已保存的{{ labels[k] || k }} · {{ showValue(k, fields[k]?.value || '') }}</p>
@@ -2025,20 +2081,19 @@ function exportText() {
             </div>
           </div>
           <div v-if="!script && !missingVersion && (writer || project.production_phase)" :hidden="!!skill">
-            <div v-if="approvedShoot" class="shoot-approved">
-              <p>{{ approvedShoot.prompt }}</p>
-              <p>{{ approvedShoot.model }} · {{ approvedShoot.seconds }} 秒 · 已审稿</p>
-              <button class="btn primary" :disabled="generating || dirty || busy" @click="shoot">
-                {{generating?'核对中…':checkAttempt || project.production_phase==='submitted'?'查询原任务':'生成视频'}}
-              </button>
-              <small role="status">{{shootStatus}}</small>
+            <div v-if="formal || project.production_phase" class="shoot-approved">
+              <template v-if="shotInfo">
+                <p>{{ shotInfo.prompt.replace(/^<Picture 1>\s*/, '') }}</p>
+                <p>{{ shotInfo.model }} · {{ shotInfo.seconds }} 秒 · {{ shotInfo.status==='preview'?'待确认':'已审稿' }}</p>
+                <small v-if="needsFrame">首帧显示后即可确认。</small>
+                <button v-if="!retryShoot" class="btn primary" data-testid="shoot-action" :disabled="generating || dirty || busy || needsFrame" @click="shoot">
+                  {{ generating?'核对中…':shotInfo.status==='preview'?'确认拍摄稿':checkAttempt || shotInfo.status==='submitted'?'查询原任务':'生成视频' }}
+                </button>
+              </template>
+              <small v-if="shootStatus || !shotInfo" role="status">{{ shootHint }}</small>
+              <button v-if="retryShoot" class="btn" :disabled="generating || busy" @click="refresh">刷新拍摄稿</button>
+              <RouterLink v-else-if="navigation" :to="link('production', continuePosition)">查看本镜详情</RouterLink>
             </div>
-            <RouterLink
-              v-else-if="formal || project.production_phase"
-              class="btn"
-              :to="link(category === 'ai_short_drama' ? 'production' : 'shots', continuePosition)"
-              >{{ navigation ? '本镜暂不支持直接生成，进入拍摄流程' : '按原拍摄流程继续' }}</RouterLink
-            >
             <WorkbenchGeneration
               v-else
               :key="current.key"
@@ -2061,7 +2116,7 @@ function exportText() {
 
 <style scoped>
 .shoot-frame {display:flex;align-items:center;gap:10px;margin:8px 0}
-.shoot-frame :deep(.project-media){width:94px}
+.shoot-frame :deep(.project-media){width:94px;height:72px;flex:none}
 .shoot-approved {display:grid;gap:12px}
 .workbench {
   color: var(--ink);
@@ -2183,11 +2238,13 @@ fieldset {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 .shot-cards :deep(.media-state), .shooting :deep(.media-state) { min-height: 0; }
+.shoot-frame :deep(.image-open),
 .shot-cards :deep(.video-open),
 .shot-cards :deep(.image-open),
 .shooting :deep(.image-open) {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
+.shoot-frame :deep(.image-open img),
 .shot-cards :deep(.video-poster),
 .shot-cards :deep(.image-open img),
 .shooting :deep(.image-open img) {
