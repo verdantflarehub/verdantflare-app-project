@@ -28,11 +28,12 @@ const image = ref(props.mode === 'cover' ? coverFile(props.reader.content) || ''
 const position = ref(props.reader.content?.cover_position || defaultCoverPosition())
 const fill=ref(!!image.value && !!props.reader.content?.cover_position)
 const automatic=ref(!props.reader.content?.cover_file_id && !props.reader.content?.cover_placeholder)
-const previewCover = computed(() => {
+const automaticCover = computed(() => {
   const content = baseReader.value.content
-  if (!automatic.value || !content) return image.value
+  if (props.mode !== 'cover' || !content) return null
   return dramaPoster({...content, cover_file_id:null, cover_placeholder:false}, project.value.manifest.files).file
 })
+const previewCover = computed(() => automatic.value ? automaticCover.value : image.value)
 watch(image, () => { position.value = defaultCoverPosition();fill.value=false })
 const coverNames=computed(()=>{
  const names=new Map<string,string>()
@@ -44,10 +45,12 @@ const coverNames=computed(()=>{
  for(const shot of content?.creative_video?.shots||[])if(shot.storyboard_file_id)names.set(shot.storyboard_file_id,shot.key+' · 分镜')
  for(const asset of content?.ai_short_drama?.globals||[])for(const v of asset.versions)
    for(const r of v.file_refs)names.set(r.file_id,asset.name+' · '+v.label)
- for(const ep of baseReader.value.content?.ai_short_drama?.episodes||[])for(const scene of ep.scenes)for(const shot of scene.shots){
-  if(shot.image_file_id)names.set(shot.image_file_id,shot.title)
-  for(const version of shot.versions)for(const file of version.file_refs)
-   if(!names.has(file.file_id))names.set(file.file_id,shot.title+' · '+version.label)
+ const shots=content?.ai_short_drama?.episodes.flatMap(ep=>ep.scenes.flatMap(scene=>scene.shots)) || []
+ for(const shot of shots) {
+  if(shot.image_file_id && !names.has(shot.image_file_id)) names.set(shot.image_file_id,shot.title)
+ }
+ for(const shot of shots) for(const version of shot.versions) for(const file of version.file_refs) {
+  if(!names.has(file.file_id)) names.set(file.file_id,version.label.startsWith(shot.title) ? version.label : shot.title+' · '+version.label)
  }
  return names
 })
@@ -123,7 +126,9 @@ const title = { 'object-text':'MCP 对话 · '+props.textTarget?.title, rename: 
 const images = computed(() => {
   const files=project.value.manifest.files.filter(f => !f.path.startsWith("workbench/mask/") && /\.(png|jpe?g|webp|gif)$/i.test(f.path))
   const current=baseReader.value.content?.cover_file_id
-  return props.mode==='cover' ? files.sort((a,b)=>Number(b.file_id===current)-Number(a.file_id===current)) : files
+  if (props.mode !== 'cover') return files
+  const rank = (id:string) => id === current ? 0 : id === automaticCover.value ? 1 : coverNames.value.has(id) ? 2 : 3
+  return files.sort((a,b)=>rank(a.file_id)-rank(b.file_id))
 })
 let alive = true, editor: ReturnType<typeof createProjectEditor> | undefined
 const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
@@ -310,7 +315,7 @@ onBeforeUnmount(() => { alive = false; clearMusic(); editor?.dispose(); if (base
         <p v-else-if="automatic" class="muted">暂无自动封面，可在下方选图。</p>
         <div class="cover-choices">
           <button type="button" v-for="(f,i) in images" :key="f.file_id" :disabled="busy || hidden" :aria-pressed="!automatic && image===f.file_id" @click="automatic=false;image=f.file_id">
-            <ProjectMedia inert :reader="baseReader" :file-id="f.file_id" thumbnail contain kind="image" label="封面候选"/>
+            <ProjectMedia inert :reader="baseReader" :file-id="f.file_id" thumbnail contain cover-preview kind="image" label="封面候选"/>
             {{coverNames.get(f.file_id)||'图片 '+(i+1)}}
           </button>
         </div>

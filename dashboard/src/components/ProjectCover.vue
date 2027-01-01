@@ -6,7 +6,6 @@ import ProjectMedia from './ProjectMedia.vue'
 import { useVisible } from '../platform/visible'
 import { defaultCoverPosition, type CoverPosition } from '../platform/cover-position'
 import { cardMovie, dramaPoster, dramaProgress, type CardMovie, type RecentTask } from '../platform/drama-card'
-import DramaIcon from './drama/DramaIcon.vue'
 const status=ref(''), fill=ref(false)
 const emit = defineEmits<{
   access: [item: ProjectItem, rights: Pick<ProjectItem, 'can_write' | 'can_delete'> | 401 | 403]
@@ -56,65 +55,42 @@ onBeforeUnmount(() => { generation++; reader.value?.dispose() })
 
 <template>
   <div ref="root" class="project-cover">
-    <ProjectMedia
-      v-if="reader && fileID"
-      :reader="reader"
-      :file-id="fileID"
-      kind="image"
-      :label="project.name"
-      thumbnail
-      :edge="640"
-      :contain="!fill"
-      :object-position="fill ? position : undefined"
-    />
-    <DramaIcon v-else-if="project.category==='ai_short_drama'" kind="film" class="placeholder"/>
-    <span v-else aria-hidden="true">{{
-      project.category === "music"
-        ? "♫"
-        : project.category === "video"
-          ? "▷"
-          : "◉"
-    }}</span>
-
-    <slot />
-    <slot v-if="movie && $slots.movie" name="movie" :movie="movie" />
-    <small v-else-if="status" class="cover-progress" data-testid="card-progress">{{status}}</small>
+    <ProjectMedia v-if="reader && fileID" :reader="reader" :file-id="fileID" kind="image"
+      :label="project.name" thumbnail :edge="640" :contain="!fill" cover-preview
+      :object-position="fill ? position : undefined" />
+    <strong v-else aria-hidden="true">{{ project.name }}</strong>
   </div>
+  <slot :movie="movie" :status="status">
+    <small v-if="status">{{status}}</small>
+  </slot>
 </template>
 
 <style scoped>
-.project-cover .placeholder { width:38px; height:38px; color:var(--muted) }
-.cover-progress {
-  position:absolute; z-index:1; left:10px; background:rgba(12,16,22,.82); color:#fafafa;
-  padding:5px 9px; font-size:12px; line-height:1.4; border-radius:6px;
-  max-width:calc(100% - 20px); white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
-  font-variant-numeric:tabular-nums; pointer-events:none;
-}
-.cover-progress {bottom:10px}
-:slotted(.play-card) {
-  position:absolute; bottom:10px; left:10px; z-index:1; max-width:calc(100% - 20px);
-  background:rgba(12,16,22,.86); color:white; padding:8px 10px; border-radius:7px;
-  font-size:13px; line-height:1.4; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
-}
-:slotted(.play-card:hover), :slotted(.play-card:focus-visible) { text-decoration:underline; background:#0c1016 }
-
 .project-cover {
   position:relative;
-  aspect-ratio: 16 / 10;
-  display: grid;
-  place-items: center;
-  background: var(--subtle);
-  border-bottom: 1px solid var(--line);
+  aspect-ratio:16/10;
+  display:grid;
+  grid-template:minmax(0,1fr)/minmax(0,1fr);
+  place-items:center;
+  overflow:hidden;
+  container-type:inline-size;
+  background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--subtle)), var(--subtle));
 }
-.project-cover > span {
-  font-size: 56px;
-  line-height: 1;
-  color: var(--accent);
+.project-cover > strong {
+  padding-inline:9%;
+  font-size:clamp(18px, 7cqw, 38px);
+  font-weight:600;
+  line-height:1.4;
+  text-align:center;
+  text-wrap:balance;
+  overflow-wrap:anywhere;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:3;
+  overflow:hidden;
 }
 .project-cover > :deep(.project-media) {
   width:100%;height:100%;aspect-ratio:16/10;min-height:0;
-  border-radius: 0;
+  border:0;border-radius:0;
 }
-.project-cover :deep(.image-open) {grid-template:minmax(0,1fr)/minmax(0,1fr)}
-.project-cover :deep(.image-open img) {height:100%;max-height:100%;width:100%;min-height:0}
 </style>

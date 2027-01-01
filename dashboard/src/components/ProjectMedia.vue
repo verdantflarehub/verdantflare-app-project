@@ -18,7 +18,7 @@ function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement
   emit('imageSize', image.naturalWidth, image.naturalHeight)
 }
-const props = withDefaults(defineProps<{ reader: ProjectReader; fileId?: string | null; kind: 'image' | 'audio' | 'video' | 'file'; label: string; thumbnail?: boolean; posterFrame?: string | null; contain?: boolean; edge?: 320 | 640; objectPosition?: { x: number; y: number }; gallery?: MediaGallery }>(), { thumbnail: false, contain: false })
+const props = withDefaults(defineProps<{ reader: ProjectReader; fileId?: string | null; kind: 'image' | 'audio' | 'video' | 'file'; label: string; thumbnail?: boolean; posterFrame?: string | null; contain?: boolean; coverPreview?: boolean; edge?: 320 | 640; objectPosition?: { x: number; y: number }; gallery?: MediaGallery }>(), { thumbnail: false, contain: false })
 const root = ref<HTMLElement | null>(null), visible = useVisible(root)
 function resolvedEdge(): 320 | 640 {
   if (props.edge === 640 || !props.thumbnail) return 640
@@ -252,7 +252,14 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
 <template>
   <div ref="root" class="project-media" :class="[kind, { thumbnail, contain }]" :aria-label="label">
     <p v-if="previewError" role="alert">{{ previewError }}</p>
-    <button v-if="kind === 'video' && thumbnail && fileId" type="button" class="video-open" :aria-label="`播放${label}`" :disabled="busy" @click="openVideo($event)">
+    <div v-if="kind === 'image' && coverPreview" class="cover-preview"
+      :style="source && contain ? { '--still': 'url(' + JSON.stringify(source) + ')' } : undefined">
+      <img v-if="source" :src="source" :alt="label" draggable="false"
+        :style="objectPosition ? { objectPosition: `${objectPosition.x}% ${objectPosition.y}%` } : undefined"
+        @error="error = '图片解码失败。'; source = ''">
+      <span v-else-if="error || oversizedThumb || nonImageFallback">{{label}}</span>
+    </div>
+    <button v-else-if="kind === 'video' && thumbnail && fileId" type="button" class="video-open" :aria-label="`播放${label}`" :disabled="busy" @click="openVideo($event)">
       <span v-if="busy" role="status">正在读取…</span>
       <span v-else-if="error" role="alert">{{ error }}</span>
       <template v-else>
@@ -298,7 +305,7 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
       <div class="zoom-toolbar"><span>{{ label }}</span><button class="btn close" autofocus aria-label="关闭视频" @click="closeVideo()">关闭</button></div>
       <video v-if="videoOpen && source" :src="source" controls autoplay playsinline :aria-label="label" @error="error = '浏览器无法播放此视频。'; source = ''" />
     </dialog>
-    <dialog v-if="kind === 'image'" ref="viewer" class="lightbox-dialog" @cancel.prevent="closeLightbox()" :aria-label="lightboxLabel || label" @click="($event.target === viewer) && closeLightbox()">
+    <dialog v-if="kind === 'image' && !coverPreview" ref="viewer" class="lightbox-dialog" @cancel.prevent="closeLightbox()" :aria-label="lightboxLabel || label" @click="($event.target === viewer) && closeLightbox()">
       <div class="zoom-toolbar">
         <div class="zoom-controls">
           <button type="button" class="btn zoom-btn" aria-label="缩小图片" @click="stepZoom(-0.25)">-</button>
@@ -333,6 +340,11 @@ onBeforeUnmount(() => { generation++; closeLightbox(false) })
 img { display: block; width: 100%; height: auto; }
 .thumbnail { aspect-ratio: 16 / 10; }
 .thumbnail img { width: 100%; height: 100%; object-fit: cover; object-position: center top; transition: transform 280ms var(--vf-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)); }
+.cover-preview { position:relative; display:grid; place-items:center; grid-template:minmax(0,1fr)/minmax(0,1fr); height:100%; overflow:hidden; user-select:none; }
+.cover-preview::before { content:''; position:absolute; inset:-14px; background:var(--still,none) center/cover; filter:blur(12px) brightness(.56); pointer-events:none; }
+.thumbnail .cover-preview img { position:relative; min-height:0; }
+.thumbnail.contain .cover-preview img { background:transparent; }
+.cover-preview span { padding:10%; text-align:center; overflow-wrap:anywhere; }
 .thumbnail.contain { aspect-ratio: 4 / 3; }
 .thumbnail.contain img { object-fit: contain; object-position: center; padding: 0; background: var(--subtle); }
 .thumb-frame { aspect-ratio: 4 / 3; width: 100%; height: 100%; min-height: 0; max-height: 100%; }

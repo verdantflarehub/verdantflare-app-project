@@ -32,36 +32,67 @@ export function dramaProgress(body:Body|undefined, files:ProjectFile[]) {
   return body.globals.length ? '设定 '+body.globals.length+' 项' : '尚未添加内容'
 }
 
+// Use the declared shot scale, never a filename or an unreviewed candidate.
+const detail = /特写|局部|三视图|细节图|道具小样|过程截图|遮罩|\b(?:extreme[ -])?close[ -]?up\b/i
+const sceneView = /远景|全景|中景|双人|全身|群像|\b(?:wide shot|full body|two shot)\b/i
+function representative<T>(items: T[], description: (item:T)=>string, picture:(item:T)=>string|null|undefined) {
+  let fallback: string | undefined
+  for (const item of items) {
+    const text = description(item)
+    if (detail.test(text)) continue
+    const file = picture(item)
+    if (!file) continue
+    if (sceneView.test(text)) return file
+    fallback ??= file
+  }
+  return fallback
+}
+
 export function dramaPoster(content:ProjectContent|null|undefined, files:ProjectFile[]) {
   const cover=coverFile(content)
   if (cover || content?.cover_placeholder || !content) return {file:cover, source:''}
   const pictures=new Map(files.filter(f=>workMedia(f.path)==='image' && !f.path.startsWith('workbench/mask/')).map(f=>[f.file_id,f.path]))
+  const picture = (id?:string|null) => id && pictures.has(id) ? id : undefined
   if (!content.ai_short_drama) {
     const works=content.image?.works || []
     const outputs=(selected:boolean)=>works.flatMap(work=>work.versions
       .filter(v=>!selected || v.key===work.display_version_key)
       .flatMap(v=>v.file_refs.filter(r=>r.purpose==='output').map(r=>r.file_id)))
+    const frame = representative(content.video?.storyboards || [], s=>[s.title,s.overview].join(' '), s=>picture(s.image_file_id))
     const candidates=[
       ...outputs(true),...outputs(false),
       ...(content.creative_video?.shots.map(s=>s.storyboard_file_id) || []),
-      ...(content.video?.storyboards.map(s=>s.image_file_id) || []),
+      frame,
       ...(content.music?.songs.map(s=>s.image_file_id) || []),
     ]
-    return {file:candidates.find(id=>id && pictures.has(id)) || null, source:''}
+    return {file:candidates.find(picture) || null, source:''}
   }
   const body=content.ai_short_drama
-  for (const ep of body.episodes) for (const scene of ep.scenes) for (const shot of scene.shots) {
-    if (shot.image_file_id && pictures.has(shot.image_file_id)) return {file:shot.image_file_id,source:'分镜'}
-    const versions=(shot.versions||[]).filter(v=>v.review?.state!=='rejected').map(v=>({
+  for (const item of body.deliverables) {
+    if (!item.selected_version_key || item.review?.state==='rejected') continue
+    const selected=item.versions.find(v=>v.key===item.selected_version_key)
+    if (!selected || selected.review?.state==='rejected') continue
+    const file=selected.file_refs.find(r=>picture(r.file_id) && (r.purpose==='poster' ||
+      (r.purpose==='image' && /海报|剧照|主视觉|封面/.test(item.title))))
+    if (file) return {file:file.file_id,source:'已选素材'}
+  }
+  const shots=body.episodes.flatMap(ep=>ep.scenes.flatMap(scene=>scene.shots))
+  const frame=representative(shots, s=>[s.title,s.overview].join(' '), shot=>{
+    if (shot.review?.state==='rejected') return
+    const boards=(shot.versions||[]).filter(v=>v.purpose==='storyboard' || v.purpose==='keyframe')
+    const versions=boards.filter(v=>v.review?.state!=='rejected' && !detail.test(v.label) &&
+      (v.review?.state==='approved' || shot.selected_versions?.some(sel=>sel.version_key===v.key))).map(v=>({
       ...v,file_refs:v.file_refs.filter(r=>['image','storyboard','keyframe','preview'].includes(r.purpose))
     }))
-    const frame=stagePreview({...shot,versions},'boards',id=>pictures.get(id))
-    if (frame.fileId) return {file:frame.fileId,source:'分镜'}
-  }
+    const fromVersion=boards.some(v=>v.file_refs.some(f=>f.file_id===shot.image_file_id))
+    const preview=stagePreview({...shot,versions,image_file_id:fromVersion ? null : shot.image_file_id},'boards',id=>pictures.get(id))
+    return preview.fileId
+  })
+  if (frame) return {file:frame,source:'分镜'}
   for (const asset of body.globals) {
-    if (asset.kind!=='location') continue
+    if (asset.kind!=='location' || asset.review?.state==='rejected') continue
     for (const selection of asset.selected_versions) {
-      const selected=asset.versions.find(v=>v.key===selection.version_key &&
+      const selected=asset.versions.find(v=>v.key===selection.version_key && v.review?.state!=='rejected' &&
         (!selection.state_key || selection.state_key===v.state_key))
       const image=selected?.file_refs.find(f=>pictures.has(f.file_id) && ['image','preview'].includes(f.purpose))
       if (image) return {file:image.file_id, source:'已选素材'}

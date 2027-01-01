@@ -136,3 +136,37 @@ test('the original shortcut requires a matching imported movie version and never
   files[0].content_ref.version_id='other'
   assert.equal(cardMovie(body,project),undefined)
 })
+
+test('automatic drama cover prefers a representative frame over details, rejected shots and unselected drafts',()=>{
+  const shots=[
+    {title:'眼睛大特写',image_file_id:'detail'},
+    {title:'全景',image_file_id:'rejected',review:{state:'rejected'}},
+    {title:'全景',image_file_id:'draft',versions:[{key:'v',purpose:'storyboard',review:{state:'in_review'},file_refs:[{purpose:'image',file_id:'draft'}]}]},
+    {title:'夜路',image_file_id:'plain'},
+    {title:'渡口',overview:'双人中景',image_file_id:'two'},
+    {title:'长街远景',image_file_id:'wide'},
+  ]
+  const files=['detail','rejected','draft','plain','two','wide'].map(file_id=>({file_id,path:file_id+'.jpg'}))
+  const content={ai_short_drama:{...empty,episodes:[{scenes:[{shots}]}]}}
+  assert.equal(dramaPoster(content,files).file,'two')
+  assert.equal(dramaPoster({...content,cover_file_id:'detail'},files).file,'detail')
+  assert.equal(dramaPoster({...content,cover_placeholder:true},files).file,null)
+  shots.splice(3)
+  assert.equal(dramaPoster(content,files).file,null)
+})
+test('selected boards outrank old stills and explicit approved posters outrank boards',()=>{
+  const files=['old','new','poster'].map(file_id=>({file_id,path:file_id+'.jpg'}))
+  const shot={image_file_id:'old',versions:[{key:'v',purpose:'storyboard',file_refs:[{purpose:'image',file_id:'new'}]}],selected_versions:[{version_key:'v',purpose:'storyboard'}]}
+  const poster={title:'正式海报',selected_version_key:'ok',versions:[{key:'ok',file_refs:[{purpose:'image',file_id:'poster'}]}]}
+  const body={...empty,episodes:[{scenes:[{shots:[shot]}]}]}
+  assert.equal(dramaPoster({ai_short_drama:body},files).file,'new')
+  assert.equal(dramaPoster({ai_short_drama:{...body,deliverables:[poster]}},files).file,'poster')
+  assert.equal(dramaPoster({ai_short_drama:{...body,deliverables:[{...poster,review:{state:'rejected'}}]}},files).file,'new')
+})
+test('creative, legacy film and music covers ignore masks, unadopted previews and explicit detail views',()=>{
+  const files=['mask','detail','full'].map(file_id=>({file_id,path:file_id==='mask'?'workbench/mask/1.png':file_id+'.jpg'}))
+  const rows=[{image_file_id:'mask'},{title:'局部特写',image_file_id:'detail'},{title:'双人全景',image_file_id:'full'}]
+  assert.equal(dramaPoster({video:{storyboards:rows}},files).file,'full')
+  assert.equal(dramaPoster({creative_video:{shots:[{storyboard_file_id:'mask'},{storyboard_file_id:'full'}]}},files).file,'full')
+  assert.equal(dramaPoster({music:{songs:[{image_file_id:'mask'}],mvs:[{image_file_id:'full'}]}},files).file,null)
+})

@@ -698,22 +698,21 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
         <div v-else-if="!filtered.length && !listError && !listLoading" class="state">{{ search ? '没有匹配的项目。' : filter ? '暂无' + listCategory.label + '项目。' : '暂无可访问的项目。' }}</div>
         <div class="cards project-grid" data-roving-grid="true" @keydown="onGridKeydown">
           <article v-for="(item, index) in shown" :key="item.project_id" class="project-card-wrap"><div v-if="deletedFilter" class="project-card roving-item" :tabindex="index === activeCardIndex ? 0 : -1"><div class="card-text"><small>已删除</small><h2>{{ item.name }}</h2><button v-if="item.can_delete" class="btn" @click="lifecycleDialog?.open(item, 'restore')">恢复项目</button></div></div><div v-else :key="`${item.project_id}:${item.head_revision_id}`" class="project-card">
-            <ProjectCover :project="item" :recent="recentTask" @access="coverAccess">
-              <template #movie="{movie}">
-                <RouterLink class="play-card" data-testid="card-movie" :to="openProject(item,'desk')" :title="movie.label"
+            <ProjectCover v-slot="{ movie, status }" :project="item" :recent="recentTask" @access="coverAccess">
+              <div class="card-text">
+                <RouterLink class="card-main roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="openProject(item)" @focus="activeCardIndex = index">
+                  <small>{{ formatTitle(item) }}</small><h2 :title="item.name">{{ item.name }}</h2>
+                </RouterLink>
+                <RouterLink v-if="movie" class="play-card" data-testid="card-movie" :to="openProject(item,'desk')" :title="movie.label"
                   @focus="activeCardIndex = index" @click.capture="rememberMovie($event, item.project_id, movie.key)">
                   <span aria-hidden="true">▶ </span>{{ movie.label }}
                 </RouterLink>
-              </template>
-              <RouterLink v-if="isVideoFamily(item.category)" class="play-card" data-testid="card-panorama"
-                :to="openProject(item,'overview')" @focus="activeCardIndex = index">项目全景 <span aria-hidden="true">↗</span></RouterLink>
+                <RouterLink v-else-if="isVideoFamily(item.category)" class="play-card" data-testid="card-panorama"
+                  :to="openProject(item,'overview')" @focus="activeCardIndex = index">项目全景 <span aria-hidden="true">↗</span></RouterLink>
+                <small v-else-if="item.category==='ai_short_drama'" class="cover-progress" :data-testid="status ? 'card-progress' : undefined">{{ status }}</small>
+                <small class="tabular-nums">{{ item.updated_at ? '更新于 ' : '' }}{{ displayTime(item.updated_at) }}</small>
+              </div>
             </ProjectCover>
-            <div class="card-text">
-              <RouterLink class="card-main roving-item" :tabindex="index === activeCardIndex ? 0 : -1" :to="openProject(item)" @focus="activeCardIndex = index">
-                <small>{{ formatTitle(item) }}</small><h2 :title="item.name">{{ item.name }}</h2>
-              </RouterLink>
-              <small class="tabular-nums">{{ item.updated_at ? '更新于 ' : '' }}{{ displayTime(item.updated_at) }}</small>
-            </div>
           </div><details v-if="!deletedFilter && (item.can_write || item.can_delete)" class="card-menu"><summary :aria-label="item.name + ' 的操作'">···</summary><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'rename')">重命名</button><button v-if="item.can_write" :disabled="editLoading" @click="editProject(item, 'cover')">修改封面</button><DramaCatalogChat v-if="item.category==='ai_short_drama' && filter==='ai_short_drama' && !signedOut" :items="[item]" :visible="[item]" :ready="listReady && !listLoading && !listError" :remove="removeFromCatalog" @changed="catalogChanged" /><button v-if="item.can_delete" :data-testid="'delete-card-'+index" @click="lifecycleDialog?.open(item, 'delete')">删除项目</button></details></article>
         </div>
         <div v-if="filtered.length > visibleCount" class="more"><span class="tabular-nums">已显示 {{ shown.length }} / {{ filtered.length }} 个项目</span><button class="btn" :disabled="listLoading" @click="router.replace(link({ shown: String(visibleCount + 12) }))">加载更多</button></div>
@@ -845,11 +844,16 @@ onBeforeUnmount(() => { forgetDraft(); closeEdit(); alive = false; request++; li
 .create-dialog::backdrop { background:var(--aside); opacity:.85; }
 .project-card-wrap { position:relative; min-width:0; }
 .project-card-wrap .card-text { padding-right:62px; }
-.project-card-wrap .project-card { position:relative; }
+.project-card-wrap .project-card { position:relative; height:100%; }
 .card-main { display:block; }
 .card-main::after { content:""; position:absolute; inset:0; }
 .project-card-wrap .project-card:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
-.project-card-wrap .card-text h2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.8em; }
+.project-card-wrap .card-text h2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.play-card, .cover-progress { display:block; width:fit-content; max-width:100%; line-height:32px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.play-card { position:relative; z-index:1; font-size:14px; font-weight:500; color:var(--accent); }
+.play-card:hover, .play-card:focus-visible { text-decoration:underline; }
+.cover-progress { min-height:32px; }
+@media (pointer:coarse) { .play-card, .cover-progress { min-height:44px; line-height:44px; } }
 .card-menu[open] { z-index:2; }
 .card-menu { position:absolute; right:14px; bottom:14px; border:0.5px solid var(--vf-hairline-outer, var(--line)); border-radius:8px; background:var(--panel); box-shadow:var(--vf-shadow-card); padding:2px 8px; }
 .card-menu summary { cursor:pointer; list-style:none; font-size:18px; }
