@@ -2237,3 +2237,73 @@ test('accepted formal shot follows the project head without another shoot, even 
   }
   assert.deepEqual(calls,Array(4).fill('shoot_info'))
 })
+
+for(const category of ['ai_short_drama','creative_video','video']){
+  test(category+' keeps the same shot playable after another board changes without promoting its older receipt',async t=>{
+    const old=globalThis.window
+    globalThis.window={localStorage:{getItem:()=>null}}
+    t.after(()=>{globalThis.window=old})
+    const drama=category==='ai_short_drama', legacy=category==='video'
+    const key=drama?'shot/E/S/B':legacy?'board/B':'shot/B'
+    const files=['board.png','content.json','clip.mp4'].map((path,i)=>({file_id:id(3+i),path,content_ref:{version_id:id(10+i),store_id:id(20),artifact_id:id(30+i)}}))
+    const pin={value:id(3),version:id(7),human:true,file_version:id(10)}
+    const row={prompt:{value:'转身',version:id(9),human:true}}
+    const board={[key]:row,[key.replace(/^[^/]+/,'frame')]:{adopted:pin}}
+    const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),manifest:{name:'渡口',category,files,
+      domain_documents:[{document_type:'project-content',file_id:id(4)}],extensions:{'studio.workbench':board}}}
+    const shots=['A','B','C'].map(key=>({key,title:key,versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[],take_keys:[],
+      duration_seconds:4,image_file_id:key==='B'?id(3):null,storyboard_file_id:key==='B'?id(3):null}))
+    const content={[category]:drama?{episodes:[{key:'E',title:'江岸',scenes:[{key:'S',title:'入夜',shots}]}],globals:[],usages:[],continuity:[],deliverables:[]}:
+      legacy?{storyboards:shots,cast:[],outputs:[]}:{shots,sequences:[],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}}
+    const stamp=[previewInputsFor(project,row),key,id(18),pin.version,pin.file_version].join('|')
+    row.generation={value:'',version:id(13),human:true,candidate_inputs:{[id(12)]:stamp}}
+    row.candidate={value:id(5),version:id(14),human:true,file_version:id(12)}
+    const ui=renderer({capability:async()=>[]})
+    const reader={project,content,media:async id=>'blob:'+id,thumbnail:async id=>'blob:'+id}
+    async function render(page,focus=''){
+      const overview=page==='panorama'&&!drama
+      const view=await ui.mount(overview?'components/video/VideoOverview.vue':'components/ProjectWorkbench.vue',
+        {...(overview?{}:{page}),reader,focus,link:()=>'/projects'},'/projects',{routerView:true})
+      try{return view.html()}finally{view.unmount()}
+    }
+    const before=JSON.stringify(project)
+    const desk=await render('desk')
+    assert.ok(desk.includes('blob:'+id(5)))
+    assert.match(desk,/上一版视频/)
+    assert.doesNotMatch(desk,/最新视频|还没有拍摄视频/)
+    assert.match(desk,/有视频/)
+    const overview=await render('panorama')
+    assert.match(overview,/video-open/)
+    assert.match(overview,/上一版视频/)
+    assert.deepEqual(personalVideos(project,key,board,new Map(files.map(f=>[f.file_id,f]))).current,[])
+    assert.equal(JSON.stringify(project),before)
+    assert.ok(!(await render('desk',key.slice(0,-1)+'A')).includes('blob:'+id(5)))
+    shots[1].image_file_id=shots[1].storyboard_file_id=null
+    assert.doesNotMatch(await render('panorama'),/video-open/)
+    shots[1].image_file_id=shots[1].storyboard_file_id=pin.value
+    pin.version=id(19)
+    assert.doesNotMatch(await render('panorama'),/video-open/)
+    assert.ok(!(await render('desk',key)).includes('blob:'+id(5)))
+  })
+}
+
+test('first visit finds a later combined preview and keeps explicit empty targets',async t=>{
+  const old=globalThis.window
+  globalThis.window={localStorage:{getItem:()=>null}}
+  t.after(()=>{globalThis.window=old})
+  const field=value=>({value,version:id(3),human:true})
+  const group={order:field('["B","C"]'),generation:{...field(''),candidate_inputs:{[id(5)]:'a'.repeat(64)}},candidate:{...field(id(4)),file_version:id(5)}}
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),manifest:{category:'ai_short_drama',name:'片',
+    files:[{file_id:id(4),path:'sample.mp4',content_ref:{version_id:id(5),artifact_id:id(6),store_id:id(7)}}],
+    domain_documents:[],extensions:{'studio.workbench':{'range/E2/S/B/C':group}}}}
+  const content={ai_short_drama:{globals:[],usages:[],continuity:[],deliverables:[],episodes:['E1','E2'].map(key=>({key,title:key,scenes:[
+    {key:'S',title:'河畔',shots:['A','B','C'].map(key=>({key,title:key,versions:[],selected_versions:[],reference_file_ids:[],result_file_ids:[]}))}]}))}}
+  const ui=renderer({capability:async()=>[]})
+  for(const focus of ['', 'shot/E1/S/B','shot/E2/S/A']){
+    const view=await ui.mount('components/ProjectWorkbench.vue',{reader:{project,content,media:async id=>'blob:'+id},page:'desk',focus,link:()=>'/projects'},'/projects',{routerView:true})
+    try{
+      assert.equal(view.html().match(/data-testid="shot-current"[^>]*value="([^"]+)"/)?.[1],focus||'shot/E2/S/B')
+      assert.equal(view.html().includes('合拍样片'),!focus)
+    }finally{view.unmount()}
+  }
+})

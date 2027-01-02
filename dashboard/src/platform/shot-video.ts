@@ -116,7 +116,10 @@ export function personalVideos(project:ProjectOpen, object:string, board:Workben
   let previous:string | undefined
   const stamp=pin?.human && files.get(pin.value)?.content_ref.version_id===pin.file_version &&
     shotInputs(project,object,row,pin)
-  const sameBoard=stamp && '|'+stamp.split('|').slice(-4).join('|')
+  // Every board edit replaces the shared document. For playback only, compare
+  // the shot key, adoption commit and fixed image separately from that document.
+  const sameBoard=stamp && '|'+pin.version+'|'+pin.file_version
+  let previousLabel: string | undefined
   for (const file of files.values()) {
     const source=inputs[file.content_ref.version_id]
     if (!source || source.split('|').at(-4)!==object || mediaKind(file.path)!=='video') continue
@@ -124,12 +127,15 @@ export function personalVideos(project:ProjectOpen, object:string, board:Workben
     // An edit or an in-flight retake may leave only the last take. Show it
     // for comparison if the storyboard itself is unchanged, never as input.
     if (sameBoard && source!==stamp && row.candidate?.human && row.candidate.value===file.file_id &&
-        row.candidate.file_version===file.content_ref.version_id && source.endsWith(sameBoard))
+        row.candidate.file_version===file.content_ref.version_id && source.endsWith(sameBoard)) {
       previous=file.file_id
+      previousLabel=source.split('|').at(-3)===dramaDocumentVersion(project)
+        ? '上一版视频 · 拍摄要求已修改' : '上一版视频'
+    }
     if (stamp===source) {
       if (row.candidate?.value===file.file_id && row.candidate.file_version===file.content_ref.version_id) current.unshift(file.file_id)
       else current.push(file.file_id)
     }
   }
-  return {history,current,originals,previous}
+  return {history,current,originals,previous,previousLabel}
 }

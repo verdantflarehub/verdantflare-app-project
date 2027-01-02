@@ -182,6 +182,18 @@ const visibleItems = computed(() => {
 const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
 const personal = computed(() => new Map(objects.value.filter(o=>o.formal).map(o=>
   [o.key,personalVideos(project.value,o.key,data.value,shotFiles.value)])))
+const previousClips = computed(()=>{
+  const prior=new Map<string,{file:string;label:string}>()
+  for (const item of objects.value) {
+    const clip=personal.value.get(item.key)
+    if(!clip?.previous || !clip.previousLabel)continue
+    const pin=data.value[item.key.replace(/^[^/]+/,'frame')]?.adopted
+    if(pin?.human && pin.value===shootingFrame(item))prior.set(item.key,{file:clip.previous,label:clip.previousLabel})
+  }
+  return prior
+})
+const rangeRows = shallowRef<WorkItem[]>([])
+const ranges=computed(()=>rangeVideos(props.reader.content?.ai_short_drama?.episodes ?? [],project.value,rangeRows.value))
 const filmVideos = computed(() => {
   const clips=filmCandidates(props.reader.content,shotFiles.value)
   for (const [key,{current,originals}] of personal.value) {
@@ -199,7 +211,8 @@ const dramaFilms = computed(() => {
       const key = ['shot',ep.key,sc.key,sh.key].join('/')
       const personalClips = personal.value.get(key)
       if (hint && sh.run_ref?.run_id === hint && linkedVideo(project.value,sh) === hint) matches.push(key)
-      if (shotVideo(sh,shotFiles.value) || personalClips?.current.length || personalClips?.originals.length)
+      if (shotVideo(sh,shotFiles.value) || personalClips?.current.length || personalClips?.originals.length ||
+          previousClips.value.has(key) || ranges.value.has(key))
         clips.add(key)
     }
   }
@@ -209,7 +222,7 @@ const played = ref(new Set<string>())
 watch(project, () => played.value.clear(), {flush:'sync'})
 const markedShots = computed(() => {
   const {clips,recent} = dramaFilms.value
-  const marked = new Set([...clips, ...played.value, ...ranges.value.keys()])
+  const marked = new Set([...clips, ...played.value])
   if (recent) marked.add(recent)
   return marked
 })
@@ -217,7 +230,7 @@ const markedShots = computed(() => {
 // when the normal starting shot is empty, never file or upload order.
 const initialFilm = computed(() => {
   if (props.focus || props.page !== 'desk' || !video.value || props.reader.content?.ai_short_drama) return
-  return objects.value.find(item => item.formal && filmVideos.value.get(item.key)?.length)?.key
+  return objects.value.find(item => item.formal && (filmVideos.value.get(item.key)?.length || previousClips.value.has(item.key)))?.key
 })
 const navigation = computed(() => {
   const episodes = props.reader.content?.ai_short_drama?.episodes
@@ -399,7 +412,6 @@ const previewMatchesKind = computed(
 const continuity = ref<InstanceType<typeof WorkbenchContinuity>>()
 const reviewRows = shallowRef<WorkItem[]>()
 // The same production snapshot supplies every member of a combined take.
-const rangeRows = shallowRef<WorkItem[]>([])
 const rangeProject = computed(() => (props.page==='desk' || props.page==='panorama') &&
   navigation.value && project.value.can_write && project.value.revision_id===project.value.head_revision_id &&
   project.value.manifest.files.some(f=>mediaKind(f.path)==='video') ? project.value : undefined)
@@ -426,7 +438,6 @@ watch([rangeProject,()=>props.page],()=>{
   rangeRows.value=[]
   void loadRanges()
 })
-const ranges=computed(()=>rangeVideos(props.reader.content?.ai_short_drama?.episodes ?? [],project.value,rangeRows.value))
 const checking = computed(() => skill.value === '检查前后镜' || skill.value === '补拍这一镜')
 const checkDrama = computed(() => checking.value && !!props.reader.content?.ai_short_drama && !!current.value.position?.shot)
 const shotReview = computed<ReviewShots | undefined>(() => {
@@ -700,6 +711,8 @@ function defaultShotMedia(item: WorkObject, options: ReturnType<typeof shotPrevi
       !frame.versions?.some(v=>v.purpose==='shot_video' && v.file_refs.some(r=>r.file_id===candidate.value))) return candidate.value
   if (group?.length) return group[0].file
   if (clips?.originals.length) return clips.originals[0]
+  const previous=previousClips.value.get(item.key)
+  if(previous && !linkedVideo(project.value,frame))return previous.file
   const selectedFrame = shootingFrame(item)
   if (selectedFrame) return selectedFrame
   // Ambiguous or broken selections cannot silently turn another image into the shooting frame.
@@ -716,7 +729,7 @@ function cover(item: WorkObject) {
     if (covers.value.has(item.key)) return covers.value.get(item.key)
     return defaultShotMedia(item, shotPreviewOptions(project.value, props.reader.content, item, data.value))
   }
-  return filmVideos.value.get(item.key)?.[0] || (item.formal && video.value
+  return filmVideos.value.get(item.key)?.[0] || previousClips.value.get(item.key)?.file || (item.formal && video.value
     ? item.files.find(id => mediaKind(fileName(id)) === 'image') : item.files[0])
 }
 const shotCaption = computed(() => {
@@ -767,9 +780,9 @@ function openLatest() {
   preview.value = ''
 }
 const previousFile = computed(()=>{
-  if (props.page!=='desk' || !shooting.value || !personalFrame.value || checking.value ||
+  if (props.page!=='desk' || !shooting.value || checking.value ||
       deskSource.value?.ids.length || deskSource.value?.run) return
-  return personal.value.get(current.value.key)?.previous
+  return previousClips.value.get(current.value.key)?.file
 })
 // The empty value returns to automatic playback. Resolve it independently
 // of the current preview so the menu stays stable while comparing takes.
@@ -826,7 +839,7 @@ const filmChoices = computed(() => {
     const adopted = chosen || selectedVersion === fixed(file)
     const name = title || (pos >= 0 ? originalLabel(pos) : '')
     const status = file === reviewFile.value?.file_id ? '本次用片'
-      : fixed(file) === newestVersion ? '最新视频' : file === previousFile.value ? '按旧要求拍摄' : ''
+      : fixed(file) === newestVersion ? '最新视频' : file === previousClips.value.get(current.value.key)?.file ? '上一版视频' : ''
     const label = [status, name, adopted && !key.startsWith('range:') && '已选用'].filter(Boolean).join(' · ')
     rows.push({key, primary, label: label || '视频 ' + (++index)})
   }
@@ -1050,7 +1063,8 @@ const playback = computed(() =>
     : undefined,
 )
 const playbackLabel = computed(()=>{
-  if (!preview.value && previousFile.value) return '上一版视频 · 拍摄要求已修改'
+  const prior=previousClips.value.get(current.value.key)
+  if (prior && visibleMedia.value===prior.file && !playingRange.value) return prior.label
   if (playingRange.value) return playingRange.value.label
   if (navigation.value) return navigation.value.active.shot.title
   const chosen=playback.value?.current.file?.file_id===visibleMedia.value
@@ -1829,6 +1843,7 @@ function exportText() {
             contain
             @denied="emit('denied')"
           />
+          <small v-if="previousClips.has(o.key) && cover(o)===previousClips.get(o.key)?.file">{{ previousClips.get(o.key)?.label }}</small>
           <p v-if="o.description && !(navigation && data[o.key]?.board)">{{ navigation && drama ? shotSummary(o.description, drama) : o.description }}</p>
           <dl v-for="(v, k) in (navigation ? {} : data[o.key])" :key="k">
             <dt>{{ labels[k] || k }} {{ v.human ? '· 人工确认' : '' }}</dt>
@@ -1869,7 +1884,7 @@ function exportText() {
           :aria-pressed="o.key === current.key"
           @click="choose(o.key)"
         >
-          <span v-if="video && o.formal && filmVideos.get(o.key)?.length" aria-label="有视频">▶ </span>{{ draftName(o) }}<template v-if="data[o.key]?.first?.value === '1'"> · 首拍</template>
+          <span v-if="video && o.formal && (filmVideos.get(o.key)?.length || previousClips.has(o.key))" aria-label="有视频">▶ </span>{{ draftName(o) }}<template v-if="data[o.key]?.first?.value === '1'"> · 首拍</template>
           <template v-if="batch && slot(o.key)">
             {{ data[o.key]?.shortlist?.value === '入围' ? '★' : ''
             }}{{ candidateText(data, o.key)?.trim() ? '' : ' · 未完成' }}</template

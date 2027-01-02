@@ -20,11 +20,13 @@ const shots = computed(() => {
   for (const board of content.value?.video?.storyboards || []) frames.set('board/'+board.key,board.image_file_id)
   const notes = workbench(project)
   return workObjects(content.value,notes,'镜头').filter(item => item.formal).map((item,i) => {
-    const {current,originals} = personalVideos(project,item.key,notes,files.value)
+    const {current,originals,previous,previousLabel} = personalVideos(project,item.key,notes,files.value)
     const ids = filmPreviews(clips.get(item.key),current,originals)
     const frame = frames.get(item.key)
+    const pin = notes[item.key.replace(/^[^/]+/,'frame')]?.adopted
+    const prior = !ids.length && frame && pin?.human && frame===pin.value ? previous : undefined
     const title = item.position?.item ? item.name : notes[item.key]?.title?.value
-    return { key:item.key, video:ids[0], source:{ids}, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }
+    return { key:item.key, video:ids[0] || prior, prior:prior && previousLabel, source:{key:item.key,ids,fallback:ids[0] || prior}, frame, label:['第 '+(i+1)+' 镜',title].filter(Boolean).join(' · ') }
   })
 })
 const active = computed(() => shots.value.find(s=>s.key===props.focus) || shots.value.find(s=>s.video) || shots.value[0])
@@ -69,6 +71,7 @@ const counts=computed(()=>{
     <article v-for="shot in sample" :key="shot.key">
       <ShotCardMedia v-if="shot.video" :reader="reader" :files="files" :source="shot.source" :fallback="shot.video" :poster="shot.frame" :label="shot.label"/>
       <ProjectMedia v-else-if="shot.frame" :reader="reader" :file-id="shot.frame" kind="image" thumbnail contain :label="shot.label"/>
+      <small v-if="shot.prior">{{shot.prior}}</small>
       <RouterLink :to="shoot(shot.key)">{{ shot.label }} ›</RouterLink>
     </article>
   </div>
