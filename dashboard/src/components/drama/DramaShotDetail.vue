@@ -224,10 +224,14 @@ function usageMaterial(u: DramaUsage) {
       </nav>
       <div class="stack">
         <section v-if="samples.length" class="panel samples">
-          <div v-for="(clip,i) of samples" :key="clip.file">
-            <ProjectMedia :reader="reader" :file-id="clip.file" kind="video" :label="clip.label" contain :thumbnail="samples.length > 1" />
-            <p>{{ clip.label }}{{ samples.length > 1 ? ' · 第 ' + (i + 1) + ' 条' : '' }}</p>
-          </div>
+          <ShotPlayback v-if="samples.length === 1" :key="scope" standalone :reader="reader"
+            :shots="{current:{key:shot.key,file:undefined}}" :file="samples[0].file" :label="samples[0].label" />
+          <template v-else>
+            <div v-for="(clip,i) of samples" :key="clip.file">
+              <ProjectMedia :reader="reader" :file-id="clip.file" kind="video" :label="clip.label" contain thumbnail />
+              <p>{{ clip.label }} · 第 {{ i + 1 }} 条</p>
+            </div>
+          </template>
         </section>
         <template v-if="stage==='quality' && !results && !preview?.fileId && !hasRangeReview">
           <ShotRunVideo v-if="linkedVideo(project,shot)" :project="project" :task="linkedVideo(project,shot)!" :label="shot.title"/>

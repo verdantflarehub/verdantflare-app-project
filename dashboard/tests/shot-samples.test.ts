@@ -91,3 +91,17 @@ test('registered clips respect the production decision and do not resurface as n
   assert.match(html,/已选用/)
   assert.equal(html.match(/<article\b/g)?.length,1)
 })
+
+test('one drama sample opens directly in the player, multiple takes wait for a choice',async()=>{
+  const {reader,row}=sample('ai_short_drama')
+  const query={episode:'E',scene:'S',view:'quality',shot:'A'}
+  const props={reader,q:k=>query[k]||'',link:()=>'/projects',shotLink:()=>'/projects',materialLink:()=>'/projects',target:'shot'}
+  const render=()=>renderer().render('components/drama/DramaShotDetail.vue',props)
+  const one=await render()
+  assert.match(one,/data-testid="shot-playback"/)
+  assert.doesNotMatch(one,/播放视频|已选用/)
+  row.imported_take={human:true,value:id(12),version:id(64),file_version:id(22)}
+  const multiple=await render()
+  assert.doesNotMatch(multiple,/data-testid="shot-playback"/)
+  assert.equal(multiple.match(/class="video-open"/g)?.length,2)
+})
