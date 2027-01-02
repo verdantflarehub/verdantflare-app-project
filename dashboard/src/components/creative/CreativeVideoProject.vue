@@ -34,6 +34,8 @@ const arranging = ref<{sequence:string;shot:string}>()
 const replay = ref(false)
 const selectedEdit = computed(() => selection('edit', work.value.edits))
 const shots = computed(()=>shootingList(work.value))
+// A section can reuse a shot. Its position is local, its display number is not.
+const numbers = computed(() => new Map(shots.value.map((shot, index) => [shot.key, index + 1])))
 const sections = computed(() => {
   const grouped = new Set(work.value.sequences.flatMap(s => s.shot_keys))
   const rest = shots.value.filter(s => !grouped.has(s.key)).map(s => s.key)
@@ -45,12 +47,16 @@ const selectedShot = computed(() => selection('shot', shots.value))
 watchEffect(() => {
   props.reader.prepareShot(props.tab === 'shots' ? selectedShot.value?.key || '' : '')
 })
-watch([revision, selectedEdit, () => props.tab], () => { replay.value = false })
+watch([revision, selectedEdit, () => props.tab], () => { replay.value = false; arranging.value = undefined })
 const row = computed(()=>notes.value['shot/'+selectedShot.value?.key])
 const byKey = computed(()=>new Map(shots.value.map(s=>[s.key,s])))
 const labels = computed(() => briefLabels(props.reader.project?.manifest.extensions?.['studio.production_format']))
 const reviewName: Record<string, string> = { pending: '待审核', in_review: '审核中', approved: '已通过', changes_requested: '需修改', rejected: '未通过' }
-const writable=computed(()=>props.reader.project?.can_write===true && props.reader.project.revision_id===props.reader.project.head_revision_id)
+const writable = computed(() => {
+  const project = props.reader.project
+  return project?.can_write === true && project.revision_id === project.head_revision_id &&
+    !['planned', 'preview', 'approved', 'submitted'].includes(project.production_phase || '')
+})
 const states:Record<string,string> = {...reviewName,planned:'计划中',candidate:'候选',ready:'已就绪',draft:'草案',rough:'试剪',review:'送审中',picture_locked:'已锁片',selected:'已选用',recorded:'已登记',cleared:'已授权',blocked:'受限',expired:'已过期',delivered:'已交付',exported:'已导出',locked:'已锁定',archived:'已归档',discarded:'未采用',failed:'未成功',pending_review:'待审核',superseded:'已替换',verified:'已确认',active:'有效',revoked:'已撤销',unknown:'待确认'}
 const stateLabel=(key?:string|null)=>states[key||'']||'待确认'
 function editTitle(key?:string|null){
@@ -79,28 +85,28 @@ const emit = defineEmits<{ saved: [revision: string]; updated: [reader: ProjectR
     </template>
     <template v-else-if="tab === 'brief'">
       <details v-if="writable"><summary>编辑任务书</summary><CreativeVideoEditor :reader="reader" @saved="emit('saved', $event)" /></details>
-      <div class="columns"><section><h2>作品任务书</h2><ObjectTextEdit :reader="reader" :target="{kind:'brief',key:work.brief.key,title:'任务书 · '+labels.goal,before:work.brief.goal}"/><dl class="facts"><dt>目标</dt><dd>{{ work.brief.goal }}</dd><dt>委托方</dt><dd>{{ label(work.brief.client) }}</dd><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>{{labels.action}}</dt><dd>{{ label(work.brief.action) }}</dd></dl><ProjectMedia v-if="work.brief.file_id" :reader="reader" :file-id="work.brief.file_id" kind="file" label="完整任务书" /></section></div>
+      <div class="columns"><section><h2>作品任务书</h2><ObjectTextEdit v-if="writable" :reader="reader" :target="{kind:'brief',key:work.brief.key,title:'任务书 · '+labels.goal,before:work.brief.goal}"/><dl class="facts"><dt>目标</dt><dd>{{ work.brief.goal }}</dd><dt>委托方</dt><dd>{{ label(work.brief.client) }}</dd><dt>受众</dt><dd>{{ label(work.brief.audience) }}</dd><dt>核心信息</dt><dd>{{ label(work.brief.message) }}</dd><dt>{{labels.action}}</dt><dd>{{ label(work.brief.action) }}</dd></dl><ProjectMedia v-if="work.brief.file_id" :reader="reader" :file-id="work.brief.file_id" kind="file" label="完整任务书" /></section></div>
     </template>
 
     <template v-else-if="(tab === 'story' || tab === 'storyboards') && route.query.shot !== undefined">
       <FilmBoardDetail v-if="selectedShot" :reader="reader" :shot="selectedShot.key"
-        :title="row?.title?.value || '第 '+(shots.indexOf(selectedShot)+1)+' 镜'" :description="row?.board?.value"
+        :title="['第 '+numbers.get(selectedShot.key)+' 镜',row?.title?.value].filter(Boolean).join(' · ')" :description="row?.board?.value"
         :adopted="selectedShot.storyboard_file_id" @updated="emit('updated',$event)" @saved="emit('saved',revision)"/>
       <div v-else class="empty">分镜已变化。<RouterLink replace :to="link({shot:undefined})">返回分镜</RouterLink></div>
     </template>
     <template v-else-if="tab === 'story' || tab === 'storyboards'">
       <details v-if="writable"><summary>编辑创意与分镜</summary><CreativePlanningEditor :reader="reader" view="story" @saved="emit('saved', $event)" /></details>
       <section v-if="work.concepts.length"><h2>创意方案</h2><div v-for="(concept,i) in work.concepts" :key="concept.key" class="line"><span>方案 {{ i+1 }} · {{ stateLabel(concept.status) }}</span><ProjectMedia v-if="concept.file_id" :reader="reader" :file-id="concept.file_id" kind="file" label="查看方案" /></div></section>
-      <ShotOrder v-if="arranging" auto-open :reader="reader" :group="{sequence:arranging.sequence}" :shot="arranging.shot" @close="arranging=undefined" @saved="emit('saved',$event)"/>
+      <ShotOrder v-if="writable && arranging" auto-open :reader="reader" :group="{sequence:arranging.sequence}" :shot="arranging.shot" @close="arranging=undefined" @saved="emit('saved',$event)"/>
       <section><h2>分镜顺序</h2><p v-if="!shots.length" class="empty">尚未登记分镜。</p><div v-for="(sequence,i) in sections" :key="sequence.key">
         <div class="line"><strong>{{ sequence.label || '段落 '+(i+1) }}</strong><span>{{ sequence.shot_keys.length }} 镜</span></div>
         <div class="film-board">
-          <article v-for="(key,j) in sequence.shot_keys" :key="key">
-            <RouterLink class="open-board" :to="link({shot:key})" :aria-label="'查看分镜 '+(j+1)">
+          <article v-for="key in sequence.shot_keys" :key="key">
+            <RouterLink class="open-board" :to="link({shot:key})" :aria-label="'查看分镜 '+numbers.get(key)">
               <ProjectMedia v-if="byKey.get(key)?.storyboard_file_id" inert :reader="reader" :file-id="byKey.get(key)!.storyboard_file_id" kind="image" label="分镜" thumbnail contain :edge="640"/>
-              <span v-else>查看分镜 · 画第一张图</span>
+              <span v-else>{{ writable && !reader.project?.production_phase ? '查看分镜 · 画第一张图' : '查看分镜' }}</span>
             </RouterLink>
-            <b>第 {{ j+1 }} 镜 · {{ byKey.get(key)?.planned_frames }} 帧{{ notes['shot/'+key]?.first?.value==='1'?' · 首拍':'' }}</b>
+            <b>第 {{ numbers.get(key) }} 镜 · {{ byKey.get(key)?.planned_frames }} 帧{{ notes['shot/'+key]?.first?.value==='1'?' · 首拍':'' }}</b>
             <span>{{ notes['shot/'+key]?.board?.value || notes['shot/'+key]?.title?.value || key }}</span>
             <small v-if="notes['shot/'+key]?.priority?.value">关键镜 · {{ notes['shot/'+key].priority.value }}</small>
             <div class="line">

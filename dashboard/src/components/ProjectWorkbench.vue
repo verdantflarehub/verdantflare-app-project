@@ -167,7 +167,21 @@ const batchNumbers = computed(() => {
   const groups = new Set(candidates.value.map((o) => o.key.split('/')[1]))
   return new Map([...groups].map((group, i) => [group, i + 1]))
 })
+// Only formal film shots participate in the same numbering as the board.
+const filmNames = computed(() => {
+  const names = new Map<string, string>()
+  if (category.value === 'creative_video') {
+    for (const item of objects.value) {
+      if (!item.formal) continue
+      const title = item.name === item.position?.shot ? '' : item.name
+      names.set(item.key, ['第 ' + (names.size + 1) + ' 镜', title].filter(Boolean).join(' · '))
+    }
+  }
+  return names
+})
 function draftName(o: { key: string; name: string }) {
+  const filmName = filmNames.value.get(o.key)
+  if (filmName) return filmName
   const n = batchNumbers.value.get(o.key.split('/')[1])
   return batch.value && n && batchNumbers.value.size > 1 ? '第 ' + n + ' 批 · ' + o.name : o.name
 }
@@ -1907,7 +1921,7 @@ function exportText() {
               @input="input('title', $event)"
             />
             <h2 v-else-if="navigation && current.formal">{{ navigation.active.shot.title }}{{ navigation.active.first ? ' · 首拍' : '' }}</h2>
-            <h2 v-else>{{ current.name }}</h2>
+            <h2 v-else>{{ filmNames.get(current.key) || current.name }}</h2>
             <button
               v-if="batch && writer && slot(current.key) && candidateText(data, current.key)?.trim()"
               class="btn"

@@ -665,3 +665,52 @@ test('creative boards open just the requested shot, redraw, return and hand off 
     assert.match(page.html(),/分镜顺序/)
   } finally {page.unmount()}
 })
+
+test('a repeated board keeps its film number across sections, detail and desk without counting drafts', async t => {
+  const {ui}=planningHarness(t)
+  const reader=reorderedFilm(), work=reader.content.creative_video
+  work.shots.push({key:'c',planned_frames:45,take_keys:[]})
+  for(const shot of work.shots)shot.storyboard_file_id=null
+  reader.project.manifest.extensions['studio.workbench'].main={title:{value:'试拍',human:true,version:id(92)}}
+  work.sequences=[{key:'intro',shot_keys:['b']},{key:'bridge',shot_keys:['a','b']}]
+  Object.assign(work,{brief:{goal:'测试'},rights:[]})
+  reader.project.manifest.extensions['studio.workbench']['shot/a']={title:{value:'书页翻动',human:true,version:id(91)}}
+  const view=await ui.mount(filmPage,{reader,tab:'storyboards'})
+  try {
+    assert.deepEqual([...view.html().matchAll(/查看分镜 (\d+)/g)].map(m=>m[1]),['1','2','1','3'])
+    assert.deepEqual([...view.html().matchAll(/第 (\d+) 镜 · \d+ 帧/g)].map(m=>m[1]),['1','2','1','3'])
+    await view.navigate('/projects?tab=storyboards&shot=a')
+    assert.match(view.html(),/第 2 镜 · 书页翻动/)
+    assert.match(view.html(),/target=shot(?:%2F|\/)a/)
+    await view.navigate('/projects?tab=storyboards&shot=c')
+    assert.match(view.html(),/第 3 镜/)
+  } finally {view.unmount()}
+  reader.project.can_write=false
+  const desk=await ui.mount('components/ProjectWorkbench.vue',{reader,focus:'shot/a',page:'desk',link:()=>'/projects'})
+  try{
+    assert.match(desk.html(),/第 2 镜 · 书页翻动/)
+    assert.match(desk.html(),/第 3 镜/)
+    assert.match(desk.html(),/试拍/)
+    assert.doesNotMatch(desk.html(),/第 4 镜/)
+    assert.match(desk.html(),/data-testid="object-shot\/a"[^>]*aria-pressed="true"/)
+  }finally{desk.unmount()}
+})
+
+test('active formal shots keep view and shoot links without ordinary planning controls',async t=>{
+  const {ui}=planningHarness(t)
+  for(const phase of ['planned','preview','approved','submitted']){
+    const reader=reorderedFilm()
+    reader.project.production_phase=phase
+    reader.content.creative_video.brief={goal:'清晨',key:'main'}
+    for(const tab of ['storyboards','brief']){
+      const view=await ui.mount(filmPage,{reader,tab})
+      try {
+        assert.doesNotMatch(view.html(),/编辑任务书|编辑创意与分镜|>排镜<|MCP 对话|画第一张图/)
+        if(tab==='storyboards'){
+          assert.match(view.html(),/查看分镜 1/)
+          assert.match(view.html(),/进入拍摄/)
+        }else assert.match(view.html(),/清晨/)
+      }finally{view.unmount()}
+    }
+  }
+})
