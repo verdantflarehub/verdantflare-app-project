@@ -78,11 +78,17 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
     const changingCut = sameDrama && target.view === 'editing' && to.path !== from.path
     const enteringBoards = sameDrama && target.view === 'boards' && current?.view !== 'boards'
     const enteringDesk = sameDrama && target.tab === 'desk' && current?.tab !== 'desk'
-    const enteringFilmStage = to.path === '/projects' && from.path === to.path &&
+    const sameFilm = to.path === '/projects' && from.path === to.path &&
       (to.query.category === 'creative_video' || to.query.category === 'video') &&
-      !!to.query.project && to.query.project === from.query.project &&
-      (((to.query.tab === 'storyboards' || to.query.tab === 'desk') && from.query.tab !== to.query.tab) ||
-        (to.query.tab === 'edit' && (from.query.tab !== 'edit' || to.query.edit !== from.query.edit)))
+      !!to.query.project && to.query.project === from.query.project
+    const tab = to.query.tab
+    const changingStage = from.query.tab !== tab
+    const enteringFilmStage = sameFilm && (
+      ((tab === 'storyboards' || tab === 'desk') && changingStage) ||
+      (tab === 'edit' && (changingStage || to.query.edit !== from.query.edit)) ||
+      (tab === 'delivery' && (changingStage || to.query.variant !== from.query.variant ||
+        to.query.package !== from.query.package))
+    )
     if (!changingCut && !enteringBoards && !enteringDesk && !enteringFilmStage) return
     void navigation.request(to.fullPath)
     return false

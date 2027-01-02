@@ -240,3 +240,27 @@ for (const [label, start, target] of [
     assert.equal(requests.length,2)
   })
 }
+
+for(const [label,from,to] of [
+  ['open delivery','edit&edit=one','delivery'],
+  ['change format','delivery','delivery&variant=v1'],
+  ['choose export','delivery&variant=v1','delivery&variant=v1&package=p1'],
+]) {
+  test(label+' cannot show a different download from the reload target',async t=>{
+    const {router,current,requests,confirm,stop,reload}=await mount(film+from)
+    t.after(stop)
+    await router.push(film+to)
+    assert.equal(current(),film+from)
+    requests[0].reject()
+    await settled()
+    assert.equal(current(),film+from)
+    await router.push(film+to)
+    requests[1].finish()
+    await settled()
+    assert.equal(current(),reload())
+    await confirm(film+to)
+    assert.equal(current(),film+to)
+    assert.equal(current(),reload())
+    assert.equal(requests.length,2)
+  })
+}

@@ -17,8 +17,14 @@ const props = defineProps<{ reader: ProjectReader; writable: boolean }>()
 const emit = defineEmits<{ saved: [revision: string] }>()
 const route = useRoute()
 const work = computed(() => props.reader.content!.creative_video!)
-const query = (key: string) => (typeof route.query[key] === 'string' ? route.query[key] : '')
-const selection = computed(() => deliverySelection(work.value, query('variant'), query('package')))
+const selection = computed(() => {
+  const { variant, package: pack } = route.query
+  // An absent key requests the latest export. A malformed key never does.
+  if ([variant, pack].some((v) => v !== undefined && (typeof v !== 'string' || !v))) {
+    return { missing: true, variant: undefined, pack: undefined, packages: [] }
+  }
+  return deliverySelection(work.value, String(variant ?? ''), String(pack ?? ''))
+})
 const variant = computed(() => selection.value.variant)
 const pack = computed(() => selection.value.pack)
 const reviews = computed(() =>

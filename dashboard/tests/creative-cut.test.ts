@@ -753,3 +753,50 @@ test('active formal shots keep view and shoot links without ordinary planning co
     }
   }
 })
+
+test('ambiguous delivery addresses cannot expose a different export', async () => {
+  const view = await renderer().mount('components/creative/CreativeDelivery.vue', {
+    reader: deliveryFixture(), writable: true,
+  })
+  try {
+    for (const key of ['package', 'variant']) {
+      for (const query of [key, key + '=', key + '=x&' + key + '=y']) {
+        await view.navigate('/projects?' + query)
+        assert.match(view.html(), /请重新选择交付版/)
+        assert.doesNotMatch(view.html(), /下载成片|播放视频|编辑交付与审核/)
+      }
+    }
+    await view.navigate('/projects')
+    assert.match(view.html(), /下载成片/)
+  } finally {
+    view.unmount()
+  }
+})
+
+for (const replay of [false,true]) {
+  test((replay ? 'saved playback' : 'clip picker') + ' uses the same shot and take numbers as the timeline', async t => {
+    const {ui} = planningHarness(t)
+    const old = Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+    Object.defineProperty(globalThis,'cancelAnimationFrame',{configurable:true,value:()=>{}})
+    t.after(()=>old ? Object.defineProperty(globalThis,'cancelAnimationFrame',old) : Reflect.deleteProperty(globalThis,'cancelAnimationFrame'))
+    const reader = reorderedFilm()
+    const film = reader.content.creative_video
+    const file = reader.project.manifest.files.find(f=>f.file_id===id(5))!
+    const take = {key:id(83),shot_key:'b',status:'selected',file_id:file.file_id}
+    film.takes.push(take)
+    film.shots[1].take_keys.push(take.key)
+    const edit = {key:'old-cut',fps,items:[{take_key:take.key,timeline_in_frame:0,source_in_frame:1,source_out_frame:50,
+      media_ref:{file_id:take.file_id,content_ref:file.content_ref,basis_revision_id:id(2)}}]}
+    Object.assign(film,{edits:[edit]})
+    const view = await ui.mount('components/creative/CreativeCutPlayer.vue',{
+      reader:{...reader,media:async()=> 'blob:sample'},
+      ...(replay ? {editKey:edit.key} : {file:take.file_id}),
+    })
+    try {
+      assert.match(view.html(), /第 1 镜 · 素材 2/)
+      assert.ok(!view.html().includes(take.key))
+    } finally {
+      view.unmount()
+    }
+  })
+}

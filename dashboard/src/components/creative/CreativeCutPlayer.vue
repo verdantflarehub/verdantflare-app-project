@@ -10,6 +10,7 @@ import {
   type CreativeMusicSource,
 } from '../../platform/project-reader'
 import { selectedAudio, workbench, importedTrack } from '../../platform/workbench'
+import { takeTitles } from '../../platform/shot-order'
 import { createCreativeSaver } from '../../platform/creative-save'
 import {
   checkReplayMusic,
@@ -65,9 +66,10 @@ let writer: ReturnType<typeof createCreativeSaver> | undefined
 let disposed = false,
   serial = 0,
   frame = 0
+const titles = film && takeTitles(film)
 function describe(s: CutSource) {
-  const t = film?.takes.find((t) => t.key === s.take)
-  return t ? t.shot_key + ' · ' + t.key : props.label?.(s.file) || props.reader.file(s.file).path
+  if (s.take) return titles?.get(s.take) || '待核对素材'
+  return props.label?.(s.file) || '原片 ' + (sources.findIndex((item) => item.file === s.file) + 1)
 }
 function fail(e: unknown) {
   if (disposed) return
