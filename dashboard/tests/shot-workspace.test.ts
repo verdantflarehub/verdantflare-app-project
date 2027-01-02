@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { boardImages } from '../src/platform/shot-board.ts'
-import { linkedVideo, shotVideo } from '../src/platform/shot-video.ts'
+import { linkedVideo, shotVideo, rejectedVideos, personalVideos } from '../src/platform/shot-video.ts'
 import { coverMetadata } from '../src/platform/cover-position.ts'
 import { verifiedMediaBlob } from '../src/platform/project-reader.ts'
 import { createHash } from 'node:crypto'
@@ -35,6 +35,40 @@ test('shot video follows valid descendants, never substitutes a rejected, change
   videos.get('one').content_ref.version_id='changed'
   assert.equal(shotVideo(shot,videos),undefined)
 })
+test('a rejected or unavailable successor cannot hide the last playable descendant',()=>{
+  const videos=new Map(['first','second','third','other'].map(id=>[id,file(id,'mp4')]))
+  const take=(key:string,parent_version_key:string|null,rejected=false)=>({
+    key,parent_version_key,purpose:'shot_video',review:{state:rejected?'rejected':'unreviewed'},file_refs:[ref(key,'video')],
+  })
+  const shot={selected_result_file_id:'first',result_file_ids:['third','first','second'],
+    versions:[take('third','second',true),take('second','first'),take('first',null)]}
+  assert.equal(shotVideo(shot,videos,'first'),'second')
+  shot.versions[0].review.state='unreviewed'
+  videos.delete('third')
+  assert.equal(shotVideo(shot,videos,'first'),'second')
+  shot.versions.push(take('other','first'))
+  assert.equal(shotVideo(shot,videos,'first'),'first')
+  shot.versions.at(-1)!.review.state='rejected'
+  assert.equal(shotVideo(shot,videos,'first'),'second')
+  shot.versions[1].file_refs.push(ref('other','video'))
+  shot.versions.pop()
+  assert.equal(shotVideo(shot,videos,'second'),'second')
+  assert.equal(shot.selected_result_file_id,'first')
+})
+
+test('the same imported original respects rejection and failure on this shot only',()=>{
+  const take=file('take','mp4'), alias={...take,file_id:'alias'}
+  const videos=new Map([[take.file_id,take],[alias.file_id,alias]])
+  const row={imported_take:{value:alias.file_id,file_version:alias.content_ref.version_id,human:true,version:'v'}}
+  const board={'shot/A':row,'shot/B':row}
+  for (const status of ['rejected','failed','selected','candidate']) {
+    const blocked=rejectedVideos({creative_video:{takes:[{file_id:take.file_id,shot_key:'A',status}]}},videos)
+    const imports=(key:string)=>personalVideos({},key,board,videos,blocked.get(key)).originals
+    assert.deepEqual(imports('shot/A'),['failed','rejected'].includes(status)?[]:['alias'])
+    assert.deepEqual(imports('shot/B'),['alias'])
+  }
+})
+
 test('only the unique original video task in this revision is eligible for playback',()=>{
   for(const run_id of ['vec-20261230135200-1001','video_order_'+'b'.repeat(32),'video_task_'+'a'.repeat(32)]){
     const run_ref={run_id,service_id:'video'}

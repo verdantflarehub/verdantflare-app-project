@@ -2,7 +2,7 @@ import type { ProjectContent, ProjectFile, ProjectOpen } from './project-content
 import { stagePreview } from './drama-presentation.ts'
 import { coverFile } from './cover-position.ts'
 import { episodeProgress, importedOutputs, workMedia } from './production-board.ts'
-import { linkedVideo, personalVideos, shotVideoChoices } from './shot-video.ts'
+import { linkedVideo, personalVideos, rejectedVideos, shotVideoChoices } from './shot-video.ts'
 import { workbench } from './workbench.ts'
 
 type Body = NonNullable<ProjectContent['ai_short_drama']>
@@ -123,6 +123,7 @@ export function cardMovie(body: Body | undefined, project: ProjectOpen, recent?:
   const hint = recent?.project === project.project_id && recent.revision === project.revision_id ? recent.run : undefined
   const files = new Map(project.manifest.files.map(f => [f.file_id, f]))
   const board = workbench(project)
+  const rejected = rejectedVideos({ai_short_drama:body}, files)
   let attached: CardMovie | undefined, task: CardMovie | undefined
   const runs = new Set<string>()
   for (const [i, ep] of body.episodes.entries()) for (const scene of ep.scenes) for (const shot of scene.shots) {
@@ -136,7 +137,7 @@ export function cardMovie(body: Body | undefined, project: ProjectOpen, recent?:
       }
     }
     const {ids} = shotVideoChoices(shot, files)
-    const own = personalVideos(project, key, board, files)
+    const own = personalVideos(project, key, board, files, rejected.get(key))
     if (!ids.length && !own.current.length && !own.originals.length) continue
     if (attached || shot.review?.state === 'rejected') return
     const versions = new Set([...ids, ...own.current].map(id => files.get(id)?.content_ref?.version_id))

@@ -52,7 +52,7 @@ import { slot, candidateText } from '../platform/script-batch'
 import { projectAssets, type AssetView, type AssetEntry } from '../platform/workbench-assets'
 import ShotCardMedia from './ShotCardMedia.vue'
 import {useShotFilms} from '../platform/use-shot-films'
-import {projectAspect,originalLabel,personalVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
+import {projectAspect,originalLabel,personalVideos,rejectedVideos,filmCandidates,filmPreviews,linkedVideo,shotVideo,shotVideoChoices} from '../platform/shot-video'
 import DramaEditPanel from './drama/DramaEditPanel.vue'
 import ShotRunVideo from './drama/ShotRunVideo.vue'
 import ShotPlayback from './ShotPlayback.vue'
@@ -195,8 +195,11 @@ const visibleItems = computed(() => {
   return candidateFilter.value === '入围' ? shortlisted.value : unfinished.value
 })
 const shotFiles=computed(()=>new Map(project.value.manifest.files.map(f=>[f.file_id,f])))
-const personal = computed(() => new Map(objects.value.filter(o=>o.formal).map(o=>
-  [o.key,personalVideos(project.value,o.key,data.value,shotFiles.value)])))
+const personal = computed(() => {
+  const rejected = rejectedVideos(props.reader.content,shotFiles.value)
+  return new Map(objects.value.filter(o=>o.formal).map(o=>
+    [o.key,personalVideos(project.value,o.key,data.value,shotFiles.value,rejected.get(o.key))]))
+})
 const previousClips = computed(()=>{
   const prior=new Map<string,{file:string;label:string}>()
   for (const item of objects.value) {

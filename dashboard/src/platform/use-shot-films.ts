@@ -45,14 +45,12 @@ export function useShotFilms(project: () => ProjectOpen, files: () => Map<string
     clearTimeout(timer)
     waiting.value = false
     if(!keep || before!=='run' || result.extra) extra.value = result.extra
-    if (input.imported && result.extra) {
-      // Keep the upload visible if playback or a manual edit has begun.
-      if (!held && !busy()) latest.value = 'run'
-      return
-    }
-    if (!result.latest) return
-    if (held || busy()) pending.value = result.latest
-    else latest.value = result.latest
+    // A verified run can replace an import, but must not interrupt playback
+    // or an edit. Offer the same explicit switch as for an archived take.
+    const next = input.imported && result.extra ? 'run' : result.latest
+    if (!next) return
+    if (held || busy()) pending.value = next
+    else latest.value = next
   }, {immediate:true})
   return {latest, extra, waiting, pending, hold, showLatest}
 }

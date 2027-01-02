@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ProjectReader } from '../../platform/project-reader'
 import { videoStages } from '../../platform/project-management'
-import { personalVideos, filmCandidates, filmPreviews } from '../../platform/shot-video'
+import { personalVideos, rejectedVideos, filmCandidates, filmPreviews } from '../../platform/shot-video'
 import { workbench, workObjects } from '../../platform/workbench'
 import ShotCardMedia from '../ShotCardMedia.vue'
 import ProjectMedia from '../ProjectMedia.vue'
@@ -14,13 +14,14 @@ const content=computed(()=>props.reader.content)
 const files = computed(() => new Map(props.reader.project!.manifest.files.map(f => [f.file_id,f])))
 const shots = computed(() => {
   const project = props.reader.project!
+  const rejected = rejectedVideos(content.value, files.value)
   const clips = filmCandidates(content.value, files.value)
   const frames = new Map<string,string | null>()
   for (const shot of content.value?.creative_video?.shots || []) frames.set('shot/'+shot.key,shot.storyboard_file_id)
   for (const board of content.value?.video?.storyboards || []) frames.set('board/'+board.key,board.image_file_id)
   const notes = workbench(project)
   return workObjects(content.value,notes,'镜头').filter(item => item.formal).map((item,i) => {
-    const {current,originals,previous,previousLabel} = personalVideos(project,item.key,notes,files.value)
+    const {current,originals,previous,previousLabel} = personalVideos(project,item.key,notes,files.value,rejected.get(item.key))
     const ids = filmPreviews(clips.get(item.key),current,originals)
     const frame = frames.get(item.key)
     const pin = notes[item.key.replace(/^[^/]+/,'frame')]?.adopted

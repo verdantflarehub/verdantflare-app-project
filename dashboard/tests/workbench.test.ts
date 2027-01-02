@@ -1979,7 +1979,7 @@ for (const category of ['creative_video', 'video', 'ai_short_drama']) {
   })
 }
 
-for (const state of ['ready','missing','unrelated','oversize','duplicate','late']) {
+for (const state of ['ready','missing','unrelated','oversize','duplicate','late','editing']) {
   test('a linked task and an imported shot share the player only after verification: '+state, async t=>{
     const old=globalThis.window
     globalThis.window={localStorage:{getItem:()=>null}}
@@ -1989,7 +1989,7 @@ for (const state of ['ready','missing','unrelated','oversize','duplicate','late'
       content_ref:{version_id:id(n+10),store_id:id(20),artifact_id:id(n+20)}}))
     const focus='shot/E1/S1/S3'
     const original={value:id(3),version:id(9),human:true,file_version:id(13)}
-    const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),manifest:{
+    const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:state==='editing',manifest:{
       category:'ai_short_drama',name:'夜渡',files,domain_documents:[{document_type:'project-content'}],run_refs:[run],
       extensions:{'studio.workbench':{[focus]:{imported_take:original}}}}}
     const shot={key:'S3',title:'过桥',run_ref:run,versions:[],selected_versions:[],result_file_ids:[],reference_file_ids:[id(4)]}
@@ -2000,7 +2000,7 @@ for (const state of ['ready','missing','unrelated','oversize','duplicate','late'
     const gate=Promise.withResolvers<void>()
     const ui=renderer({capability:async(name,input)=>{
       calls.push([name,input])
-      if (state==='late') await gate.promise
+      if (state==='late' || state==='editing') await gate.promise
       if (state==='missing') throw Error('CONTENT_DENIED')
       return {status:'hit',mime:'video/mp4',artifact_id:'vfa1_'+id(state==='duplicate'?13:state==='unrelated'?14:15),
         size:state==='oversize'?200*1024*1024:12,sha256:'a'.repeat(64),video_window:[10,10]}
@@ -2014,6 +2014,18 @@ for (const state of ['ready','missing','unrelated','oversize','duplicate','late'
       await new Promise(r=>setImmediate(r))
       assert.doesNotMatch(view.html(),/播放视频|本镜回片|导入的原片/)
       assert.deepEqual(played,[])
+    } else if (state==='editing') {
+      await view.input('workbench-input','保留桥边的灯')
+      assert.match(view.html(),/保留桥边的灯/)
+      gate.resolve()
+      await view.settle()
+      assert.match(view.html(),/有新视频/)
+      assert.match(view.html(),/保留桥边的灯/)
+      assert.equal(played.at(-1),id(3))
+      await view.click('latest-film')
+      assert.match(view.html(),/▶ 播放视频/)
+      assert.match(view.html(),/保留桥边的灯/)
+      assert.doesNotMatch(view.html(),/有新视频/)
     } else if (state==='ready') {
       assert.deepEqual(videoChoices(view),[['','本镜回片'],[id(3),'最近导入的原片']])
       assert.deepEqual(played,[])
@@ -2354,3 +2366,47 @@ test('first visit finds a later combined preview and keeps explicit empty target
     }finally{view.unmount()}
   }
 })
+
+for (const category of ['creative_video','ai_short_drama']) {
+  test(category+' never restores a rejected take from workbench history on the desk or overview', async t=>{
+    const old=globalThis.window
+    globalThis.window={localStorage:{getItem:()=>null}}
+    t.after(()=>{globalThis.window=old})
+    const drama=category==='ai_short_drama'
+    const key=drama?'shot/E/S/B':'shot/B'
+    const files=['board.png','content.json','clip.mp4'].map((path,i)=>({file_id:id(3+i),path,
+      content_ref:{version_id:id(10+i),store_id:id(20),artifact_id:id(30+i)}}))
+    const pin={value:id(3),version:id(7),human:true,file_version:id(10)}
+    const row={prompt:{value:'转身',version:id(9),human:true}}
+    const board={[key]:row,[key.replace(/^shot/,'frame')]:{adopted:pin}}
+    const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),manifest:{name:'渡口',category,files,
+      domain_documents:[{document_type:'project-content',file_id:id(4)}],extensions:{'studio.workbench':board}}}
+    const take={key:'t',shot_key:'B',file_id:id(5),status:'rejected'}
+    const version={key:'v',label:'退回条次',purpose:'shot_video',review:{state:'rejected'},
+      file_refs:[{purpose:'video',file_id:id(5),content_ref:files[2].content_ref}]}
+    const shot={key:'B',title:'过桥',versions:[version],selected_versions:[],reference_file_ids:[],result_file_ids:[id(5)],
+      take_keys:['t'],duration_seconds:4,image_file_id:id(3),storyboard_file_id:id(3)}
+    const content=drama?{ai_short_drama:{episodes:[{key:'E',title:'江岸',scenes:[{key:'S',title:'入夜',shots:[shot]}]}],
+      globals:[],usages:[],continuity:[],deliverables:[]}}:
+      {creative_video:{shots:[shot],sequences:[],takes:[take],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],brief:{}}}
+    row.candidate={value:id(5),version:id(14),human:true,file_version:id(12)}
+    const ui=renderer({capability:async()=>[]})
+    const reader={project,content,media:async id=>'blob:'+id,thumbnail:async id=>'blob:'+id}
+    for (const doc of [id(18),id(11)]) {
+      const stamp=[previewInputsFor(project,row),key,doc,pin.version,pin.file_version].join('|')
+      row.generation={value:'',version:id(13),human:true,candidate_inputs:{[id(12)]:stamp}}
+      const before=JSON.stringify(project)
+      for (const page of ['desk','panorama']) {
+        const overview=page==='panorama'&&!drama
+        const view=await ui.mount(overview?'components/video/VideoOverview.vue':'components/ProjectWorkbench.vue',
+          {...(overview?{}:{page}),reader,focus:key,link:()=>'/projects'},'/projects',{routerView:true})
+        try {
+          assert.ok(!view.html().includes('blob:'+id(5)),page)
+          assert.doesNotMatch(view.html(),/video-open|上一版视频|shot-playback/)
+          if(page==='desk')assert.match(view.html(),/还没有拍摄视频/)
+        }finally{view.unmount()}
+      }
+      assert.equal(JSON.stringify(project),before)
+    }
+  })
+}
