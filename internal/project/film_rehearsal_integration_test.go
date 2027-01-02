@@ -99,6 +99,28 @@ func TestFilmProofHTTP(t *testing.T) {
 	if !foundShot {
 		t.Fatal("no Shot.yaml")
 	}
+	// A project-level task reference cannot act as a shot receipt. The same
+	// rule applies when an older client sends the entire manifest back.
+	checkProgress := func(phase, revision, attempt string) {
+		t.Helper()
+		before := content.writeCount()
+		runs := []RunRef{{ServiceID: "image", RunID: f.Image}, {ServiceID: "video", RunID: "vec-20270102000100-9999"}}
+		change := CommitRequest{ProjectID: op.Project, ExpectedRevisionID: revision, CommitID: newID(), Changes: &Changes{RunRefs: &runs}}
+		call("commit", change, nil, 409)
+		var head OpenResult
+		call("open", filmRead{Project: op.Project}, &head, 200)
+		if head.HeadRevisionID != revision || head.ProductionPhase != phase {
+			t.Fatal("ordinary commit displaced", phase)
+		}
+		head.Manifest.RunRefs = runs
+		call("commit", CommitRequest{ProjectID: op.Project, ExpectedRevisionID: revision, CommitID: newID(), Manifest: &head.Manifest}, nil, 409)
+		var progress filmResult
+		call("production_read", filmRead{Project: op.Project}, &progress, 200)
+		if progress.Revision != revision || progress.State == nil || progress.State.Phase != phase || progress.State.Attempt != attempt || content.writeCount() != before {
+			t.Fatal("lost or rewrote formal shoot", phase)
+		}
+	}
+	checkProgress("preview", draft.Revision, "")
 	writes = content.writeCount()
 	var replay filmResult
 	call("production_apply", op, &replay, 200)
@@ -134,6 +156,7 @@ func TestFilmProofHTTP(t *testing.T) {
 	if approved.State == nil || approved.State.Phase != "approved" {
 		t.Fatal("approval failed")
 	}
+	checkProgress("approved", approved.Revision, approval.Operation)
 	resolve := filmResolve{Project: op.Project, Attempt: approval.Operation}
 	var resolved filmResult
 	call("production_resolve", resolve, &resolved, 200)
@@ -147,13 +170,79 @@ func TestFilmProofHTTP(t *testing.T) {
 	}
 	// Fault injection in the disposable test database only. Keep the old
 	// approval digest and method claims intact while changing the action.
-	tag, err := db.Exec(ctx, "UPDATE studio.project_commits SET plan=jsonb_set(plan,'{film,shot,beats,1,action}',to_jsonb($1::text)) WHERE organization_id=$2 AND project_id=$3 AND commit_id=$4", "changed", p.OrganizationID, op.Project, approval.Operation)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatal("fixture", err)
+	setAction := func(action string) {
+		t.Helper()
+		tag, err := db.Exec(ctx, "UPDATE studio.project_commits SET plan=jsonb_set(plan,'{film,shot,beats,1,action}',to_jsonb($1::text)) WHERE organization_id=$2 AND project_id=$3 AND commit_id=$4", action, p.OrganizationID, op.Project, approval.Operation)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("fixture", err)
+		}
 	}
+	setAction("changed")
 	call("production_resolve", resolve, nil, 409)
 	call("production_read", filmRead{Project: op.Project}, &replay, 200)
 	if replay.Revision != approved.Revision || content.writeCount() != writes {
 		t.Fatal("read or refused resolve changed current revision")
+	}
+	setAction(shot.Beats[1].Action)
+	call("production_resolve", resolve, &resolved, 200)
+	event := filmEvent{Project: op.Project, Attempt: approval.Operation, Operation: newID(), Phase: "submitted", Task: "vec-20270102000100-1234"}
+	if _, err := s.filmReport(ctx, p, event); err != nil {
+		t.Fatal(err)
+	}
+	call("production_read", filmRead{Project: op.Project}, &replay, 200)
+	checkProgress("submitted", replay.Revision, approval.Operation)
+	media := ContentRef{newID(), newID(), newID()}
+	event.Operation, event.Phase, event.Media, event.Hash = newID(), "archived", &media, strings.Repeat("b", 64)
+	content.versions[media] = ContentVersion{ContentRef: media, OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, MIME: "video/mp4", SHA256: event.Hash, Size: 256, Source: Source{ProjectID: op.Project, Kind: "task_output", ServiceID: "video", RunID: event.Task}}
+	if _, err := s.filmReport(ctx, p, event); err != nil {
+		t.Fatal(err)
+	}
+	var final OpenResult
+	call("open", filmRead{Project: op.Project}, &final, 200)
+	if final.ProductionPhase != "archived" || len(final.Manifest.RunRefs) != 1 || final.Manifest.RunRefs[0].RunID != event.Task {
+		t.Fatal("only the accepted task should be archived")
+	}
+}
+
+// Ordinary task references remain writable before a film starts, and on dramas.
+func TestFilmPlanAndOrdinaryCommits(t *testing.T) {
+	fixture, _, _, restart := setupPublicationIntegration(t)
+	w := newEntryWire(t, restart())
+	p := fixture.principal
+	call := func(tool string, args, out any, want int) {
+		t.Helper()
+		p.RequestID = newID()
+		if got, err := w.call(p, "project."+tool, args, true, out); got != want || err != nil {
+			t.Fatalf("%s: got %d want %d: %v", tool, got, want, err)
+		}
+	}
+	for _, category := range []string{"ai_short_drama", "creative_video"} {
+		var base, saved Result
+		call("create", CreateRequest{CommitID: newID(), Name: "海岸", Category: category, EntryPath: "brief.md", EntryText: "清晨"}, &base, 200)
+		req := CommitRequest{ProjectID: base.ProjectID, ExpectedRevisionID: base.RevisionID, CommitID: newID(), Changes: &Changes{RunRefs: &[]RunRef{{ServiceID: "image", RunID: "imgtask-123"}}}}
+		call("commit", req, &saved, 200)
+		if len(saved.Manifest.RunRefs) != 1 || saved.RevisionID == base.RevisionID {
+			t.Fatal("lost task reference", category)
+		}
+		if category == "ai_short_drama" {
+			continue
+		}
+		op := filmApply{Project: base.ProjectID, Expected: saved.RevisionID, Operation: newID(), Action: "sequence", Reason: "确认镜序", Sequence: &filmSequence{Script: "潮汐", Preparation: "海岸", Shots: []filmBoard{{"A", "潮起", 120}, {"B", "潮落", 120}}}}
+		var planned filmResult
+		call("production_apply", op, &planned, 200)
+		var replay Result
+		call("commit", req, &replay, 200)
+		if replay.RevisionID != saved.RevisionID {
+			t.Fatal("lost prior commit receipt")
+		}
+		change := req
+		change.ExpectedRevisionID, change.CommitID = planned.Revision, newID()
+		change.Changes = &Changes{RunRefs: &[]RunRef{}}
+		call("commit", change, nil, 409)
+		var current filmResult
+		call("production_read", filmRead{Project: base.ProjectID}, &current, 200)
+		if current.Revision != planned.Revision || current.State == nil || current.State.Phase != "planned" {
+			t.Fatal("plan no longer current")
+		}
 	}
 }

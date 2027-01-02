@@ -389,13 +389,22 @@ func (s *Service) commitPreparedTx(ctx context.Context, p Principal, r CommitReq
 		if err != nil {
 			return Result{}, err
 		}
-		if plan.MVAudio != nil || (r.Changes != nil && (r.Changes.Workbench != nil || r.Changes.CreativeExport != nil) && previous.Category == "creative_video") {
+		// Formal shooting is bound to the exact server-written revision.
+		// Even a run_refs-only save would detach the approval or pending task.
+		if previous.Category == "creative_video" && plan.Film == nil {
 			phase, e := productionPhase(ctx, tx, p.OrganizationID, r.ProjectID, r.ExpectedRevisionID)
 			if e != nil {
 				return Result{}, e
 			}
-			if phase != "" {
+			switch phase {
+			case "":
+			case "planned", "preview", "approved", "submitted":
 				return Result{}, ErrConflict
+			default:
+				// Retain the existing limits on independent creation after a shoot.
+				if plan.MVAudio != nil || (r.Changes != nil && (r.Changes.Workbench != nil || r.Changes.CreativeExport != nil)) {
+					return Result{}, ErrConflict
+				}
 			}
 		}
 		if !publication {
