@@ -143,16 +143,21 @@ func dramaSource(owners map[string]contentObject, c dramaClip, m Manifest, ref C
 	if shot == nil || cutBlocked(shot) {
 		return "", ErrConflict
 	}
+	sel := str(shot["selected_result_file_id"])
 	var file string
 	for _, f := range m.Files {
 		if f.Content == ref {
+			// Registering a selected take as an episode master gives it a
+			// delivery path, not a second shooting source.
+			if sel != "" && f.ID != sel && f.Role == "deliverable" && strings.HasPrefix(f.Path, "deliverables/master/") {
+				continue
+			}
 			if file != "" {
 				return "", ErrConflict
 			}
 			file = f.ID
 		}
 	}
-	sel := str(shot["selected_result_file_id"])
 	if sel != "" && file != sel || adopted != "" && file != adopted {
 		return "", ErrConflict
 	}

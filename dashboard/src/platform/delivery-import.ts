@@ -160,6 +160,12 @@ export function deliveryUploader(sdk:AppSDK,storage:RecoveryStorage,project:stri
     const result=res.data as {project_id?:string;revision_id?:string;code?:string}
     if(uploadAccessDenied(res)||uploadAccessDenied(result))denied()
     if(interrupted(start))throw Error('登记结果待核对，请返回成果页继续核对。')
+    if(res.status===409&&result?.code==='TARGET_MISMATCH'&&r.artifact_id&&r.kind==='master'&&r.episode_key){
+      // A definitive mismatch cannot be retried with the same fixed original.
+      same(r)
+      storage.removeItem(scope)
+      throw Error('这条原片未在本集选用。请选择本集已选用的原片，或上传剪辑后的成片。')
+    }
     if(res.status===409&&result?.code==='REVISION_CONFLICT'){
       const current=(res.data as {details?:{current_revision_id?:string}}).details?.current_revision_id
       if(current&&id(current)&&current!==r.expected_revision_id)persist({...r,conflict_revision_id:current},r)

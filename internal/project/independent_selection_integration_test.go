@@ -92,6 +92,12 @@ func TestPersonalClipSelection(t *testing.T) {
 				if _, e := s.DashboardEdit(ctx, p, wrong); !errors.Is(e, ErrConflict) {
 					t.Fatal("wrong shot", e)
 				}
+				master := deliveryImport{ProjectID: head.ProjectID, Revision: head.RevisionID, Commit: newID(), MediaID: media, SHA256: v.SHA256, Filename: "清晨.mp4", Kind: "master", Episode: "E2"}
+				if category == "ai_short_drama" {
+					if _, err := s.importDelivery(ctx, p, master); !errors.Is(err, ErrTargetMismatch) {
+						t.Fatal("unselected", err)
+					}
+				}
 				w = apply(choose)
 				if pin := w[object]["selected"]; !pin.Human || pin.FileVersion != ref.VersionID || pin.Version != choose.CommitID {
 					t.Fatal("lost fixed choice")
@@ -117,6 +123,52 @@ func TestPersonalClipSelection(t *testing.T) {
 				} else {
 					if shot["selected_result_file_id"] != file || !hasString(shot["result_file_ids"], file) || hasString(neighbor["result_file_ids"], file) || len(listOf(shot["versions"])) != 0 {
 						t.Fatal("wrong projection")
+					}
+					master.Revision, master.Commit = head.RevisionID, newID()
+					for _, change := range []func(*deliveryImport){
+						func(r *deliveryImport) { r.Episode = "" },
+						func(r *deliveryImport) { r.Kind = "edit" },
+						func(r *deliveryImport) { r.SHA256 = strings.Repeat("a", 64) },
+						func(r *deliveryImport) { r.MediaID, r.Ref = "", ref },
+					} {
+						bad := master
+						change(&bad)
+						if _, err := s.importDelivery(ctx, p, bad); !errors.Is(err, ErrForbidden) {
+							t.Fatal("wrong scope or source", err)
+						}
+					}
+					if _, err := s.importDelivery(ctx, agent, master); !errors.Is(err, ErrForbidden) {
+						t.Fatal("nonhuman master", err)
+					}
+					otherEpisode := master
+					otherEpisode.Episode = "E1"
+					if _, err := s.importDelivery(ctx, p, otherEpisode); !errors.Is(err, ErrTargetMismatch) {
+						t.Fatal("same shot in another episode", err)
+					}
+					for i := 0; i < 2; i++ {
+						master.Revision, master.Commit = head.RevisionID, newID()
+						head, err = s.importDelivery(ctx, p, master)
+						if err != nil {
+							t.Fatal("selected master", err)
+						}
+						again, err := start().importDelivery(ctx, p, master)
+						if err != nil || again.RevisionID != head.RevisionID {
+							t.Fatal("master replay", err)
+						}
+						doc, err := s.publicationDocument(ctx, p, master.ProjectID, head.RevisionID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						body := objectOf(doc.Root[category])
+						entries := listOf(body["deliverables"])
+						last := objectOf(entries[len(entries)-1])
+						if last["episode_key"] != "E2" || last["delivery_record_file_ids"] != nil || last["review"] != nil || !contentEqual(body["episodes"], root["episodes"]) {
+							t.Fatal("changed selection or fabricated delivery")
+						}
+						clip := dramaClip{Episode: "E2", Scene: "S1", Shot: "SH003"}
+						if source, err := dramaSource(dramaOwners(body), clip, head.Manifest, ref, ""); err != nil || source != file {
+							t.Fatal("master hid shot source", err)
+						}
 					}
 					delete(shot, "selected_result_file_id")
 				}

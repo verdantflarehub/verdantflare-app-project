@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +38,37 @@ func (r deliveryImport) valid() bool {
 
 func (r deliveryImport) receipt(v ContentVersion, p Principal) bool {
 	return v.SchemaVersion == 2 && v.ContentRef == r.Ref && v.SHA256 == r.SHA256 && v.Size > 0 && v.Size <= 64<<20 && v.CreatedBy == p.SubjectID && v.OrganizationID == p.OrganizationID && v.Source == (Source{Kind: "user_import", ProjectID: r.ProjectID})
+}
+
+// A media upload can hit a verified Video original instead of creating a
+// user_import. Only the explicit episode master may reuse that fixed take.
+func (r deliveryImport) selectedOriginal(doc publicationDocument, v ContentVersion) bool {
+	m := doc.Opened.Manifest
+	w, err := readWorkbench(m)
+	if err != nil || !slices.Contains(m.RunRefs, RunRef{ServiceID: v.Source.ServiceID, RunID: v.Source.RunID}) {
+		return false
+	}
+	owners := dramaOwners(objectOf(doc.Root["ai_short_drama"]))
+	for object, row := range w {
+		pin := row["selected"]
+		if !pin.Human || pin.FileVersion != v.VersionID || !ValidID(pin.Value) ||
+			!strings.HasPrefix(object, "shot/"+r.Episode+"/") ||
+			!strings.Contains(row["generation"].CandidateInputs[v.VersionID], "|"+object+"|") {
+			continue
+		}
+		keys := strings.Split(object, "/")
+		if len(keys) != 4 {
+			return false
+		}
+		c := dramaClip{Episode: r.Episode, Scene: keys[2], Shot: keys[3]}
+		shot := owners["episodes/"+c.Episode+"/scenes/"+c.Scene+"/shots/"+c.Shot]
+		if shot["selected_result_file_id"] != pin.Value || !hasString(shot["result_file_ids"], pin.Value) {
+			return false
+		}
+		source, err := dramaSource(owners, c, m, v.ContentRef, "")
+		return err == nil && source == pin.Value
+	}
+	return false
 }
 
 // Human imports are independent outputs. They do not change a specialist's
@@ -75,7 +107,8 @@ func (s *Service) importDelivery(ctx context.Context, p Principal, r deliveryImp
 	}
 	var v ContentVersion
 	var err error
-	if r.MediaID != "" {
+	fixedMedia := r.MediaID != ""
+	if fixedMedia {
 		resolver, ok := s.content.(interface {
 			ResolveDeliveryMedia(context.Context, Principal, string, string) (ContentVersion, error)
 		})
@@ -95,12 +128,17 @@ func (s *Service) importDelivery(ctx context.Context, p Principal, r deliveryImp
 	if err != nil {
 		return Result{}, err
 	}
-	if !r.receipt(v, p) {
+	reuse := fixedMedia && r.Kind == "master" && r.Episode != "" && v.SHA256 == r.SHA256 && v.Size <= 64<<20 &&
+		ownShotOutput(v, p, r.ProjectID, r.Ref)
+	if !reuse && !r.receipt(v, p) {
 		return Result{}, ErrForbidden
 	}
 	doc, err := s.publicationDocument(ctx, p, r.ProjectID, r.Revision)
 	if err != nil {
 		return Result{}, err
+	}
+	if reuse && !r.selectedOriginal(doc, v) {
+		return Result{}, ErrTargetMismatch
 	}
 	request, file, err := r.attach(doc)
 	if err != nil {

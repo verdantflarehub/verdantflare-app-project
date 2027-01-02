@@ -27,6 +27,7 @@ function fixture(){
   }},
   app:{request:async req=>{
    imports.push(req)
+   if(f.denial==='scope')return {status:409,data:{code:'TARGET_MISMATCH'}}
    if(f.conflict)return {status:409,data:{code:'REVISION_CONFLICT',details:{current_revision_id:id(12)}}}
    if(f.denial==='register')return {status:403,data:{code:'PERMISSION_DENIED'}}
    if(f.lostSave)throw Error('lost')
@@ -244,4 +245,20 @@ test('another tab holding the recovery lock prevents a second prepare',async t=>
  const f=fixture(),c=f.client()
  await assert.rejects(c.transfer(picture(),id(10),'other',''),/其他页面/)
  assert.equal(f.writes.length,0);assert.equal(f.puts,0)
+})
+
+test('a rejected episode original lets the user pick a different file without replaying the same receipt',async()=>{
+ const f=fixture(),c=f.client()
+ f.media='hit'
+ const record=await c.transfer(new File(['old'],'原件.mp4',{type:'video/mp4'}),id(10),'master','E1')
+ f.denial='scope'
+ await assert.rejects(c.register(record),/本集已选用/)
+ assert.equal(c.pending(),undefined)
+ f.denial=''
+ f.media='prepared'
+ const next=await c.transfer(new File(['new'],'外剪.mp4',{type:'video/mp4'}),id(10),'master','E1')
+ assert.notEqual(next.commit_id,record.commit_id)
+ assert.equal(await c.register(next),id(11))
+ assert.equal(f.puts,1)
+ c.dispose()
 })
