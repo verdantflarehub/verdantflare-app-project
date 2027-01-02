@@ -43,6 +43,7 @@ const props = defineProps<{
   medium: string
   disabled: boolean
   shotFrame?: WorkField
+  sampleSelected?: boolean
   shotSeconds?: number
   projectAspect?: string
   frameReady?: boolean
@@ -674,6 +675,7 @@ async function run(submit: boolean, confirmCost = false) {
   <div class="generate" :class="{appearance:object.startsWith('look/')}">
     <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
     <small v-else-if="loading" role="status">正在读取可用模型…</small>
+    <small v-else-if="reviewOnly && sampleSelected && !combined" role="status">本镜已选好视频，可在「剪辑」中使用。</small>
     <small v-else-if="reviewOnly" role="status">{{combined?'请核对各镜的拍摄用图、造型和已有任务。已进入制作的镜头沿用原拍摄流程。':'未核实本人的分镜采用记录，或本镜已进入制作流程。请核对分镜和原任务。'}}</small>
     <div v-else-if="unavailable">
       <small v-if="accessHint" role="status">{{ accessHint }}</small>

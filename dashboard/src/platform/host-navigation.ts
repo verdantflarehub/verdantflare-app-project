@@ -75,13 +75,14 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
     const target = parseDramaPath(to.path)
     const current = parseDramaPath(from.path)
     const sameDrama = target?.projectId && current?.projectId === target.projectId
-    const changingCut = sameDrama && target.view === 'editing' && current?.view === 'editing' && to.path !== from.path
+    const changingCut = sameDrama && target.view === 'editing' && to.path !== from.path
     const enteringBoards = sameDrama && target.view === 'boards' && current?.view !== 'boards'
     const enteringDesk = sameDrama && target.tab === 'desk' && current?.tab !== 'desk'
     const enteringFilmStage = to.path === '/projects' && from.path === to.path &&
       (to.query.category === 'creative_video' || to.query.category === 'video') &&
       !!to.query.project && to.query.project === from.query.project &&
-      (to.query.tab === 'storyboards' || to.query.tab === 'desk') && from.query.tab !== to.query.tab
+      (((to.query.tab === 'storyboards' || to.query.tab === 'desk') && from.query.tab !== to.query.tab) ||
+        (to.query.tab === 'edit' && (from.query.tab !== 'edit' || to.query.edit !== from.query.edit)))
     if (!changingCut && !enteringBoards && !enteringDesk && !enteringFilmStage) return
     void navigation.request(to.fullPath)
     return false

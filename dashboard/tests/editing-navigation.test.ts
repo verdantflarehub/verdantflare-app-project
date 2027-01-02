@@ -216,3 +216,27 @@ test('a delayed encoded desk address cannot override the following shot',async t
   assert.equal(current(),next)
   assert.equal(requests.length,2)
 })
+
+for (const [label, start, target] of [
+  ['first drama edit', production+'desk', root+'editing'],
+  ['first creative edit', film+'desk', film+'edit&edit=clip1'],
+  ['another creative cut', film+'edit&edit=clip1', film+'edit&edit=clip2'],
+]) {
+  test(label+' is visible only after Studio can reopen the same edit', async t => {
+    const {router,current,requests,confirm,stop,reload}=await mount(start)
+    t.after(stop)
+    await router.push(target)
+    assert.equal(current(),start)
+    requests[0].reject()
+    await settled()
+    assert.equal(current(),start)
+    await router.push(target)
+    requests[1].finish()
+    await settled()
+    assert.equal(current(),start)
+    await confirm(target)
+    assert.equal(current(),target)
+    assert.equal(current(),reload())
+    assert.equal(requests.length,2)
+  })
+}

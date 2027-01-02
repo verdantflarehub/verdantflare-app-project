@@ -1621,6 +1621,26 @@ for (const drama of [false,true]) test((drama?'短剧':'MV')+' · 本镜采用�
     assert.ok(both.html().includes('blob:'+id(6)))
     assert.match(both.html(),/分镜作首帧/)
   }finally{both.unmount()}
+  allow=false
+  row.selected={...row.candidate,version:id(25)}
+  if(drama){
+    shot.result_file_ids.push(id(5))
+    shot.selected_result_file_id=id(5)
+  }else{
+    content.creative_video.shots[0].take_keys.push(id(25))
+    content.creative_video.takes.push({key:id(25),shot_key:'S2',file_id:id(5),status:'selected'})
+  }
+  const picked=await mount()
+  try{
+    assert.match(picked.html(),/本镜已选好视频，可在「剪辑」中使用。/)
+    assert.doesNotMatch(picked.html(),/未核实本人|data-testid="generate"/)
+  }finally{picked.unmount()}
+  row.selected.file_version=id(13)
+  const mismatched=await mount()
+  try{
+    assert.doesNotMatch(mismatched.html(),/本镜已选好视频/)
+    assert.match(mismatched.html(),/未核实本人/)
+  }finally{mismatched.unmount()}
 })
 
 test('MV overview falls back to its own storyboard when the poster fails without downloading the movie',async t=>{

@@ -5,7 +5,7 @@ import { editingSources, editNeighbours, unselectedTake } from '../platform/dram
 import { readShotTasks, rangeVideos, originalShots } from '../platform/shot-selection'
 import { useProductionWatch } from '../platform/production-watch'
 import type { WorkItem } from '../platform/production-board'
-import { selectableSample } from '../platform/shot-samples'
+import { savedSample, selectableSample } from '../platform/shot-samples'
 import { shotPreviewOptions } from '../platform/shot-preview-options'
 import { callTool } from '../platform/mcp'
 import { useHost } from '../platform/host'
@@ -1062,6 +1062,12 @@ function saveInput() {
 }
 const reviewHost = ref<HTMLElement>()
 const playableFile = ref('')
+const sampleSelected = computed(() => {
+  const pin = fields.value.selected
+  const content = props.reader.content
+  return !!(content && pin?.human && pin.file_version && pin.file_version === fileVersion(pin.value) &&
+    savedSample(content, current.value.key, pin.value, pin.version))
+})
 const sampleToSelect = computed(() => {
   const file = visibleMedia.value
   if (!personalFrame.value || !file || file !== playableFile.value || playingRun.value || playingRange.value ||
@@ -2410,6 +2416,7 @@ function exportText() {
               :object="current.key"
               :medium="generationMedium"
               :shot-frame="personalFrame"
+              :sample-selected="sampleSelected"
               :project-aspect="personalFrame ? projectAspect(reader.content) : undefined"
               :shot-seconds="shotSeconds || undefined"
               :frame-ready="frameReady"
