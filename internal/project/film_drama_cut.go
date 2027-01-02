@@ -149,7 +149,15 @@ func dramaSource(owners map[string]contentObject, c dramaClip, m Manifest, ref C
 		if f.Content == ref {
 			// Registering a selected take as an episode master gives it a
 			// delivery path, not a second shooting source.
-			if sel != "" && f.ID != sel && f.Role == "deliverable" && strings.HasPrefix(f.Path, "deliverables/master/") {
+			if f.Role == "deliverable" && strings.HasPrefix(f.Path, "deliverables/master/") {
+				parts := strings.Split(f.Path, "/")
+				if sel == "" || f.ID == sel || len(parts) != 4 || !ValidID(parts[2]) {
+					return "", ErrConflict
+				}
+				entry := owners["deliverables/upload_"+strings.ReplaceAll(parts[2], "-", "")]
+				if entry["episode_key"] != c.Episode || !hasString(entry["file_ids"], f.ID) {
+					return "", ErrConflict
+				}
 				continue
 			}
 			if file != "" {

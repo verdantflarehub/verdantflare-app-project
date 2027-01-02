@@ -1,6 +1,7 @@
 package project
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,68 @@ func TestDeliveryReceiptBelongsToHumanAndProject(t *testing.T) {
 	}
 	if _, err := (&Service{}).importDelivery(t.Context(), p, r); err != ErrForbidden {
 		t.Fatal("agent cannot declare human upload")
+	}
+}
+
+func TestEpisodeMasterReusesOnlyItsSelectedOriginal(t *testing.T) {
+	ref := ContentRef{newID(), newID(), newID()}
+	run := RunRef{ServiceID: "video", RunID: "test-run"}
+	v := ContentVersion{ContentRef: ref, Source: Source{ServiceID: run.ServiceID, RunID: run.RunID}}
+	file := File{ID: newID(), Role: "candidate", Content: ref, Path: "workbench/candidate/original.mp4"}
+	shot := contentObject{"key": "SH003", "selected_result_file_id": file.ID, "result_file_ids": []any{file.ID}}
+	scene := contentObject{"key": "S1", "shots": []any{shot}}
+	episode := contentObject{"key": "E1", "scenes": []any{scene}}
+	body := contentObject{"episodes": []any{episode}}
+	const object = "shot/E1/S1/SH003"
+	board := workbench{object: {
+		"selected":   {Human: true, workValue: workValue{Value: file.ID, FileVersion: ref.VersionID}},
+		"generation": {CandidateInputs: map[string]string{ref.VersionID: "input|" + object + "|version"}},
+	}}
+	encoded, err := json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := publicationDocument{Root: contentObject{"ai_short_drama": body}}
+	m := &doc.Opened.Manifest
+	m.Files = []File{file}
+	m.RunRefs = []RunRef{run}
+	m.Extensions = map[string]json.RawMessage{workbenchKey: encoded}
+	req := deliveryImport{Episode: "E1"}
+	if !req.selectedOriginal(doc, v) {
+		t.Fatal("selected original refused")
+	}
+	other := deliveryImport{Episode: "E2"}
+	if other.selectedOriginal(doc, v) {
+		t.Fatal("wrong episode")
+	}
+	m.RunRefs = nil
+	if req.selectedOriginal(doc, v) {
+		t.Fatal("missing run")
+	}
+	m.RunRefs = []RunRef{run}
+	shot["review"] = contentObject{"state": "rejected"}
+	if req.selectedOriginal(doc, v) {
+		t.Fatal("rejected shot")
+	}
+	delete(shot, "review")
+	commit := newID()
+	master := File{ID: newID(), Role: "deliverable", Content: ref, Path: "deliverables/master/" + commit + "/成片.mp4"}
+	m.Files = append(m.Files, master)
+	if req.selectedOriginal(doc, v) {
+		t.Fatal("unregistered duplicate")
+	}
+	entry := contentObject{"key": "upload_" + strings.ReplaceAll(commit, "-", ""), "episode_key": "E1", "file_ids": []any{master.ID}}
+	body["deliverables"] = []any{entry}
+	if !req.selectedOriginal(doc, v) {
+		t.Fatal("master hid the selected original")
+	}
+	entry["episode_key"] = "E2"
+	if req.selectedOriginal(doc, v) {
+		t.Fatal("cross-episode alias")
+	}
+	entry["episode_key"] = "E1"
+	shot["selected_result_file_id"] = master.ID
+	if req.selectedOriginal(doc, v) {
+		t.Fatal("master used as shot")
 	}
 }
