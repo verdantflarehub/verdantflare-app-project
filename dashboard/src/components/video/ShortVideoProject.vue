@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FilmSelection from './FilmSelection.vue'
 import FilmBoardDetail from '../creative/FilmBoardDetail.vue'
 import ObjectTextEdit from "../ObjectTextEdit.vue"
 import UnassignedSources from "../UnassignedSources.vue"
@@ -61,7 +62,8 @@ function castLink(cast: Cast) {
 
 <template>
   <div class="short-video-page"><ProjectEditDialog v-if="editing" :reader="reader" :mode="editing" :item-key="item" @close="editing = undefined" @saved="saved" />
-    <template v-if="item && tab === 'cast'">
+    <FilmSelection v-if="tab === 'quality'" :reader="reader" />
+    <template v-else-if="item && tab === 'cast'">
       <p v-if="!castDetail" class="empty">当前项目修订中没有此片中角色。</p>
       <section v-else class="panel"><h2>{{ castDetail.name }}</h2><ObjectTextEdit :reader="reader" :target="{kind:'cast',key:castDetail.key,title:'本片角色名称',before:castDetail.name}"/><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'cast/'+castDetail.key" /><p class="cast-role">本片角色：{{ castDetail.role === 'lead' ? '主角' : '配角' }}</p><ProjectMedia :reader="reader" :file-id="castDetail.portrait_file_id" kind="image" :label="castDetail.name" /><RouterLink v-if="castDetail.project_id" class="btn" :to="castLink(castDetail)">打开来源角色固定版本</RouterLink><p v-else-if="!project.manifest.asset_refs?.some(r=>r.target==='cast/'+castDetail?.key)" class="muted">尚未关联来源角色项目。</p><button v-if="canEdit" class="btn" @click="editing = 'remove-cast'">移出本片</button></section>
     </template>
@@ -138,12 +140,11 @@ function castLink(cast: Cast) {
         <details v-if="content.overview" class="project-overview"><summary>项目说明</summary><p class="overview">{{ content.overview }}</p></details>
       </section>
       <section v-else class="short-video-boards">
-        <header class="section-heading"><h2>{{tab==='quality'?'镜头选用':tab==='shots'?'拍摄进度':'故事板'}}</h2><span class="muted">{{ video.storyboards.length }} 个故事板 · {{ duration(video.duration_seconds) }}<template v-if="video.aspect"> · {{ video.aspect }}</template></span></header>
+        <header class="section-heading"><h2>{{tab==='shots'?'拍摄进度':'故事板'}}</h2><span class="muted">{{ video.storyboards.length }} 个故事板 · {{ duration(video.duration_seconds) }}<template v-if="video.aspect"> · {{ video.aspect }}</template></span></header>
         <ol v-if="video.storyboards.length" class="short-video-board-grid">
           <li v-for="(entry, index) in video.storyboards" :key="entry.key">
             <RouterLink class="short-video-board" :to="boardLink(entry.key)">
-              <ProjectMedia v-if="tab==='quality' && entry.result_file_ids.length" :reader="reader" :file-id="entry.result_file_ids[0]" kind="video" :label="entry.title"/>
-              <ProjectMedia v-else :reader="reader" :file-id="entry.image_file_id" inert contain kind="image" :label="entry.title" thumbnail :edge="640" />
+              <ProjectMedia :reader="reader" :file-id="entry.image_file_id" inert contain kind="image" :label="entry.title" thumbnail :edge="640" />
               <div class="short-video-board-caption"><small>{{ String(index + 1).padStart(2, '0') }}</small><h3>{{ entry.title }}</h3><small v-if="tab==='storyboards'">{{ duration(entry.duration_seconds) }}</small><small v-else>{{entry.result_file_ids.length?entry.result_file_ids.length+' 条素材':'待拍摄'}}</small></div>
             </RouterLink>
           </li>

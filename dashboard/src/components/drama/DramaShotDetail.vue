@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {shotSamples} from '../../platform/shot-samples'
+import ProjectMedia from '../ProjectMedia.vue'
 import {shotVideo,linkedVideo} from '../../platform/shot-video'
 import ShotRunVideo from './ShotRunVideo.vue'
 import ShotChanges from './ShotChanges.vue'
@@ -53,6 +55,11 @@ const preview = computed(() => {
   if (!shot.value || (!scoped.value && shot.value.versions.length)) return
   const paths = new Map(project.value.manifest.files.map(f => [f.file_id, f.path]))
   return stagePreview(shot.value, stage.value, id => paths.get(id))
+})
+const samples = computed(() => {
+  if (stage.value !== 'quality' || !shot.value || !scene.value || !episode.value || props.q('version')) return []
+  const key = ['shot',episode.value.key,scene.value.key,shot.value.key].join('/')
+  return shotSamples(project.value, props.reader.content).get(key) ?? []
 })
 const take = ref('')
 const scope = computed(() => JSON.stringify([project.value.project_id, project.value.revision_id,
@@ -216,9 +223,15 @@ function usageMaterial(u: DramaUsage) {
         </RouterLink>
       </nav>
       <div class="stack">
+        <section v-if="samples.length" class="panel samples">
+          <div v-for="(clip,i) of samples" :key="clip.file">
+            <ProjectMedia :reader="reader" :file-id="clip.file" kind="video" :label="clip.label" contain :thumbnail="samples.length > 1" />
+            <p>{{ clip.label }}{{ samples.length > 1 ? ' · 第 ' + (i + 1) + ' 条' : '' }}</p>
+          </div>
+        </section>
         <template v-if="stage==='quality' && !results && !preview?.fileId && !hasRangeReview">
           <ShotRunVideo v-if="linkedVideo(project,shot)" :project="project" :task="linkedVideo(project,shot)!" :label="shot.title"/>
-          <p v-else>尚无镜头结果。</p>
+          <p v-else-if="!samples.length">尚无镜头结果。</p>
           <RouterLink class="btn" :to="link({tab:'desk',view:undefined,episode:undefined,scene:undefined,shot:undefined,version:undefined})" @click="emit('shoot',['shot',episode.key,scene.key,shot.key].join('/'))">回本镜拍摄</RouterLink>
         </template>
         <ShotChanges v-if="!scoped" :project="project" :episode="episode.key" :scene="scene.key" :shot="shot.key"/>
@@ -328,6 +341,8 @@ function usageMaterial(u: DramaUsage) {
 </template>
 
 <style scoped>
+.samples { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,max(30%,240px)),1fr)); gap:12px }
+.samples :deep(video) { max-height:56vh; object-fit:contain }
 .take-picker { display:flex; align-items:center; gap:10px; margin-right:auto; min-width:0; color:var(--muted); font-size:13px; white-space:nowrap }
 .take-picker select { min-width:0; padding:8px 12px; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:var(--panel); font:inherit; font-weight:550; text-overflow:ellipsis }
 .with-shots :deep(.image-open > img),

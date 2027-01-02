@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {shotSamples} from '../../platform/shot-samples'
 import {shotVideo,linkedVideo} from '../../platform/shot-video'
 import ShotRunVideo from './ShotRunVideo.vue'
 import {boardImages} from '../../platform/shot-board'
@@ -78,11 +79,19 @@ watch([currentWall,paused,()=>props.reader,()=>project.value.revision_id],async 
 const wallChoices=computed(()=>new Map(scopedScenes.value.flatMap(scene=>scene.shots.map(sh=>
   [sh,choices.value?.(episode.value!.key,scene.key,sh)] as const))))
 
+const samples = computed(() => {
+  const clips = shotSamples(project.value,props.reader.content)
+  return new Map(scopedScenes.value.flatMap(scene => scene.shots.map(shot =>
+    [shot,clips.get(['shot',episode.value?.key,scene.key,shot.key].join('/'))?.[0]] as const)))
+})
+
 function previewOf(sh: DramaShot): ShotPreview {
   const match=found.value?.get(sh) || sh
   if(props.q('view')==='quality' && !wallChoices.value.get(sh)?.range){
     const wait=currentWall.value && (!wallChoices.value.get(sh) || wallChoices.value.get(sh)?.single.conflict)
     const fileId=shotVideo(sh,files.value,wallChoices.value.get(sh)?.single.file)
+    const sample = !fileId && !linkedVideo(project.value,sh) && samples.value.get(sh)
+    if (sample) return {tier:'ready',kind:'video',fileId:sample.file,selected:false,badge:sample.label}
     const selected=!!fileId && (wallChoices.value.get(sh)?.single.file || sh.selected_result_file_id)===fileId
     return {tier:fileId?'ready':'missing',kind:fileId?'video':null,fileId,selected,badge:wait?'选用待核对':selected?'整镜已选用':'待选'}
   }
@@ -655,6 +664,7 @@ function onGridKeydown(e: KeyboardEvent) {
     </div>
 
     <p v-else-if="q('view')==='quality' && currentWall && !choices" class="empty">选用待核对　<button class="btn" @click="emit('saved')">重新读取</button></p>
+    <p v-else-if="q('view')==='quality' && (q('find') || q('status'))" class="empty">没有符合条件的视频　<RouterLink :to="link({find:undefined,status:undefined})">清除筛选</RouterLink></p>
     <p v-else-if="q('view')==='quality'" class="empty">还没有拍摄视频　<RouterLink :to="link({tab:'desk',view:undefined,scene:undefined,episode:undefined,shot:undefined})">去拍摄</RouterLink></p>
     <p v-else class="empty">暂无匹配镜头，请调整分集、场次或筛选条件。</p>
   </template>

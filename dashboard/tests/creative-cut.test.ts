@@ -395,12 +395,18 @@ test('shooting and quality reject missing, empty and repeated shot addresses', a
       for (const query of ['shot=gone', 'shot=', 'shot', 'shot=a&shot=b']) {
         await view.navigate('/projects?' + query)
         assert.match(view.html(), /请重新选择镜头/)
-        assert.match(view.html(), /shot=b/)
+        if (tab === 'shots') assert.match(view.html(), /shot=b/)
+        else assert.match(view.html(), /返回选片/)
         assert.doesNotMatch(view.html(), /新增镜头素材|尚无分镜画面|工艺咨询/)
         assert.equal(reader.prepared.at(-1), '')
       }
       await view.navigate('/projects?shot=a')
-      assert.match(view.html(), /尚无分镜画面/)
+      if (tab === 'shots') assert.match(view.html(), /尚无分镜画面/)
+      else {
+        assert.match(view.html(), /本镜还没有拍摄视频/)
+        assert.match(decodeURIComponent(view.html()), /target=shot\/a/)
+        assert.doesNotMatch(view.html(), /0 个候选|尚无分镜画面/)
+      }
     } finally {
       view.unmount()
     }

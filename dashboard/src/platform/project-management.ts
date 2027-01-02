@@ -16,7 +16,7 @@ export const commonMenus = [
 export const videoStages = [
   {key:'overview',label:'全景',icon:'overview'}, {key:'brief',label:'剧本开发',icon:'script'},
   {key:'cast',label:'拍摄备料',icon:'character'}, {key:'storyboards',label:'分镜设计',icon:'boards'},
-  {key:'shots',label:'拍摄',icon:'film'}, {key:'quality',label:'质检与选用',icon:'quality'},
+  {key:'shots',label:'拍摄',icon:'film'}, {key:'quality',label:'选片',icon:'quality'},
   {key:'edit',label:'剪辑',icon:'editing'}, {key:'delivery',label:'成片交付',icon:'delivery'}
 ]
 export const isVideoFamily=(category:string)=>category==='video'||category==='creative_video'

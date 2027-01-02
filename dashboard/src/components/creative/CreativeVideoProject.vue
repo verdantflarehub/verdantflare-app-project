@@ -4,6 +4,7 @@ import UnassignedSources from "../UnassignedSources.vue"
 import MaterialSource from "../MaterialSource.vue"
 import { computed, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
+import FilmSelection from '../video/FilmSelection.vue'
 import FilmBoardDetail from './FilmBoardDetail.vue'
 import ShotOrder from '../ShotOrder.vue'
 import { workbench } from '../../platform/workbench'
@@ -118,10 +119,11 @@ const emit = defineEmits<{ saved: [revision: string]; updated: [reader: ProjectR
       </div></section>
     </template>
 
-    <template v-else-if="tab === 'shots' || tab === 'quality'">
+    <FilmSelection v-else-if="tab === 'quality'" :reader="reader" />
+    <template v-else-if="tab === 'shots'">
       <p v-if="route.query.shot !== undefined && !selectedShot" role="status">镜头链接已失效，请重新选择镜头。</p>
       <details v-if="writable && selectedShot && tab==='shots'"><summary>新增镜头素材</summary><CreativePlanningEditor :key="revision" :reader="reader" view="shots" :current-shot="selectedShot.key" @saved="emit('saved', $event)" /></details>
-      <div v-if="!work.shots.length" class="empty">尚未登记镜头。</div><div v-else class="columns"><section><h2>{{ tab==='quality'?'质检与选用':'拍摄进度' }}</h2><div v-for="(shot,index) in shots" :key="shot.key" class="line"><RouterLink :to="link({ shot: shot.key })">第 {{index+1}} 镜</RouterLink><span>{{ shot.planned_frames }} 帧 · {{ shot.take_keys.length }} 个候选</span></div></section><section v-if="selectedShot"><h2>第 {{ shots.indexOf(selectedShot)+1 }} 镜{{ row?.first?.value==='1'?' · 本片首拍':'' }}</h2><p v-if="row?.priority?.value">关键镜 · {{ row.priority.value }}</p><p v-if="row?.board?.value">{{ row.board.value }}</p><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'shot/'+selectedShot.key" /><ProjectMedia v-if="selectedShot.storyboard_file_id" :reader="reader" :file-id="selectedShot.storyboard_file_id" kind="image" label="分镜" /><p v-else class="muted">尚无分镜画面。</p><div v-for="take in work.takes.filter(t => t.shot_key === selectedShot?.key)" :key="take.key" class="take"><strong>{{ titles.get(take.key) || '待核对素材' }} · {{ stateLabel(take.status) }}</strong><ProjectMedia v-if="take.file_id" :reader="reader" :file-id="take.file_id" kind="video" label="镜头候选" /></div><CreativeCraftConsultation v-if="tab==='shots'" :reader="reader" :shot-key="selectedShot.key" /></section></div>
+      <div v-if="!work.shots.length" class="empty">尚未登记镜头。</div><div v-else class="columns"><section><h2>拍摄进度</h2><div v-for="(shot,index) in shots" :key="shot.key" class="line"><RouterLink :to="link({ shot: shot.key })">第 {{index+1}} 镜</RouterLink><span>{{ shot.planned_frames }} 帧 · {{ shot.take_keys.length }} 个候选</span></div></section><section v-if="selectedShot"><h2>第 {{ shots.indexOf(selectedShot)+1 }} 镜{{ row?.first?.value==='1'?' · 本片首拍':'' }}</h2><p v-if="row?.priority?.value">关键镜 · {{ row.priority.value }}</p><p v-if="row?.board?.value">{{ row.board.value }}</p><MaterialSource :refs="reader.project?.manifest.asset_refs" :target="'shot/'+selectedShot.key" /><ProjectMedia v-if="selectedShot.storyboard_file_id" :reader="reader" :file-id="selectedShot.storyboard_file_id" kind="image" label="分镜" /><p v-else class="muted">尚无分镜画面。</p><div v-for="take in work.takes.filter(t => t.shot_key === selectedShot?.key)" :key="take.key" class="take"><strong>{{ titles.get(take.key) || '待核对素材' }} · {{ stateLabel(take.status) }}</strong><ProjectMedia v-if="take.file_id" :reader="reader" :file-id="take.file_id" kind="video" label="镜头候选" /></div><CreativeCraftConsultation v-if="tab==='shots'" :reader="reader" :shot-key="selectedShot.key" /></section></div>
     </template>
 
     <template v-else-if="tab === 'edit'">
