@@ -460,3 +460,43 @@ test('a supplied storyboard can be confirmed once without changing images or tak
     }
   }
 })
+
+test('viewing another board in one receipt leaves every verified sibling selectable', async t=>{
+  const prev=globalThis.window, data=new Map()
+  globalThis.window={localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}}
+  t.after(()=>{globalThis.window=prev})
+  for(const category of ['creative_video','video','ai_short_drama']){
+    const {shots,project,drama,work}=fixture()
+    const film=category!=='ai_short_drama',key=film?'frame/b':'frame/e/s/b'
+    const content={ai_short_drama:drama,creative_video:{shots:[{key:'b',take_keys:[]}]},video:{storyboards:[shots[1]]}}
+    project.manifest.category=category
+    project.manifest.domain_documents.push({document_type:'project-content',file_id:id(12)})
+    const images=[15,16,17].map(n=>({file_id:id(n),path:'workbench/candidate/'+n+'.png',content_ref:{version_id:id(n+10)}}))
+    project.manifest.files.push({file_id:id(12),path:'project-content.json',content_ref:{version_id:id(13)}},...images)
+    const row=work[key]={prompt:{value:'提灯',human:true,version:id(7)},reference:{value:'',human:true,version:id(7)},
+      source:{value:id(13),human:true,version:id(7)},candidate:{human:true,value:id(16),file_version:id(26),version:id(8)}}
+    const versions=previewInputsFor(project,row)
+    const outputs=images.map(f=>({artifactId:'vfa1_'+f.content_ref.version_id,sha256:'a'.repeat(64)}))
+    row.generation={value:JSON.stringify({status:'completed',intentId:id(9),taskId:'imgtask-1234567890abcdef',model:'test',revision:id(7),versions,outputs}),
+      human:true,version:id(10),verified_outputs:[id(25),id(26)],candidate_inputs:{[id(25)]:versions,[id(26)]:versions,[id(27)]:versions}}
+    let sent
+    const ui=renderer({request:async({body})=>{sent=body.changes;return {status:409,data:{}}}})
+    const reader={project,content:{[category]:content[category]},thumbnail:async()=>'blob:board'}
+    const view=film?await ui.mount('components/creative/FilmBoardDetail.vue',{reader,shot:'b',title:'接绳',adopted:null}):
+      await ui.mount('components/drama/DramaProductionView.vue',{reader,q:k=>({view:'boards',episode:'e',scene:'s',shot:'b'})[k]||'',
+        shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects'})
+    try{
+      const pick=i=>view.click((film?'film':'frame')+'-candidate-'+i)
+      await pick(1)
+      assert.match(view.html(),/用这张分镜图/)
+      await pick(2)
+      assert.match(view.html(),/此候选只供对照/)
+      await pick(0)
+      assert.equal(sent,undefined)
+      assert.ok(view.html().includes('用这张分镜图'),category)
+      await view.click('save-preparation')
+      await view.settle(10)
+      assert.deepEqual(sent,{set_shot_frame:{object:key,file_id:id(15),version_id:id(25)}})
+    }finally{view.unmount();data.clear()}
+  }
+})

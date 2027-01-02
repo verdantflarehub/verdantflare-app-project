@@ -637,7 +637,7 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 				return preparePlan{}, ErrConflict
 			}
 			field.CandidateInputs[v.VersionID] = inputs
-			if !dramaImage(op.Object) && !slices.Contains(field.VerifiedOutputs, v.VersionID) {
+			if !lookObject(op.Object) && !slices.Contains(field.VerifiedOutputs, v.VersionID) {
 				field.VerifiedOutputs = append(field.VerifiedOutputs, v.VersionID)
 			}
 			w[op.Object]["generation"] = field

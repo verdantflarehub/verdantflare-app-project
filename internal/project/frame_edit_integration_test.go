@@ -24,7 +24,7 @@ func frameFixture(t *testing.T) publicationFixture {
 }
 
 func TestFrameCandidate(t *testing.T) {
-	for _, scenario := range []string{"adopt", "changed", "board", "newTask", "redraw", "continue"} {
+	for _, scenario := range []string{"adopt", "changed", "board", "newTask", "redraw", "continue", "batch", "batchChanged"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			f, content, _, start := setupPublicationSource(t, frameFixture(t))
@@ -79,7 +79,16 @@ func TestFrameCandidate(t *testing.T) {
 			v := ContentVersion{ContentRef: ref, SchemaVersion: 2, Size: 9, MIME: "image/png", SHA256: strings.Repeat("a", 64), CreatedBy: p.SubjectID, OrganizationID: p.OrganizationID, Source: Source{ProjectID: f.source.ProjectID, Kind: "task_output", RunID: task, ServiceID: "image"}}
 			content.versions[ref] = v
 			content.bytes[ref] = []byte("candidate")
-			receipt := filmJSON(contentObject{"revision": head, "versions": generationInputs("ai_short_drama", row), "taskId": task, "status": "completed", "outputs": []any{contentObject{"artifactId": media, "sha256": v.SHA256}}})
+			outputs := []any{contentObject{"artifactId": media, "sha256": v.SHA256}}
+			second := v
+			if strings.HasPrefix(scenario, "batch") {
+				second.ContentRef = ContentRef{newID(), newID(), newID()}
+				second.SHA256 = strings.Repeat("b", 64)
+				content.versions[second.ContentRef] = second
+				content.bytes[second.ContentRef] = []byte("alternate")
+				outputs = append(outputs, contentObject{"artifactId": "vfa1_" + second.VersionID, "sha256": second.SHA256})
+			}
+			receipt := filmJSON(contentObject{"revision": head, "versions": generationInputs("ai_short_drama", row), "taskId": task, "status": "completed", "outputs": outputs})
 			if scenario == "changed" {
 				save(brief(original, basis))
 			}
@@ -111,6 +120,18 @@ func TestFrameCandidate(t *testing.T) {
 				t.Fatal("machine selected", e)
 			}
 			switch scenario {
+			case "batch", "batchChanged":
+				alt := "vfa1_" + second.VersionID
+				op.Base, op.Value, op.SHA256 = candidate.Version, &alt, second.SHA256
+				row = save(request(op))[object]
+				if scenario == "batchChanged" {
+					save(brief(original, basis))
+				}
+				wrong := frameRequest{Project: f.source.ProjectID, Expected: head, Commit: newID()}
+				wrong.Changes.Frame = &frameChoice{"frame/E1/S1/SH003", candidate.Value, ref.VersionID}
+				if _, e := s.dashboardFrame(ctx, p, wrong); !errors.Is(e, ErrConflict) {
+					t.Fatal("cross episode", e)
+				}
 			case "continue":
 				first := candidate
 				other := brief(first.Value, "")
@@ -153,7 +174,7 @@ func TestFrameCandidate(t *testing.T) {
 				t.Fatal("machine adopted", e)
 			}
 			out, e := s.dashboardFrame(ctx, p, adopt)
-			if scenario != "adopt" && scenario != "redraw" && scenario != "continue" {
+			if scenario != "adopt" && scenario != "redraw" && scenario != "continue" && scenario != "batch" {
 				if !errors.Is(e, ErrConflict) {
 					t.Fatal("obsolete candidate", e)
 				}
@@ -166,6 +187,21 @@ func TestFrameCandidate(t *testing.T) {
 				t.Fatal("frame replay", err)
 			}
 			head = out.RevisionID
+			if scenario == "batch" {
+				for _, pick := range []workField{row["candidate"], candidate} {
+					adopt.Expected, adopt.Commit = head, newID()
+					adopt.Changes.Frame = &frameChoice{object, pick.Value, pick.FileVersion}
+					out, e = start().dashboardFrame(ctx, p, adopt)
+					if e != nil {
+						t.Fatal("switch verified sibling", e)
+					}
+					head = out.RevisionID
+					saved, e := readWorkbench(out.Manifest)
+					if e != nil || saved[object]["adopted"].workValue != pick.workValue {
+						t.Fatal("wrong adoption", e)
+					}
+				}
+			}
 			got, e := s.readDramaRevision(ctx, p, out.Manifest, head)
 			if e != nil || frameShot(got, object)["image_file_id"] != candidate.Value || frameShot(got, "frame/E1/S1/SH003")["image_file_id"] != original {
 				t.Fatal("changed wrong shot", e)
@@ -177,6 +213,18 @@ func TestFrameCandidate(t *testing.T) {
 			delete(frameShot(d, object), "selected_versions")
 			if _, e = s.Commit(ctx, agent, update(original)); !errors.Is(e, ErrForbidden) {
 				t.Fatal("overwrote adoption", e)
+			}
+			if scenario == "batch" {
+				frameShot(d, object)["title"] = "改过的镜头"
+				edited, err := s.Commit(ctx, agent, update(candidate.Value))
+				if err != nil {
+					t.Fatal("edit while keeping adoption", err)
+				}
+				adopt.Expected, adopt.Commit = edited.RevisionID, newID()
+				adopt.Changes.Frame = &frameChoice{object, row["candidate"].Value, second.VersionID}
+				if _, e = s.dashboardFrame(ctx, p, adopt); !errors.Is(e, ErrConflict) {
+					t.Fatal("sibling after document change", e)
+				}
 			}
 		})
 	}

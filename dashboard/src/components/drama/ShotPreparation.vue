@@ -108,10 +108,17 @@ watch(candidate,(id,prior)=>{
   if(id && id!==frame?.original)file.value=id
   else if(file.value===prior)file.value=''
 },{immediate:true})
-const stale=computed(()=>single ? !!original.value && !!row.value.generation?.candidate_inputs?.[original.value.content_ref.version_id] &&
-  (candidate.value!==frame?.original || !previewSelectable(project.value,board.value,key,original.value.file_id))
-  : !!file.value && file.value===candidate.value &&
-  (changed.value || !previewSelectable(project.value,board.value,key,file.value)))
+const stale=computed(()=>{
+  if(!single)return !!file.value && file.value===candidate.value &&
+    (changed.value || !previewSelectable(project.value,board.value,key,file.value))
+  const image=original.value,generation=row.value.generation
+  if(!image || image.file_id===props.adopted)return false
+  const version=image.content_ref.version_id
+  if(!generation?.candidate_inputs?.[version])return false
+  const verified=generation.verified_outputs?.includes(version) &&
+    frameResult(generation.value)?.outputs.some(o=>o.artifactId==='vfa1_'+version)
+  return (!verified && candidate.value!==image.file_id) || !previewSelectable(project.value,board.value,key,image.file_id)
+})
 const candidateCaption=computed(()=>{
   if(!look || !candidate.value || file.value!==candidate.value)return '待选新图'
   const outputs=frameResult(row.value.generation?.value)?.outputs || []
@@ -311,7 +318,9 @@ async function persist(payload?:EditChanges):Promise<boolean>{
         await nextTick()
         if(req.changes.workbench.some(c=>c.field==='candidate')){
           if(!single)file.value=candidate.value||''
-          else if(candidate.value && !changed.value)emit('candidate',candidate.value)
+          else if(candidate.value && (!changed.value || (frameResult(row.value.generation?.value)?.outputs.length||0)>1)){
+            emit('candidate',candidate.value)
+          }
         }
         if(alive && req.changes.workbench.some(c=>c.field==='upload'))finishUpload()
         return alive && project.value.revision_id===result.revision

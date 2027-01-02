@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -249,6 +250,42 @@ type frameChoice struct {
 
 var frameImage = regexp.MustCompile("(?i)[.](png|jpe?g|webp|gif|avif)$")
 
+// Picking a sibling changes the document itself. Only the exact document
+// committed by the last human pick from this receipt may replace the source.
+func (s *Service) frameSourceCurrent(ctx context.Context, p Principal, doc publicationDocument, object string, row map[string]workField) (bool, error) {
+	if doc.File.Content.VersionID == row["source"].Value {
+		return true, nil
+	}
+	chosen, generation := row["adopted"], row["generation"]
+	m := doc.Opened.Manifest
+	shot, field := frameTarget(m.Category, objectOf(doc.Root[m.Category]), object)
+	if !chosen.Human || !ValidID(chosen.Version) || shot[field] != chosen.Value ||
+		!slices.Contains(generation.VerifiedOutputs, chosen.FileVersion) {
+		return false, nil
+	}
+	pin, err := pinnedValue(m, "candidate", chosen.Value)
+	if err != nil || pin != chosen.workValue {
+		return false, nil
+	}
+	commit, err := loadCommit(ctx, s.db, p.OrganizationID, m.ProjectID, chosen.Version)
+	if err != nil {
+		return false, err
+	}
+	if commit.State != "committed" || commit.Result == nil {
+		return false, nil
+	}
+	prior := commit.Result.Manifest
+	version, ok := crewDocument(prior)
+	if !ok || version != doc.File.Content {
+		return false, nil
+	}
+	w, err := readWorkbench(prior)
+	if err != nil {
+		return false, err
+	}
+	return w[object]["generation"].Version == generation.Version && w[object]["adopted"].Version == chosen.Version, nil
+}
+
 // Expand the one-shot operation on the server. Never post the full screenplay
 // from the browser or use its inline update limit for large productions.
 func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameRequest) (Result, error) {
@@ -321,8 +358,18 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 		if len(k) == 4 {
 			scope.EpisodeKey, scope.SceneKey = k[1], k[2]
 		}
-		if !matches || !crewWorkCurrent(scope, previous, m, false) || key != op.Object || doc.File.Content.VersionID != row["source"].Value || !frameBase(m, frameInput(m.Category, shot), row, row["reference"]) ||
-			row["candidate"].Value != op.File || !previewSelectable(m, w, key, row["candidate"]) {
+		choice := workField{workValue: workValue{Value: op.File, FileVersion: op.Version}}
+		// Older receipts only pinned the last archived candidate.
+		verified := slices.Contains(row["generation"].VerifiedOutputs, op.Version) || row["candidate"].workValue == choice.workValue
+		if !matches || !verified || key != op.Object || !crewWorkCurrent(scope, previous, m, false) ||
+			!frameBase(m, frameInput(m.Category, shot), row, row["reference"]) || !previewSelectable(m, w, key, choice) {
+			return Result{}, ErrConflict
+		}
+		current, err := s.frameSourceCurrent(ctx, p, doc, key, row)
+		if err != nil {
+			return Result{}, err
+		}
+		if !current {
 			return Result{}, ErrConflict
 		}
 	}

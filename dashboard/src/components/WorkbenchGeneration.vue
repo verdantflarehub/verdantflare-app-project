@@ -414,6 +414,13 @@ onMounted(() => {
   }
   if (direct.value) void load()
 })
+// Archived boards are available in the shot strip. Viewing them again
+// should never create another project revision.
+function archivedBoard(artifactId:string) {
+  const version=artifactId.slice(5)
+  return props.object.startsWith('frame/') && props.fields.generation?.verified_outputs?.includes(version) &&
+    props.project.manifest.files.some(file=>file.content_ref.version_id===version)
+}
 const lookOutputs=computed(()=>props.object.startsWith('look/') && recorded.value && (result.value?.outputs?.length||0)>1 ? result.value?.outputs : undefined)
 function pickLook(event:Event){
   const select=event.target as HTMLSelectElement
@@ -741,22 +748,26 @@ async function run(submit: boolean, confirmCost = false) {
         候选 {{i+1}}{{fields.candidate?.file_version===o.artifactId.slice(5)?' · 已归档':''}}
       </option>
     </select>
-    <button
+    <template
       v-for="(output, i) in recorded && !compared && !lookOutputs ? result?.outputs : []"
       :key="output.artifactId"
-      class="btn"
-      :disabled="
-        disabled ||
-        (unsaved && !frame) ||
-        busy ||
-        !output.artifactId.startsWith('vfa1_') ||
-        (personal ? attached(output.artifactId) : fields.candidate?.file_version === output.artifactId.slice(5))
-      "
-      :data-testid="'view-candidate-'+i"
-      @click="useOutput(output.artifactId, output.sha256)"
     >
-      {{ pendingClip ? '存入本镜' : '查看候选 '+(i+1) }}
-    </button>
+      <button
+        v-if="!archivedBoard(output.artifactId)"
+        class="btn"
+        :disabled="
+          disabled ||
+          (unsaved && !frame) ||
+          busy ||
+          !output.artifactId.startsWith('vfa1_') ||
+          (personal ? attached(output.artifactId) : fields.candidate?.file_version === output.artifactId.slice(5))
+        "
+        :data-testid="'view-candidate-'+i"
+        @click="useOutput(output.artifactId, output.sha256)"
+      >
+        {{ pendingClip ? '存入本镜' : '查看候选 '+(i+1) }}
+      </button>
+    </template>
     <small role="status">{{ message }}</small>
   </div>
 </template>

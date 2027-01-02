@@ -486,7 +486,7 @@ function onGridKeydown(e: KeyboardEvent) {
         :label="picked.shot.title" :gallery="gallery" @gallery-pick="showFrame"/>
       <div v-else class="frame-main empty">{{images.length?'从头画':'画第一张分镜图'}}<p>{{shotSummary(picked.shot.overview,drama)}}</p></div>
       <div v-if="images.length>1 || (!shown && images.length)" class="frame-strip" aria-label="本镜候选">
-        <button v-for="(id,i) in images" :key="id" :disabled="locked" :aria-pressed="shown===id" @click="showFrame(id)">
+        <button v-for="(id,i) in images" :key="id" :data-testid="'frame-candidate-'+i" :disabled="locked" :aria-pressed="shown===id" @click="showFrame(id)">
           <ProjectMedia inert :reader="reader" kind="image" :file-id="id" thumbnail contain :label="'候选 '+(i+1)"/>
           {{id===picked.shot.image_file_id?frameLabel:'候选 '+(i+1)}}
         </button>
