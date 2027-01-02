@@ -512,6 +512,11 @@ func previewSelectable(m Manifest, w workbench, object string, choice workField)
 
 func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitRequest) (Result, error) {
 	ops := *r.Changes.Workbench
+	if len(ops) == 1 && ops[0].Field == "selected" && ops[0].Action == "edit" && strings.HasPrefix(ops[0].Object, "shot/") {
+		return s.commitPreparedTx(ctx, p, r, r, false, func(tx pgx.Tx, m Manifest, req CommitRequest) (preparePlan, error) {
+			return s.selectPersonalClip(ctx, tx, p, m, req)
+		})
+	}
 	if slices.ContainsFunc(ops, func(op WorkbenchChange) bool { return dramaImage(op.Object) }) {
 		if len(ops) != 1 || ops[0].Action != "attach" {
 			return s.commitWithPreparation(ctx, p, r, false, func(m Manifest, req CommitRequest) (preparePlan, error) { return s.prepareFrame(ctx, p, m, req) })

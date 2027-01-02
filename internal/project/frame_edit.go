@@ -434,6 +434,9 @@ func protectFrameEdits(before, after contentObject, old Manifest) error {
 	if err != nil {
 		return err
 	}
+	if err := protectPersonalSelection(w, old.Category, after); err != nil {
+		return err
+	}
 	// Masks are internal editing data, including after clearing a selection.
 	masks := map[string]bool{}
 	generated := map[string]bool{}
@@ -532,6 +535,11 @@ func protectFilmFrames(old, next Manifest, data []byte) error {
 			if shot == nil || choice.Value != str(shot[field]) {
 				return ErrForbidden
 			}
+		}
+	}
+	if old.Category == "creative_video" {
+		if err := protectPersonalSelection(w, old.Category, body); err != nil {
+			return err
 		}
 	}
 	if body == nil {

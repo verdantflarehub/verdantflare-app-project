@@ -49,3 +49,45 @@ export function shotSamples(project: ProjectOpen, content: ProjectContent | null
   }
   return result
 }
+
+// Only a verified current output may be promoted. Project checks ownership,
+// production history and the same adopted frame again under the commit lock.
+export function selectableSample(project: ProjectOpen, content: ProjectContent | null, key: string, file: string) {
+  if (!project.can_write || project.production_phase || project.revision_id !== project.head_revision_id ||
+      !key.startsWith('shot/')) return false
+  const board = workbench(project)
+  const row = board[key]
+  const files = new Map(project.manifest.files.map(f => [f.file_id, f]))
+  const version = files.get(file)?.content_ref.version_id
+  const pin = board[key.replace(/^shot\//,'frame/')]?.adopted
+  if (!version || !pin?.human || row?.selected?.value || !row?.generation?.verified_outputs?.includes(version) ||
+      !personalVideos(project,key,board,files).current.includes(file)) return false
+  const parts = key.split('/')
+  const film = content?.creative_video
+  if (film && parts.length === 2) {
+    const shot = film.shots.find(s => s.key === parts[1])
+    return shot?.storyboard_file_id === pin.value && !film.takes.some(t =>
+      t.file_id === file || t.shot_key === parts[1] && t.status === 'selected')
+  }
+  const drama = content?.ai_short_drama
+  if (!drama || parts.length !== 4) return false
+  const shot = drama.episodes.find(ep => ep.key === parts[1])?.scenes.find(s => s.key === parts[2])
+    ?.shots.find(s => s.key === parts[3])
+  return !!shot && !!framePin(shot,pin,files) && !shot.selected_result_file_id && !shot.run_ref &&
+    !shot.versions.length && !shot.selected_versions.length && !shot.generation_record_file_ids?.length &&
+    (!shot.review || shot.review.state === 'unreviewed') && !shot.result_file_ids.includes(file)
+}
+
+export function savedSample(content: ProjectContent, key: string, file: string, commit: string) {
+  const parts = key.split('/')
+  if (parts[0] !== 'shot') return false
+  const film = content.creative_video
+  if (parts.length === 2 && film) {
+    const shot = film.shots.find(s => s.key === parts[1])
+    return !!shot?.take_keys.includes(commit) && film.takes.some(t =>
+      t.key === commit && t.shot_key === parts[1] && t.file_id === file && t.status === 'selected')
+  }
+  const shot = content.ai_short_drama?.episodes.find(ep => ep.key === parts[1])
+    ?.scenes.find(s => s.key === parts[2])?.shots.find(s => s.key === parts[3])
+  return parts.length === 4 && shot?.selected_result_file_id === file && shot.result_file_ids.includes(file)
+}

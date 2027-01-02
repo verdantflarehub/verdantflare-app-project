@@ -1,3 +1,4 @@
+import { savedSample } from './shot-samples.ts'
 import { savedCut, orderedSplice, type ShotSplice } from './drama-cut-review.ts'
 import { orderedLook, verifyLook, type LookEdit } from './shot-looks.ts'
 import { accessStatus } from './client.ts'
@@ -132,6 +133,17 @@ export async function verifyEditReadback(request: EditRequest, project: ProjectO
   if (request.changes.workbench) {
     if (project.parent_revision_id!==request.expected_revision_id) fail('项目修订已改变。')
     verifyWorkbench(project, request.changes.workbench, request.commit_id)
+    const [op] = request.changes.workbench
+    if (op?.field === 'selected' && op.action === 'edit' && op.value && op.object.startsWith('shot/')) {
+      const row = workbench(project)[op.object]
+      const version = row.selected.file_version
+      if (version && row.generation?.candidate_inputs?.[version]?.includes('|' + op.object + '|')) {
+        const doc = project.manifest.domain_documents.find(d => d.document_type === 'project-content')
+        if (!doc || !project.manifest.files.some(f => f.file_id === op.value && f.content_ref.version_id === version) ||
+            !savedSample(parseProjectContent((await document(doc.file_id)).text,project),op.object,op.value,request.commit_id))
+          fail('本镜选用与剪辑来源不一致，请核对原提交。')
+      }
+    }
   }
   const audio = request.changes.set_mv_audio
   if (audio) {

@@ -1,4 +1,6 @@
-import {shotSamples} from '../src/platform/shot-samples.ts'
+import {cutSources} from '../src/platform/creative-cut.ts'
+import {editingSources} from '../src/platform/drama-editing.ts'
+import {selectableSample,savedSample,shotSamples} from '../src/platform/shot-samples.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {renderer} from './vue-render.ts'
@@ -104,4 +106,73 @@ test('one drama sample opens directly in the player, multiple takes wait for a c
   const multiple=await render()
   assert.doesNotMatch(multiple,/data-testid="shot-playback"/)
   assert.equal(multiple.match(/class="video-open"/g)?.length,2)
+})
+
+for(const category of ['creative_video','ai_short_drama']){
+  test(category+' permits only the current archived shot and binds playback to the same cut source',()=>{
+    const {reader:{project,content},drama,name,row,pin,files}=sample(category)
+    const eligible=()=>selectableSample(project,content,name,id(11))
+    project.can_write=true
+    assert.equal(eligible(),false)
+    row.generation.verified_outputs=[id(21)]
+    assert.equal(eligible(),true)
+    project.can_write=false
+    assert.equal(eligible(),false)
+    project.can_write=true
+    project.production_phase='planned'
+    assert.equal(eligible(),false)
+    delete project.production_phase
+    pin.version=id(80)
+    assert.equal(eligible(),false)
+    pin.version=id(60)
+    const wrong=category==='creative_video'?'shot/B':'shot/F/S/A'
+    assert.equal(selectableSample(project,content,wrong,id(11)),false)
+    const commit=id(70)
+    assert.equal(savedSample(content,name,id(11),commit),false)
+    row.selected={...row.candidate,version:commit}
+    assert.equal(eligible(),false)
+    assert.equal(savedSample(content,name,id(11),commit),false)
+    if(category==='creative_video'){
+      const film=content.creative_video
+      film.shots[0].take_keys.push(commit)
+      film.takes.push({key:commit,shot_key:'A',file_id:id(11),status:'selected'})
+      assert.deepEqual(cutSources(project,film),[{file:id(11),take:commit}])
+    }else{
+      const shot=drama.episodes[0].scenes[0].shots[0]
+      shot.selected_result_file_id=id(11)
+      assert.equal(savedSample(content,name,id(11),commit),false)
+      shot.result_file_ids=[id(11)]
+      const groups=editingSources(drama.episodes,files,[],id(3))
+      assert.equal(groups[0].clips[0].file.file_id,id(11))
+      assert.equal(groups[1].clips.length,0)
+    }
+    assert.equal(savedSample(content,name,id(11),commit),true)
+    assert.equal(savedSample(content,wrong,id(11),commit),false)
+    assert.equal(savedSample(content,name,id(12),commit),false)
+  })
+}
+
+test('recovery requires the exact selected take, file version and parent revision',async()=>{
+  const {verifyEditReadback}=await import('../src/platform/project-edit.ts')
+  const {reader:{project,content},row,name,files}=sample('creative_video')
+  const cmd={object:name,field:'selected',action:'edit',value:id(11)}
+  const request={project_id:id(1),commit_id:id(72),expected_revision_id:id(2),changes:{workbench:[cmd]}}
+  project.parent_revision_id=id(2)
+  project.revision_id=project.head_revision_id=id(3)
+  row.selected={...row.candidate,version:request.commit_id}
+  const film=content.creative_video
+  film.direction='music_video'
+  film.brief={key:'main',goal:'渡口'}
+  const verify=()=>verifyEditReadback(request,project,async file=>{
+    assert.equal(file,id(13))
+    return {text:JSON.stringify({schema_version:1,kind:'project-content',category:'creative_video',...content})}
+  })
+  await assert.rejects(verify,/剪辑来源/)
+  film.shots[0].take_keys=[request.commit_id]
+  film.takes=[{key:request.commit_id,shot_key:'A',file_id:id(11),status:'selected'}]
+  await verify()
+  files[1].content_ref.version_id=id(82)
+  await assert.rejects(verify,/剪辑来源/)
+  project.parent_revision_id=id(4)
+  await assert.rejects(verify,/修订/)
 })

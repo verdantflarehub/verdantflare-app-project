@@ -5,6 +5,7 @@ import { editingSources, editNeighbours, unselectedTake } from '../platform/dram
 import { readShotTasks, rangeVideos, originalShots } from '../platform/shot-selection'
 import { useProductionWatch } from '../platform/production-watch'
 import type { WorkItem } from '../platform/production-board'
+import { selectableSample } from '../platform/shot-samples'
 import { shotPreviewOptions } from '../platform/shot-preview-options'
 import { callTool } from '../platform/mcp'
 import { useHost } from '../platform/host'
@@ -200,7 +201,7 @@ const previousClips = computed(()=>{
   const prior=new Map<string,{file:string;label:string}>()
   for (const item of objects.value) {
     const clip=personal.value.get(item.key)
-    if(!clip?.previous || !clip.previousLabel)continue
+    if(!clip?.previous || !clip.previousLabel || data.value[item.key]?.selected?.value===clip.previous)continue
     const pin=data.value[item.key.replace(/^[^/]+/,'frame')]?.adopted
     if(pin?.human && pin.value===shootingFrame(item))prior.set(item.key,{file:clip.previous,label:clip.previousLabel})
   }
@@ -1061,6 +1062,16 @@ function saveInput() {
 }
 const reviewHost = ref<HTMLElement>()
 const playableFile = ref('')
+const sampleToSelect = computed(() => {
+  const file = visibleMedia.value
+  if (!personalFrame.value || !file || file !== playableFile.value || playingRun.value || playingRange.value ||
+      checking.value || inSequence.value || !playback.value || !selectableSample(project.value, props.reader.content, current.value.key, file)) return
+  return { object:current.value.key, field:'selected', action:'edit' as const, value:file, base:fields.value.selected?.version }
+})
+function selectSample() {
+  if (!sampleToSelect.value || busy.value || dirty.value || generating.value || recovery.value || conflict.value) return
+  void save([sampleToSelect.value])
+}
 const playerChoice = computed(() => {
   if (playingRange.value && !playingRange.value.row) return
   const pos = current.value.position
@@ -1080,8 +1091,8 @@ const playbackLabel = computed(()=>{
   const prior=previousClips.value.get(current.value.key)
   if (prior && visibleMedia.value===prior.file && !playingRange.value) return prior.label
   if (playingRange.value) return playingRange.value.label
-  if (navigation.value) return navigation.value.active.shot.title
   const chosen=playback.value?.current.file?.file_id===visibleMedia.value
+  if (navigation.value) return navigation.value.active.shot.title + (chosen && fields.value.selected?.value===visibleMedia.value ? ' · 已选用' : '')
   if (filmShot.value) return chosen ? '本镜视频 · 已选用' : '本镜视频'
   return (chosen ? '已选用 · ' : '预览 · ') + fileLabel(visibleMedia.value || '')
 })
@@ -2010,6 +2021,8 @@ function exportText() {
                 contain
                 @denied="emit('denied')"
               />
+              <button v-if="sampleToSelect" class="btn primary" data-testid="select-sample" type="button"
+                :disabled="busy || dirty || generating || recovery || conflict" @click="selectSample">选用这条</button>
               <div ref="reviewHost" />
               <DramaEditPanel v-if="playerChoice && reviewHost && !dirty && !busy && !generating && !recovery && !conflict"
                 :key="JSON.stringify([project.revision_id,current.key,visibleMedia,playingRange?.key])" :reader="reader" player-only shot-detail
