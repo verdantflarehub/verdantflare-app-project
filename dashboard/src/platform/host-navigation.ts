@@ -76,6 +76,8 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
     const current = parseDramaPath(from.path)
     const sameDrama = target?.projectId && current?.projectId === target.projectId
     const changingCut = sameDrama && target.view === 'editing' && to.path !== from.path
+    const changingDelivery = sameDrama && target.tab === 'delivery' &&
+      (to.path !== from.path || to.query.version !== from.query.version)
     const enteringBoards = sameDrama && target.view === 'boards' && current?.view !== 'boards'
     const enteringDesk = sameDrama && target.tab === 'desk' && current?.tab !== 'desk'
     const sameFilm = to.path === '/projects' && from.path === to.path &&
@@ -89,7 +91,7 @@ export function bindProjectNavigation(router: Router, host: AppSDK['navigation']
       (tab === 'delivery' && (changingStage || to.query.variant !== from.query.variant ||
         to.query.package !== from.query.package))
     )
-    if (!changingCut && !enteringBoards && !enteringDesk && !enteringFilmStage) return
+    if (!changingCut && !changingDelivery && !enteringBoards && !enteringDesk && !enteringFilmStage) return
     void navigation.request(to.fullPath)
     return false
   })

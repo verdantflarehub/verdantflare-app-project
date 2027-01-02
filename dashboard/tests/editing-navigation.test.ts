@@ -264,3 +264,46 @@ for(const [label,from,to] of [
     assert.equal(requests.length,2)
   })
 }
+
+const delivery = production + 'delivery'
+const master = delivery + '/episode/E2/master'
+const output = delivery + '/final'
+for (const [label, start, target] of [
+  ['episode from editing', initial, master],
+  ['episode list', master, delivery],
+  ['output', delivery, output],
+  ['package', output, output + '/package'],
+  ['version', output + '?version=v1', output + '?version=v2'],
+]) {
+  test('drama delivery waits for the reload address when opening ' + label, async t => {
+    const {router,current,requests,confirm,stop,reload} = await mount(start)
+    t.after(stop)
+    await router.push(target)
+    assert.equal(requests[0].path,target)
+    requests[0].finish()
+    await settled()
+    assert.equal(current(),reload())
+    await confirm(target)
+    assert.equal(current(),target)
+    assert.equal(current(),reload())
+    assert.equal(requests.length,1)
+  })
+}
+test('rejected and superseded delivery requests never open another episode', async t => {
+  const {router,current,requests,confirm,stop} = await mount(delivery)
+  t.after(stop)
+  const first = delivery + '/episode/E1/master'
+  await router.push(first)
+  requests[0].reject()
+  await settled()
+  assert.equal(current(),delivery)
+  await router.push(first)
+  await router.push(master)
+  requests[1].finish()
+  await settled()
+  await confirm(first)
+  assert.equal(current(),delivery)
+  await confirm(master)
+  requests[2].finish()
+  assert.equal(current(),master)
+})
