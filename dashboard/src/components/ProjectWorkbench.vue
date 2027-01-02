@@ -9,7 +9,7 @@ import { shotPreviewOptions } from '../platform/shot-preview-options'
 import { callTool } from '../platform/mcp'
 import { useHost } from '../platform/host'
 import { useOriginalDownload } from '../platform/original-download'
-import { ProjectReader } from '../platform/project-reader'
+import { ProjectReader, type ProjectOpen, isProjectID } from '../platform/project-reader'
 import { projectMenus } from '../platform/project-management'
 import { deliveryUploader, uploadAccessDenied } from '../platform/delivery-import'
 import { commitID } from '../platform/asset-import'
@@ -410,7 +410,7 @@ function acceptRows(rows:WorkItem[]) {
 }
 async function loadRanges() {
   const owner=rangeProject.value
-  if (!owner || props.page!=='desk' || rangePaused.value) return
+  if (!owner || props.page!=='desk' || pagePaused.value) return
   requestRanges?.abort()
   const op=requestRanges=new AbortController()
   try {
@@ -420,7 +420,7 @@ async function loadRanges() {
     if(!op.signal.aborted) rangeRows.value=[]
   }
 }
-const rangePaused=useProductionWatch(loadRanges,()=>requestRanges?.abort(),false)
+const pagePaused=useProductionWatch(loadRanges,()=>requestRanges?.abort(),false)
 watch([rangeProject,()=>props.page],()=>{
   requestRanges?.abort()
   rangeRows.value=[]
@@ -624,6 +624,57 @@ async function shoot(){
     }
   }finally{generating.value=false}
 }
+// Video writes a new Project revision when the approved attempt is submitted
+// and another when it is archived. Never repeat approval or submission here.
+const watchingMovie = ref(false)
+watch([() => current.value.key, project, () => props.page], () => { watchingMovie.value=false })
+watch(() => checkAttempt.value && !retryShoot.value && !generating.value && !busy.value &&
+    !pagePaused.value && !watchingMovie.value && !preview.value && !compare.value && !skill.value &&
+    !dirty.value ? shotInfo.value : undefined, (info, _, cleanup) => {
+  if (!info || info.status==='preview') return
+  const original = project.value
+  const shot = current.value.key.slice(5)
+  const frame = shotFiles.value.get(info.frameFile)
+  const draft = frame?.path.split('/')[2]
+  if (!draft || !isProjectID(draft) || frame?.path!=='Production/'+shot+'/'+draft+'/start.png') return
+  const root = 'Production/'+shot+'/'+draft+'/'
+  let stopped = false, checks = 0
+  let next: ProjectReader | undefined
+  const check = async () => {
+    try {
+      const head = await callTool<ProjectOpen>('project.open', {project_id:original.project_id}, original.project_id)
+      if (stopped) return
+      if (head.project_id!==original.project_id || !head.can_write || head.revision_id!==head.head_revision_id) return
+      if (head.revision_id===original.revision_id || head.production_phase==='submitted') {
+        if (++checks<12) timer=setTimeout(check, checks<3 ? 4000 : 10000)
+        return
+      }
+      const failed = head.production_phase==='failed'
+      if (!failed && head.production_phase!=='archived') return
+      const receipt = head.manifest.files.find(f=>f.path===root+(failed?'failed.json':'take.mp4'))
+      if (!receipt || original.manifest.files.some(f=>f.file_id===receipt.file_id)) return
+      next = new ProjectReader(original.project_id, head.revision_id)
+      await next.load()
+      if (stopped || !next.project?.can_write || next.project.head_revision_id!==head.revision_id ||
+          next.project.production_phase!==head.production_phase) return
+      const film = next.content?.creative_video
+      const board = film?.shots.find(s=>s.key===shot)
+      if (!board || board.storyboard_file_id!==info.frameFile ||
+          next.file(info.frameFile).content_ref.version_id!==info.frameVersion ||
+          next.file(receipt.file_id).content_ref.version_id!==receipt.content_ref.version_id) return
+      if (!failed && (!board.take_keys.includes(draft) || !film?.takes.some(t=>t.key===draft &&
+          t.shot_key===shot && t.file_id===receipt.file_id && t.status==='candidate'))) return
+      const reader=next
+      next=undefined
+      emit('saved',reader)
+      if (!failed) preview.value=receipt.file_id
+    } catch {
+      // A manual lookup remains available even when the read side is offline.
+    } finally { next?.dispose() }
+  }
+  let timer = setTimeout(check, 4000)
+  cleanup(() => { stopped=true; clearTimeout(timer); next?.dispose() })
+})
 function runFor(item:WorkObject,id?:string){
   if(!item.formal || !item.position?.shot || (id && mediaKind(fileName(id))==='video'))return
   return linkedVideo(project.value,shotFor(item))
@@ -1882,7 +1933,7 @@ function exportText() {
           </div>
           <p v-if="current.description && !shooting">{{ current.description }}</p>
           <p v-if="otherTrack">点上方「{{ current.name }}」返回本曲，继续编辑选段或制作 MV。</p>
-          <div class="preview" :class="{ pair: showSecond || compareSelected, pictures: !!pictures, shooting }">
+          <div class="preview" @play.capture="watchingMovie=true" @pause.capture="watchingMovie=false" @ended.capture="watchingMovie=false" :class="{ pair: showSecond || compareSelected, pictures: !!pictures, shooting }">
             <div>
               <h3 v-if="compareSelected" :title="fileLabel(visibleMedia!)">预览 · {{ fileLabel(visibleMedia!) }}</h3>
               <h3 v-else-if="(pictures || navigation) && second">{{ current.name }}</h3>

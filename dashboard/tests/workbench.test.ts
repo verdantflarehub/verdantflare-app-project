@@ -2140,3 +2140,100 @@ test('shot polling pauses during unsaved edits and resumes the same task on reve
     assert.deepEqual(calls,[lookup,lookup])
   } finally {view.unmount()}
 })
+
+test('accepted formal shot follows the project head without another shoot, even across the submitted revision', async t => {
+  const oldWindow = globalThis.window
+  globalThis.window = {localStorage:{getItem:()=>null}}
+  t.after(()=>{globalThis.window=oldWindow})
+  const calls=[], reads=[], saves=[]
+  const {createHash}=await import('node:crypto')
+  const file = (n,path) => ({file_id:id(n),path,content_ref:{version_id:id(n+10),store_id:id(40),artifact_id:id(n+20)}})
+  const root='Production/S03/'+id(4)+'/'
+  const frame=file(3,root+'start.png'), doc=file(6,'Production/project-content.json')
+  const take=file(7,root+'take.mp4')
+  let phase='submitted', mismatch=false
+  const project={project_id:id(1),revision_id:id(2),head_revision_id:id(2),can_write:true,production_phase:'approved',
+    manifest:{category:'creative_video',name:'风铃',domain_documents:[{document_type:'project-content',file_id:doc.file_id}],files:[doc,frame]}}
+  const reader={project,content:{creative_video:{shots:[{key:'S03',storyboard_file_id:id(3),take_keys:[],planned_frames:144}],
+    sequences:[],takes:[],edits:[],packages:[],reviews:[],rights:[],delivery_variants:[],concepts:[],direction:"music_video",brief:{key:"main",goal:"听风"}}},thumbnail:async()=> 'blob:frame'}
+  let payload=''
+  const before=globalThis.location
+  globalThis.location=new URL('https://test.invalid/')
+  t.after(()=>{globalThis.location=before})
+  const fetchBefore=globalThis.fetch
+  globalThis.fetch=async()=>new Response(payload)
+  t.after(()=>{globalThis.fetch=fetchBefore})
+  const ui=renderer({
+    capability:async(_,input)=>{
+      calls.push(input.action)
+      if(input.action==='shoot_info')return {model:'minimax-h3-ref2va',prompt:'风铃晃动',seconds:6,status:'approved',
+        frameFile:id(3),frameVersion:frame.content_ref.version_id,pending:true}
+      return {status:'accepted'}
+    },
+    read:async (name,args)=>{
+      reads.push([name,args])
+      if (name==='artifact.read') {
+        const film=structuredClone(reader.content.creative_video)
+        if(phase==='archived') {
+          film.shots[0].take_keys=[id(4)]
+          film.takes=[{key:id(4),shot_key:mismatch?'S04':'S03',status:'candidate',file_id:take.file_id}]
+        }
+        payload=JSON.stringify({kind:'project-content',schema_version:1,category:'creative_video',creative_video:film})
+        const sha256=createHash('sha256').update(payload).digest('hex')
+        return {version:{...doc.content_ref,sha256,size:Buffer.byteLength(payload),mime:'application/json'},
+          content_path:'/studio/media/'+'a'.repeat(64)+'/'+sha256+'/original-v1'}
+      }
+      const rev=id(phase==='submitted'?8:phase==='failed'?9:mismatch?10:11)
+      const result=phase==='failed'?file(7,root+'failed.json'):take
+      return {...project,production_phase:phase,revision_id:rev,head_revision_id:rev,
+        manifest:{...project.manifest,files:phase==='submitted'?[doc,frame]:[doc,frame,result]}}
+    },
+  })
+  const mount=()=>ui.mount('components/ProjectWorkbench.vue',{reader,onSaved:r=>saves.push(r),page:'desk',focus:'shot/S03',link:()=>'/projects'},'/projects',{routerView:true})
+  const view=await mount()
+  try {
+    ui.lifecycle('hidden')
+    const {nextTick}=await import('vue')
+    await nextTick()
+    t.mock.timers.enable({apis:['setTimeout']})
+    t.mock.timers.tick(12000)
+    assert.deepEqual(reads,[])
+    ui.lifecycle('active')
+    await nextTick()
+    for (let i=1;i<=2;i++) {
+      t.mock.timers.tick(10000)
+      await nextTick()
+      assert.equal(reads.length,i)
+      assert.deepEqual(reads.at(-1),['project.open',{project_id:id(1)}])
+    }
+    assert.deepEqual(calls,['shoot_info'])
+    assert.match(view.html(),/查询原任务/)
+  } finally {view.unmount()}
+  t.mock.timers.tick(20000)
+  assert.equal(reads.length,2)
+  t.mock.timers.reset()
+  for (const scenario of ['wrong shot','failed','archived']) {
+    phase=scenario==='failed'?'failed':'archived'
+    mismatch=scenario==='wrong shot'
+    const page=await mount()
+    try {
+      ui.lifecycle('hidden')
+      const {nextTick}=await import('vue')
+      await nextTick()
+      t.mock.timers.enable({apis:['setTimeout']})
+      ui.lifecycle('active')
+      await nextTick()
+      t.mock.timers.tick(4000)
+      t.mock.timers.reset()
+      await page.settle()
+      assert.equal(saves.length,mismatch?0:1,scenario)
+      if(!mismatch) {
+        const saved=saves.pop()
+        assert.equal(saved.project.production_phase,phase)
+        assert.equal(saved.project.revision_id,saved.project.head_revision_id)
+        saved.dispose()
+      }
+    } finally {page.unmount()}
+  }
+  assert.deepEqual(calls,Array(4).fill('shoot_info'))
+})
