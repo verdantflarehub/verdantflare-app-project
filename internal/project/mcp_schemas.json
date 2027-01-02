@@ -136,8 +136,8 @@
         },
         "shot_object": {
           "type": "string",
-          "pattern": "^(shot/[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128})?|board/[A-Za-z0-9_-]{1,128})$",
-          "description": "Check one independently created shot on the writable head."
+          "pattern": "^(shot/[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128})?|board/[A-Za-z0-9_-]{1,128}|range(/[A-Za-z0-9_-]{1,128}){4})$",
+          "description": "Check an independent shot or a saved contiguous drama range on the writable head."
         }
       }
     }

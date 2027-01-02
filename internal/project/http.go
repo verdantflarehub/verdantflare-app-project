@@ -373,7 +373,9 @@ func (s *Service) HTTPHandlerWithCallers(serviceToken string, callers []ScopedCa
 				var opened OpenResult
 				opened, err = s.Open(r.Context(), p, req.ProjectID, req.RevisionID)
 				if err == nil && req.ShotObject != "" && opened.CanWrite && opened.RevisionID == opened.HeadRevisionID && opened.ProductionPhase == "" {
-					if shotFrameKey(opened.Manifest.Category, req.ShotObject) == "" {
+					if rangeObject(opened.Manifest.Category, req.ShotObject) {
+						opened.IndependentRange, err = s.independentRange(r.Context(), s.db, p, opened.Manifest, opened.RevisionID, req.ShotObject)
+					} else if shotFrameKey(opened.Manifest.Category, req.ShotObject) == "" {
 						err = ErrInvalid
 					} else {
 						var version string

@@ -91,7 +91,7 @@ test('multi-select prepares and commits once, checks the exact revision and reop
   }})
   const show=(p,shot)=>ui.mount('components/drama/DramaProductionView.vue',{
     reader:{project:p,content:{ai_short_drama:drama}},q:key=>({view:'boards',episode:'e',scene:'s',shot})[key]||'',
-    shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects',onSaved:()=>{saved++}
+    shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects',onUpdated:reader=>{assert.equal(reader.project.revision_id,id(3));saved++;reader.dispose()}
   })
   const view=await show(project,'')
   t.after(()=>view.unmount())
@@ -499,4 +499,70 @@ test('viewing another board in one receipt leaves every verified sibling selecta
       assert.deepEqual(sent,{set_shot_frame:{object:key,file_id:id(15),version_id:id(25)}})
     }finally{view.unmount();data.clear()}
   }
+})
+
+test('personal previews stay with their original range and never create a crew selection',()=>{
+  const {rangeVideos}=renderer().module('platform/shot-selection.ts')
+  const {project,drama,work,shots}=fixture()
+  const field=value=>({value,version:id(12),human:true})
+  const row=work['range/e/s/b/a']={order:field('["b","a"]'),candidate:{...field(id(22)),file_version:id(23)},
+    generation:{...field('{}'),candidate_inputs:{[id(21)]:'f'.repeat(64),[id(23)]:'a'.repeat(64),[id(25)]:'bad',[id(27)]:'b'.repeat(64)}}}
+  for(const n of [20,22,24,26])project.manifest.files.push({file_id:id(n),path:n===26?'board.jpg':n+'.mp4',content_ref:{version_id:id(n+1)}})
+  const videos=()=>rangeVideos([...drama.episodes,{...drama.episodes[0],key:'other'}],project,[])
+  const result=videos()
+  assert.deepEqual([...result.keys()],['shot/e/s/b','shot/e/s/a'])
+  for(const group of result.values()){
+    assert.deepEqual(group.map(v=>v.file),[id(22),id(20)])
+    assert.ok(group.every(v=>!v.row && !v.selected))
+    assert.match(group[1].label,/旧版/)
+  }
+  row.order.value='["b","b","a"]'
+  assert.equal(videos().size,0)
+  row.order.value='["b","a"]'
+  shots.splice(1,0,shots.shift())
+  assert.equal(videos().size,0)
+})
+
+test('a saved range prices one clip for the full duration and invalidates its quote on edit',async t=>{
+  const old=globalThis.window, doc=globalThis.document, data=new Map()
+  globalThis.document={activeElement:null}
+  globalThis.window={localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}}
+  t.after(()=>{globalThis.window=old;globalThis.document=doc})
+  const {project,drama,work,shots}=fixture()
+  const field=value=>({value,version:id(12),human:true})
+  work['range/e/s/b/a']={order:field('["b","a"]'),requirement:field('风灯最后灭')}
+  const requests=[]
+  const model={label:'合拍',path:'channel',model:'test',mode:'reference_to_video',personalBlockers:[],
+    referenceCount:1,aspectRatios:['16:9'],resolutions:[],qualityProfiles:[],durations:[6,10]}
+  let models=[]
+  const ui=renderer({capability:async(_,args)=>{
+    requests.push(args)
+    if(args.action==='catalog')return {models,prompt:'先接住绳子，再熄灯',seconds:10,imageCount:2,versions:'b'.repeat(64)}
+    return {status:'quoted',projectId:project.project_id,revisionId:project.revision_id,uncertain:false,lines:['测试报价']}
+  }})
+  const mount=async()=>{
+    const view=await ui.mount('components/drama/ShotPreparation.vue',{
+      reader:{project,content:{ai_short_drama:drama}},range:shotRange(drama,'e',choose('b','a'),work)})
+    t.after(()=>view.unmount())
+    return view
+  }
+  assert.match((await mount()).html(),/尚未确认拍摄用图/)
+  assert.equal(requests.length,0)
+  for(const [i,shot] of shots.entries()){
+    shot.image_file_id=id(50+i)
+    work['frame/e/s/'+shot.key]={adopted:{...field(shot.image_file_id),file_version:id(60+i)}}
+    project.manifest.files.push({file_id:shot.image_file_id,path:i+'.png',content_ref:{version_id:id(60+i)}})
+  }
+  assert.match((await mount()).html(),/没有能按 10 秒、2 张参考图合拍的模型/)
+  models=[model]
+  const view=await mount()
+  assert.match(view.html(),/10 秒 · 2 张参考图/)
+  assert.doesNotMatch(view.html(),/generation-duration/)
+  await view.click('generate')
+  assert.match(view.html(),/测试报价/)
+  assert.equal(requests.at(-1).durationSeconds,10)
+  assert.equal(requests.at(-1).prompt,'先接住绳子，再熄灯')
+  await view.fill('range-note','保持灯亮')
+  assert.doesNotMatch(view.html(),/confirm-cost/)
+  assert.deepEqual(requests.map(r=>r.action),['catalog','catalog','quote'])
 })

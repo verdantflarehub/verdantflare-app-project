@@ -296,7 +296,7 @@ const groups=computed(()=>{
       if(!Array.isArray(keys)||!keys.every(k=>typeof k==='string')||!keys.includes(here.shot.key))return []
       const list=keys.map(shot=>({scene:here.scene.key,shot}))
       const current=shotRange(drama.value,episode.value!.key,list,work.value)
-      return [{key,list,label:keys[0]+' – '+keys.at(-1),valid:current.object===key && current.order===row.order.value}]
+      return [{key,list,clip:!!row.candidate?.file_version,label:keys[0]+' – '+keys.at(-1),valid:current.object===key && current.order===row.order.value}]
     }catch{return []}
   })
 })
@@ -466,7 +466,7 @@ function onGridKeydown(e: KeyboardEvent) {
         <button class="btn toolbar-btn" type="submit">搜索</button>
       </form>
 
-      <button v-if="board && writable && visibleScenes.length" class="btn toolbar-btn" data-testid="range-toggle" :aria-pressed="multi" @click="toggleMulti">{{multi?'退出多选':'多选'}}</button>
+      <button v-if="board && writable && visibleScenes.length" class="btn toolbar-btn" data-testid="range-toggle" :disabled="locked" :aria-pressed="multi" @click="toggleMulti">{{multi?'退出多选':'多选'}}</button>
       <RouterLink v-if="!board && q('view')!=='quality'" class="btn toolbar-btn spaces-btn" :to="link({ view: 'spaces', find: undefined })">场景白模与灯光</RouterLink>
     </div>
 
@@ -578,7 +578,7 @@ function onGridKeydown(e: KeyboardEvent) {
       <p v-if="selection.error">{{selection.error}}</p>
       <template v-else-if="selection.rows">
         <button v-if="!preparing" class="btn primary" data-testid="prepare-range" @click="preparing=true">合并拍摄 · {{selection.rows.length}} 镜 · 预计 {{selection.seconds}} 秒</button>
-        <button v-else class="btn" data-testid="adjust-range" @click="preparing=false">调整范围</button>
+        <button v-else class="btn" data-testid="adjust-range" :disabled="locked" @click="preparing=false">调整范围</button>
         <small v-if="preparing && terms.length">合拍使用各镜现用画面，查找旧版不会换图。</small>
         <section v-for="{shot,action,look,frames} in rangeRows" :key="shot.key">
           <h3>{{shot.key}} · {{shot.title}} · {{shot.duration_seconds}} 秒</h3>
@@ -587,7 +587,7 @@ function onGridKeydown(e: KeyboardEvent) {
           <p>{{action || '动作已清空'}}</p>
           <small v-if="look">{{look}}</small>
         </section>
-        <ShotPreparation v-if="preparing" :key="selection.object" :range="selection" :reader="reader"
+        <ShotPreparation v-if="preparing" :key="selection.object" :range="selection" :reader="reader" @updated="emit('updated',$event)" @locked="locked=$event"
           :draft="drafts[selection.object]" @draft="(key,value)=>drafts[key]=value" @saved="emit('saved')"/>
       </template>
     </aside>
@@ -611,7 +611,7 @@ function onGridKeydown(e: KeyboardEvent) {
           :adopted="picked.shot.image_file_id || ''" @locked="locked=$event" @candidate="base=$event" :reader="reader" @updated="emit('updated',$event)"
           :frame="{episode:episode.key,scene:picked.scene.key,shot:picked.shot.key,original:shown || null}" @saved="emit('saved')"/>
         <button v-for="g in groups" :key="g.key" class="btn" :disabled="!g.valid" @click="picks=g.list;multi=true;preparing=true">
-          {{g.label}} · {{g.valid?'查看合拍要求':'镜序已变，请核对'}}
+          {{g.label}} · {{g.valid?g.clip?'查看合拍样片':'查看合拍要求':'镜序已变，请核对'}}
         </button>
       </template>
       <details><summary>镜头资料与造型</summary>

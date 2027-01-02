@@ -145,14 +145,7 @@ func (s *Service) independentShot(ctx context.Context, q queryer, p Principal, m
 	if !ok {
 		return "", nil
 	}
-	var personal bool
-	err = q.QueryRow(ctx, `SELECT EXISTS (
-  SELECT 1 FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2
-  AND commit_id=$3 AND created_by=$4 AND state='committed')
-  AND NOT EXISTS (SELECT 1 FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2
-  AND state='committed' AND (plan ? 'film' OR plan ? 'director_trace'))
-  AND NOT EXISTS (SELECT 1 FROM studio.project_crew_tasks WHERE organization_id=$1 AND project_id=$2)`,
-		p.OrganizationID, m.ProjectID, pin.Version, p.SubjectID).Scan(&personal)
+	personal, err := ownFrameCommits(ctx, q, p, m.ProjectID, []string{pin.Version})
 	if err != nil || !personal {
 		return "", err
 	}
@@ -168,4 +161,15 @@ func independentInputs(m Manifest, w workbench, object string) string {
 		return ""
 	}
 	return strings.Join([]string{previewInputsFor(m, row), object, doc.VersionID, pin.Version, pin.FileVersion}, "|")
+}
+
+func ownFrameCommits(ctx context.Context, q queryer, p Principal, project string, commits []string) (bool, error) {
+	var personal bool
+	err := q.QueryRow(ctx, `SELECT (SELECT count(DISTINCT commit_id) FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2
+  AND commit_id=ANY($3::uuid[]) AND created_by=$4 AND state='committed')=cardinality($3::uuid[])
+  AND NOT EXISTS (SELECT 1 FROM studio.project_commits WHERE organization_id=$1 AND project_id=$2
+  AND state='committed' AND (plan ? 'film' OR plan ? 'director_trace'))
+  AND NOT EXISTS (SELECT 1 FROM studio.project_crew_tasks WHERE organization_id=$1 AND project_id=$2)`,
+		p.OrganizationID, project, commits, p.SubjectID).Scan(&personal)
+	return personal, err
 }

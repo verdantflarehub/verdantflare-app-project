@@ -61,7 +61,9 @@ const models = ref<Model[]>([]),
   defaultSeconds = ref(5)
 const music = computed(() => props.medium === 'music'),
   video = computed(() => props.medium === 'video')
-const personal = computed(() => video.value && !!props.shotFrame && /^(shot|board)\//.test(props.object))
+const combined = computed(()=>video.value && props.object.startsWith('range/'))
+const rangeSpec = ref<{seconds:number;versions:string;prompt:string;imageCount:number}>()
+const personal = computed(() => combined.value || video.value && !!props.shotFrame && /^(shot|board)\//.test(props.object))
 const reviewOnly = ref(false)
 const musicBounds = ref<{ min: number; max: number }>()
 const frame = computed(()=>props.medium==='image' && (props.project.manifest.category==='ai_short_drama'
@@ -111,8 +113,8 @@ onBeforeUnmount(() => {
   abort.abort()
 })
 const category = computed(() => props.project.manifest.category)
-const prompt = computed(() => generationPrompt(category.value, (k) => props.fields[k]?.value || ''))
-const versions = computed(() => props.shotFrame ? shotInputs(props.project,props.object,props.fields,props.shotFrame)
+const prompt = computed(() => rangeSpec.value?.prompt ?? generationPrompt(category.value, (k) => props.fields[k]?.value || ''))
+const versions = computed(() => combined.value ? rangeSpec.value?.versions || '' : props.shotFrame ? shotInputs(props.project,props.object,props.fields,props.shotFrame)
   : previewInputsFor(props.project, props.fields))
 const musicLimits = ref<{ style: number; lyrics: number }>()
 const key =
@@ -136,7 +138,7 @@ if(shotSettings){
     const saved=JSON.parse(sessionStorage.getItem(formatKey) || 'null')
     if(saved && saved.projectAspect===props.projectAspect && typeof saved.aspect==='string' && saved.aspect)
       chosenAspect.value=saved.aspect
-    if(personal.value && saved?.planned===props.shotSeconds && Number.isInteger(saved?.seconds) && saved.seconds>0)
+    if(personal.value && !combined.value && saved?.planned===props.shotSeconds && Number.isInteger(saved?.seconds) && saved.seconds>0)
       chosenSeconds.value=saved.seconds
   }catch{ /* Preferences are optional. */ }
   watch(()=>props.projectAspect,()=>{chosenAspect.value=undefined})
@@ -165,7 +167,7 @@ const invalid = computed(() => {
   }
   if(incompatibleAspect.value)return '当前模型不支持 '+aspect.value+' 画幅，请调整画幅或更换模型。'
   const ref = props.fields.reference
-  if (personal.value) {
+  if (personal.value && !combined.value) {
     if (ref?.value && (ref.value!==props.shotFrame?.value || ref.file_version!==props.shotFrame?.file_version))
       return '当前模型只使用已采用分镜。请先在参考资料中选择「不使用参考」。'
     if (!props.frameReady) return '本镜分镜图显示后即可生成。'
@@ -224,7 +226,7 @@ const ready = computed(
     (!props.unsaved || !!props.prepare) &&
     !busy.value &&
     !invalid.value &&
-    props.fields.prompt?.value.trim() &&
+    (combined.value ? !!rangeSpec.value : props.fields.prompt?.value.trim()) &&
     (music.value ? musicBounds.value && props.fields.lyrics?.value.trim() : option.value),
 )
 // Keep the pre-submit field version local. A lost second submission may
@@ -341,6 +343,14 @@ async function load() {
     if (personal.value && (raw as {status?:string})?.status==='needs_review') {
       reviewOnly.value=true
       models.value=[]
+      return
+    }
+    if (combined.value) {
+      const spec=raw as {models:Model[];seconds:number;versions:string;prompt:string;imageCount:number}
+      if (!Array.isArray(spec.models) || spec.seconds!==props.shotSeconds || !spec.prompt?.trim() ||
+          !/^[a-f0-9]{64}$/.test(spec.versions) || !Number.isInteger(spec.imageCount) || spec.imageCount<1) throw Error()
+      rangeSpec.value=spec
+      models.value=spec.models
       return
     }
     if (music.value) {
@@ -664,7 +674,7 @@ async function run(submit: boolean, confirmCost = false) {
   <div class="generate" :class="{appearance:object.startsWith('look/')}">
     <small v-if="!direct">当前镜头不能直接生成。试拍请点「＋ 镜头」。</small>
     <small v-else-if="loading" role="status">正在读取可用模型…</small>
-    <small v-else-if="reviewOnly" role="status">未核实本人的分镜采用记录，或本镜已进入制作流程。请核对分镜和原任务。</small>
+    <small v-else-if="reviewOnly" role="status">{{combined?'请核对各镜的拍摄用图、造型和已有任务。已进入制作的镜头沿用原拍摄流程。':'未核实本人的分镜采用记录，或本镜已进入制作流程。请核对分镜和原任务。'}}</small>
     <div v-else-if="unavailable">
       <small v-if="accessHint" role="status">{{ accessHint }}</small>
       <template v-else>
@@ -697,7 +707,8 @@ async function run(submit: boolean, confirmCost = false) {
       <select v-else-if="option.qualityProfiles.length" v-model="quality" aria-label="画质">
         <option v-for="v in option.qualityProfiles" :key="v">{{ v }}</option>
       </select>
-      <span v-if="option.durations?.length === 1 && (!personal || seconds===option.durations[0])">{{ seconds }} 秒</span>
+      <span v-if="combined">{{ seconds }} 秒 · {{ rangeSpec?.imageCount }} 张参考图</span>
+      <span v-else-if="option.durations?.length === 1 && (!personal || seconds===option.durations[0])">{{ seconds }} 秒</span>
       <select data-testid="generation-duration" v-else-if="option.durations?.length" v-model.number="seconds" aria-label="时长">
         <option v-if="personal && !option.durations.includes(seconds)" :value="seconds" disabled>{{ chosenSeconds===undefined?'计划':'已选' }} {{ seconds }} 秒</option>
         <option v-for="n in option.durations" :key="n" :value="n">{{ n }} 秒</option>
@@ -711,6 +722,7 @@ async function run(submit: boolean, confirmCost = false) {
           v-model.number="seconds"
       /></label>
     </template>
+    <small v-else-if="combined && rangeSpec">当前没有能按 {{ rangeSpec.seconds }} 秒、{{ rangeSpec.imageCount }} 张参考图合拍的模型。请调整选镜范围。</small>
     <small v-else-if="selecting">当前没有可用的局部重绘模型，选区已保留。</small>
     <small v-else-if="imageCount===2">当前没有支持两张图片的模型，请移除参考或直接替换{{object.startsWith('look/')?'造型图':'分镜'}}。</small>
     <small v-else>当前没有匹配参考和规格的可用模型。</small>

@@ -437,6 +437,14 @@ func resolvePreviewInputs(expected string, op WorkbenchChange, src Source, load 
 				return "", ErrConflict
 			}
 		}
+		if rangeObject(source.Category, op.Object) {
+			if op.Field != "candidate" || !validCrewDigest(receipt.Versions) || len(receipt.Outputs) != 1 {
+				return "", ErrConflict
+			}
+			// The locked attachment below checks this stamp against the
+			// original revision, even when the current shot has changed.
+			return receipt.Versions, nil
+		}
 		if shotFrameKey(source.Category, op.Object) != "" && slices.ContainsFunc(source.DomainDocuments, func(d DomainDocument) bool { return d.Type == "project-content" }) {
 			inputs := independentInputs(source, original, op.Object)
 			if op.Field != "candidate" || strings.TrimSpace(row["prompt"].Value) == "" || inputs == "" || inputs != receipt.Versions {
@@ -616,12 +624,25 @@ func (s *Service) dashboardWorkbench(ctx context.Context, p Principal, r CommitR
 				if err != nil {
 					return preparePlan{}, err
 				}
-				version, err := s.independentShot(ctx, tx, p, original, receipt.Revision, op.Object)
-				if err != nil {
-					return preparePlan{}, err
-				}
-				if version == "" || !strings.HasSuffix(inputs, "|"+version) || original.Category != m.Category {
+				if original.Category != m.Category {
 					return preparePlan{}, ErrForbidden
+				}
+				if rangeObject(m.Category, op.Object) {
+					spec, e := s.independentRange(ctx, tx, p, original, receipt.Revision, op.Object)
+					if e != nil {
+						return preparePlan{}, e
+					}
+					if spec == nil || inputs != spec.Versions {
+						return preparePlan{}, ErrForbidden
+					}
+				} else {
+					version, err := s.independentShot(ctx, tx, p, original, receipt.Revision, op.Object)
+					if err != nil {
+						return preparePlan{}, err
+					}
+					if version == "" || !strings.HasSuffix(inputs, "|"+version) {
+						return preparePlan{}, ErrForbidden
+					}
 				}
 				for key, row := range w {
 					if key != op.Object && row["generation"].CandidateInputs[v.VersionID] != "" {
@@ -752,6 +773,10 @@ func prepareWorkbenchWrite(human, original bool) func(Manifest, CommitRequest) (
 				return preparePlan{}, ErrForbidden
 			}
 			field := w[op.Object][op.Field]
+			// An archived preview must never follow a new set of middle shots.
+			if rangeObject(m.Category, op.Object) && op.Field == "order" && field.Human && (op.Action != "edit" || op.Value == nil || *op.Value != field.Value) {
+				return preparePlan{}, ErrConflict
+			}
 			if err = field.apply(m, op, r.CommitID, human); err != nil {
 				return preparePlan{}, err
 			}

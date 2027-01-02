@@ -24,9 +24,9 @@ const range=props.range, frame=props.frame
 const requirement=ref(props.draft ?? range?.requirement ?? ''), file=ref('')
 watch(requirement,value=>{if(range?.object)emit('draft',range.object,value)})
 const look=props.look
-const key=look?.default ? ['look',look.material,look.state].join('/') : frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') :
+const key=range?.object || (look?.default ? ['look',look.material,look.state].join('/') : frame && look ? ['look',frame.episode,frame.scene,frame.shot,look.material].join('/') :
   frame && frame.shot && !frame.episode && !frame.scene ? 'frame/'+frame.shot :
-  frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : ''
+  frame ? ['frame',frame.episode,frame.scene,frame.shot].join('/') : '')
 const row=computed(()=>board.value[key] || {})
 const files=computed(()=>project.value.manifest.files)
 const original=computed(()=>files.value.find(f=>f.file_id===frame?.original))
@@ -133,6 +133,23 @@ function setGuide(id:string){
   file.value=!single && candidate.value!==frame?.original ? candidate.value||'' : ''
 }
 const edits=computed(()=>range && requirement.value.trim() ? rangeChanges(board.value,range,requirement.value) : [])
+const rangeProblem=computed(()=>{
+  if(!range?.rows || !range.object)return ''
+  const [,episode,scene]=range.object.split('/')
+  for(const {shot} of range.rows){
+    const pin=board.value[['frame',episode,scene,shot.key].join('/')]?.adopted
+    if(!pin?.human || !pin.file_version || pin.value!==shot.image_file_id)
+      return shot.key+' 尚未确认拍摄用图，请先在这一镜选用分镜图。'
+  }
+  if(!Number.isInteger(range.seconds))return '合计 '+range.seconds+' 秒，请调整为整秒后再合拍。'
+  return ''
+})
+const rangeClip=computed(()=>{
+  const pick=row.value.candidate
+  if(!range || !pick?.human || !pick.file_version ||
+      !/^[0-9a-f]{64}$/.test(row.value.generation?.candidate_inputs?.[pick.file_version]||''))return
+  return files.value.find(f=>f.file_id===pick.value && f.content_ref.version_id===pick.file_version && mediaKind(f.path)==='video')
+})
 const actionLabel=computed(()=>{
   if(range)return '保存合拍要求'
   if(!props.look)return '用这张分镜图'
@@ -259,7 +276,7 @@ function frameResult(value?:string):{taskId:string;outputs:{artifactId:string;sh
   }catch{return}
 }
 async function record(ops:WorkbenchChange[]){
-  if(ops.length!==1 || ops[0].object!==key || !await persist({workbench:ops}) || ops[0].field!=='generation')return
+  if(ops.length!==1 || ops[0].object!==key || !await persist({workbench:ops}) || range || ops[0].field!=='generation')return
   const receipt=frameResult(row.value.generation?.value)
   if(receipt?.outputs.length!==1)return
   const {artifactId,sha256}=receipt.outputs[0]
@@ -312,11 +329,11 @@ async function persist(payload?:EditChanges):Promise<boolean>{
       await editor.clearTerminal()
       if(!alive)return false
       pending.value=false
-      if(frame && req.changes.workbench && verify.project.revision_id===verify.project.head_revision_id){
+      if((frame || range) && req.changes.workbench && verify.project.revision_id===verify.project.head_revision_id){
         transferred=true
         emit('updated',verify)
         await nextTick()
-        if(req.changes.workbench.some(c=>c.field==='candidate')){
+        if(frame && req.changes.workbench.some(c=>c.field==='candidate')){
           if(!single)file.value=candidate.value||''
           else if(candidate.value && (!changed.value || (frameResult(row.value.generation?.value)?.outputs.length||0)>1)){
             emit('candidate',candidate.value)
@@ -436,8 +453,13 @@ onBeforeUnmount(()=>{emit('locked',false);alive=false;uploader?.dispose();editor
     </div>
     <template v-if="range || !pending">
       <template v-if="range">
-        <label>共同要求<textarea v-model="requirement" data-testid="range-note" :readonly="pending" :disabled="busy" rows="4"/></label>
-        <small v-if="!pending">只保存合拍要求，保留原分镜和选用。正式拍摄暂只支持单镜。</small>
+        <ProjectMedia v-if="rangeClip" :reader="reader" kind="video" label="合拍样片" :file-id="rangeClip.file_id" data-testid="range-clip"/>
+        <label>共同要求<textarea v-model="requirement" data-testid="range-note" :readonly="pending" :disabled="busy || generating" rows="4"/></label>
+        <small v-if="!pending && rangeProblem">{{rangeProblem}}</small>
+        <WorkbenchGeneration v-if="!blocked && row.requirement?.human && row.order?.human && (!rangeProblem || row.generation)"
+          :key="row.requirement.version" :project="project" :object="key" medium="video" :fields="row"
+          :shot-seconds="range.seconds" :project-aspect="projectAspect(reader.content)"
+          :disabled="busy || pending" :unsaved="requirement!==row.requirement.value" @record="record" @pending="generating=$event"/>
       </template>
       <template v-else-if="frame">
         <div v-if="!blocked" class="sources">
@@ -475,7 +497,7 @@ onBeforeUnmount(()=>{emit('locked',false);alive=false;uploader?.dispose();editor
         {{failed?'重读项目':pending?retry?'重试原单':'查询保存结果':actionLabel}}
       </button>
     </div>
-    <button v-if="range && !pending && !blocked && !ready && requirement.trim()" class="btn" data-testid="copy-range" :disabled="busy" @click="copy">复制 VF 委托</button>
+    <button v-if="range && !pending && !blocked && !ready && requirement.trim()" class="btn" data-testid="copy-range" :disabled="busy || generating" @click="copy">复制 VF 委托</button>
     <small v-if="message" role="status">{{message}}</small>
   </div>
 </template>

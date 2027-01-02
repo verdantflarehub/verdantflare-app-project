@@ -109,6 +109,7 @@ type Result struct {
 	Invalidated []string   `json:"invalidated_selections"`
 }
 type OpenResult struct {
+	IndependentRange *IndependentRange `json:"independent_range,omitempty"`
 	IndependentShots map[string]string `json:"independent_shots,omitempty"`
 	ProductionPhase  string            `json:"production_phase,omitempty"`
 	AccessSources    []AccessSource    `json:"access_sources,omitempty"`

@@ -1035,6 +1035,7 @@ function saveInput() {
 const reviewHost = ref<HTMLElement>()
 const playableFile = ref('')
 const playerChoice = computed(() => {
+  if (playingRange.value && !playingRange.value.row) return
   const pos = current.value.position
   const shot = shotFor(current.value)
   if (playingRun.value || !shot || !pos?.episode || !pos.scene || !writer.value || checking.value || inSequence.value ||

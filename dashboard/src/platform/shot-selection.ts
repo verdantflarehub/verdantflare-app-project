@@ -46,7 +46,7 @@ export function rangeKey(row:WorkItem) {
     row.selected_event_id ?? row.candidate_event_id,file?.file_id,file?.version_id])
 }
 
-export type RangeTake={key:string; row:WorkItem; file:string; selected:boolean; label:string}
+export type RangeTake={key:string; row?:WorkItem; file:string; selected:boolean; label:string}
 export function rangeVideos(episodes:DramaEpisode[],project:ProjectOpen,rows:WorkItem[]) {
   const byShot=new Map<string,RangeTake[]>()
   const ranges=rows.filter(row=>row.target_kind==='shot_range' && !row.timed_out)
@@ -60,6 +60,36 @@ export function rangeVideos(episodes:DramaEpisode[],project:ProjectOpen,rows:Wor
       if(selected) group.unshift(take)
       else group.push(take)
       byShot.set(key,group)
+    }
+  }
+  // Personal previews have no crew decision. Only show them on the original,
+  // continuous run of shots, with the current file ahead of its earlier takes.
+  if (project.manifest.category !== 'ai_short_drama' || !episodes.length) return byShot
+  const clips = new Map(project.manifest.files.filter(f=>/\.(mp4|webm)$/i.test(f.path))
+    .map(f=>[f.content_ref.version_id,f]))
+  for (const [object,row] of Object.entries(workbench(project))) {
+    const [kind,episode,scene,first,last,...extra]=object.split('/')
+    if(kind!=='range' || !last || extra.length || !row.order?.human || !row.generation?.human)continue
+    const matches=episodes.filter(e=>e.key===episode)
+    const scenes=matches.length===1 ? matches[0].scenes.filter(s=>s.key===scene) : []
+    if(scenes.length!==1)continue
+    const shots=scenes[0].shots.map(s=>s.key)
+    const start=shots.indexOf(first), end=shots.indexOf(last)
+    const keys=shots.slice(start,end+1)
+    if(start<0 || end<=start || new Set(shots).size!==shots.length || JSON.stringify(keys)!==row.order.value)continue
+    const takes:RangeTake[]=[]
+    for(const [version,stamp] of Object.entries(row.generation.candidate_inputs ?? {})){
+      const file=clips.get(version)?.file_id
+      if(!file || !/^[a-f0-9]{64}$/.test(stamp))continue
+      const key='range:'+JSON.stringify([object,version])
+      const label='合拍样片 '+first+' – '+last
+      if(row.candidate?.human && row.candidate.value===file && row.candidate.file_version===version)
+        takes.unshift({key,file,selected:false,label})
+      else takes.push({key,file,selected:false,label:label+' · 旧版'})
+    }
+    if(takes.length)for(const shot of keys){
+      const key=['shot',episode,scene,shot].join('/')
+      byShot.set(key,[...(byShot.get(key)??[]),...takes])
     }
   }
   return byShot
