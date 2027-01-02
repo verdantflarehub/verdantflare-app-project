@@ -33,6 +33,7 @@ const gallery = computed(() => ({
 }))
 const writable = computed(() => project.value.can_write && project.value.head_revision_id === project.value.revision_id &&
   !project.value.production_phase && !!doc.value)
+const frameLabel = computed(() => pin.value.adopted?.human || project.value.production_phase ? '拍摄用图' : '本镜原图')
 const wall = computed(() => ({ path: route.path, query: { ...route.query, shot: undefined, item: undefined, target: undefined } }))
 const shoot = computed(() => ({ path: route.path, query: { ...wall.value.query, tab: 'desk',
   category: project.value.manifest.category, target: (project.value.manifest.category === 'video' ? 'board/' : 'shot/') + props.shot } }))
@@ -54,10 +55,10 @@ function show(id: string) { if (!locked.value) base.value = id }
       <div v-if="images.length > 1 || (!shown && images.length)" class="strip" aria-label="本镜候选">
         <button v-for="(id, i) in images" :key="id" :data-testid="'film-candidate-'+i" :disabled="locked" :aria-pressed="shown === id" @click="show(id)">
           <ProjectMedia inert :reader="reader" :file-id="id" kind="image" thumbnail contain :label="'候选 ' + (i + 1)" />
-          {{ id === adopted ? '拍摄用图' : '候选 ' + (i + 1) }}
+          {{ id === adopted ? frameLabel : '候选 ' + (i + 1) }}
         </button>
       </div>
-      <small v-else-if="shown && shown === adopted">拍摄用图</small>
+      <small v-else-if="shown && shown === adopted">{{ frameLabel }}</small>
     </div>
     <aside>
       <template v-if="writable">

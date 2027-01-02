@@ -390,3 +390,65 @@ func TestFilmBoard(t *testing.T) {
 		})
 	}
 }
+
+// A board can arrive with the script, before anyone confirms a shooting image.
+// Confirmation should not replace that document, even for a large screenplay.
+func TestConfirmOriginalFrame(t *testing.T) {
+	for _, category := range []string{"ai_short_drama", "creative_video", "video"} {
+		t.Run(category, func(t *testing.T) {
+			ctx := t.Context()
+			f := frameFixture(t)
+			m := &f.source.Manifest
+			img := m.Files[len(m.Files)-1]
+			object, other := "shot/E2/S1/SH003", "shot/E1/S1/SH003"
+			if category != "ai_short_drama" {
+				m.Category, m.Selections = category, []Selection{}
+				if category == "creative_video" {
+					object, other = "shot/A", "shot/B"
+					f.root, _ = creativeFixture(t)
+					film := objectOf(f.root[category])
+					film["shots"] = []any{contentObject{"key": "A", "storyboard_file_id": img.ID, "planned_frames": 96, "take_keys": []any{}}, contentObject{"key": "B", "storyboard_file_id": img.ID, "planned_frames": 120, "take_keys": []any{}}}
+					film["sequences"] = []any{contentObject{"key": "seq", "shot_keys": []any{"A", "B"}}}
+				} else {
+					object, other = "board/A", "board/B"
+					f.root = contentObject{"schema_version": 1, "kind": "project-content", "category": "video", "video": contentObject{"storyboards": []any{contentObject{"key": "A", "title": "One", "image_file_id": img.ID}, contentObject{"key": "B", "title": "Two", "image_file_id": img.ID}}}}
+				}
+			}
+			f, _, _, start := setupPublicationSource(t, f)
+			s := start()
+			p := f.principal
+			p.ReviewOrigin = "human_interactive"
+			key := shotFrameKey(category, object)
+			req := frameRequest{Project: f.source.ProjectID, Expected: f.source.RevisionID, Commit: newID()}
+			req.Changes.Frame = &frameChoice{key, img.ID, newID()}
+			if _, err := s.dashboardFrame(ctx, p, req); !errors.Is(err, ErrConflict) {
+				t.Fatal("wrong version", err)
+			}
+			req.Changes.Frame.Version = img.Content.VersionID
+			agent := p
+			agent.ReviewOrigin = "mcp"
+			if _, err := s.dashboardFrame(ctx, agent, req); !errors.Is(err, ErrForbidden) {
+				t.Fatal("automatic adoption", err)
+			}
+			out, err := s.dashboardFrame(ctx, p, req)
+			if err != nil {
+				t.Fatal("confirm original", err)
+			}
+			if !contentEqual(out.Manifest.Files, m.Files) || !contentEqual(out.Manifest.Selections, m.Selections) {
+				t.Fatal("changed document, assets or selections")
+			}
+			if again, err := start().dashboardFrame(ctx, p, req); err != nil || again.RevisionID != out.RevisionID {
+				t.Fatal("replay", err)
+			}
+			for shot, want := range map[string]string{object: img.Content.VersionID, other: ""} {
+				if got, err := s.independentShot(ctx, s.db, p, out.Manifest, out.RevisionID, shot); err != nil || got != want {
+					t.Fatal("wrong shot", shot, err)
+				}
+			}
+			req.Expected, req.Commit = out.RevisionID, newID()
+			if _, err := s.dashboardFrame(ctx, p, req); !errors.Is(err, ErrConflict) {
+				t.Fatal("duplicate confirmation", err)
+			}
+		})
+	}
+}

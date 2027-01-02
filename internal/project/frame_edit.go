@@ -279,7 +279,7 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 	}
 	m := doc.Opened.Manifest
 	shot, imageKey := frameTarget(category, objectOf(doc.Root[category]), op.Object)
-	if shot == nil || shot[imageKey] == op.File || !editableFrame(shot) {
+	if shot == nil || !editableFrame(shot) {
 		return Result{}, ErrConflict
 	}
 	w, err := readWorkbench(m)
@@ -333,24 +333,42 @@ func (s *Service) dashboardFrame(ctx context.Context, p Principal, r frameReques
 			return Result{}, ErrConflict
 		}
 	}
+	// A supplied board can be the only image of a shot. Confirm it once,
+	// without changing the document version or taking over an existing pin.
+	confirm := shot[imageKey] == op.File
+	chosen := workField{workValue: workValue{Value: op.File, FileVersion: op.Version}, Human: true, Version: r.Commit, FrameHistory: row["adopted"].FrameHistory}
+	if row == nil {
+		row = map[string]workField{}
+		w[op.Object] = row
+	}
+	if confirm && (row["adopted"].Human || opened.ProductionPhase != "") {
+		return Result{}, ErrConflict
+	}
 	previous, _ := pinnedValue(m, "reference", str(shot[imageKey]))
-	shot[imageKey] = op.File
-	expanded, err := doc.commit(r.Commit)
-	if err != nil {
-		return Result{}, err
+	chosen.rememberFrame(previous)
+	row["adopted"] = chosen
+	expanded := CommitRequest{ProjectID: r.Project, ExpectedRevisionID: r.Expected, CommitID: r.Commit, Changes: &Changes{}}
+	if confirm {
+		prefix := "shot/"
+		if category == "video" {
+			prefix = "board/"
+		}
+		object := prefix + strings.TrimPrefix(op.Object, "frame/")
+		if _, ok := independentFrame(m, objectOf(doc.Root[category]), object, w, nil); !ok {
+			return Result{}, ErrConflict
+		}
+	} else {
+		shot[imageKey] = op.File
+		expanded, err = doc.commit(r.Commit)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	return s.commitPrepared(ctx, p, expanded, r, false, func(old Manifest, req CommitRequest) (preparePlan, error) {
 		plan, err := changedWithInlineLimit(old, req, MaxManifestBytes)
 		if err != nil {
 			return preparePlan{}, err
 		}
-		if row == nil {
-			row = map[string]workField{}
-			w[op.Object] = row
-		}
-		chosen := workField{workValue: workValue{Value: op.File, FileVersion: op.Version}, Human: true, Version: r.Commit, FrameHistory: row["adopted"].FrameHistory}
-		chosen.rememberFrame(previous)
-		row["adopted"] = chosen
 		if plan.Manifest.Extensions == nil {
 			plan.Manifest.Extensions = map[string]json.RawMessage{}
 		}

@@ -265,6 +265,8 @@ watch([()=>project.value.project_id,()=>props.q('view'),()=>episode.value?.key,(
   multi.value=false;preparing.value=false;picks.value=[]
 })
 const frameKey=computed(()=>['frame',episode.value?.key,picked.value?.scene.key,picked.value?.shot.key].join('/'))
+const frameLabel=computed(()=>work.value[frameKey.value]?.adopted?.human || project.value.production_phase ||
+  (picked.value && fixedFrame(picked.value.shot)) ? '拍摄用图' : '本镜原图')
 const images=computed(()=>picked.value ? boardImages(picked.value.shot,files.value,work.value[frameKey.value]) : [])
 const base=ref<string>(),locked=ref(false)
 const shown=computed(()=>base.value!==undefined && (!base.value || images.value.includes(base.value)) ? base.value :
@@ -478,7 +480,7 @@ function onGridKeydown(e: KeyboardEvent) {
       <header>
         <RouterLink class="btn" :to="wall?.path || link({shot:undefined,version:undefined})" replace>返回分镜</RouterLink>
         <strong>{{picked.shot.key}} · {{picked.shot.title}}</strong>
-        <span v-if="shown && shown===picked.shot.image_file_id">拍摄用图</span>
+        <span v-if="shown && shown===picked.shot.image_file_id">{{frameLabel}}</span>
       </header>
       <ProjectMedia v-if="shown" class="frame-main" :reader="reader" kind="image" :file-id="shown" thumbnail contain :edge="640"
         :label="picked.shot.title" :gallery="gallery" @gallery-pick="showFrame"/>
@@ -486,7 +488,7 @@ function onGridKeydown(e: KeyboardEvent) {
       <div v-if="images.length>1 || (!shown && images.length)" class="frame-strip" aria-label="本镜候选">
         <button v-for="(id,i) in images" :key="id" :disabled="locked" :aria-pressed="shown===id" @click="showFrame(id)">
           <ProjectMedia inert :reader="reader" kind="image" :file-id="id" thumbnail contain :label="'候选 '+(i+1)"/>
-          {{id===picked.shot.image_file_id?'拍摄用图':'候选 '+(i+1)}}
+          {{id===picked.shot.image_file_id?frameLabel:'候选 '+(i+1)}}
         </button>
       </div>
     </section>

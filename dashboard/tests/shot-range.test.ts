@@ -412,3 +412,51 @@ test('combined handoff pins each effective look once, keeps manual text and stop
   assert.equal(view.inputValue('range-note'),'保留手写')
   assert.match(view.html(),/造型.*变化/)
 })
+
+test('a supplied storyboard can be confirmed once without changing images or taking over an existing choice', async t=>{
+  const prev=globalThis.window, data=new Map()
+  globalThis.window={localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}}
+  t.after(()=>{globalThis.window=prev})
+  for(const category of ['creative_video','video','ai_short_drama']){
+    const {shots,project,drama,work}=fixture()
+    const file=id(15),version=id(16)
+    const single=category!=='ai_short_drama'
+    const key=single?'frame/b':'frame/e/s/b'
+    const shot=shots[1]
+    shot.image_file_id=file
+    const content={ai_short_drama:drama,creative_video:{shots:[{key:'b',storyboard_file_id:file,take_keys:[]}]},video:{storyboards:[shot]}}
+    project.manifest.category=category
+    project.manifest.domain_documents.push({document_type:'project-content',file_id:id(12)})
+    project.manifest.files.push({file_id:id(12),path:'project-content.json',content_ref:{version_id:id(13)}},{file_id:file,path:'boards/b.png',content_ref:{version_id:version}})
+    let sent
+    const show=async()=>{
+      const ui=renderer({request:async({body})=>{sent=body.changes;return {status:409,data:{}}}})
+      const reader={project,content:{[category]:content[category]},thumbnail:async()=>'blob:original'}
+      if(single)return ui.mount('components/creative/FilmBoardDetail.vue',{reader,shot:'b',title:'接绳',adopted:file})
+      return ui.mount('components/drama/DramaProductionView.vue',{
+        reader,q:k=>({view:'boards',episode:'e',scene:'s',shot:'b'})[k]||'',
+        shotLink:()=>'/projects',link:()=>'/projects',materialLink:()=>'/projects'
+      })
+    }
+    const view=await show()
+    try {
+      assert.match(view.html(),/本镜原图/)
+      assert.match(view.html(),/用这张分镜图/)
+      await view.click('save-preparation')
+      await view.settle(10)
+      assert.deepEqual(sent,{set_shot_frame:{object:key,file_id:file,version_id:version}})
+    }finally{view.unmount();data.clear()}
+    for(const setup of [
+      ()=>{project.production_phase='approved'},
+      ()=>{delete project.production_phase;work[key]={adopted:{human:true,value:file,file_version:version,version:id(20)}}},
+      ()=>{delete work[key];shot.result_file_ids=[id(19)];content.creative_video.shots[0].take_keys=['t']},
+    ]){
+      setup()
+      const again=await show()
+      try{
+        assert.doesNotMatch(again.html(),/用这张分镜图/)
+        if(work[key]?.adopted)assert.match(again.html(),/拍摄用图/)
+      }finally{again.unmount()}
+    }
+  }
+})

@@ -134,7 +134,30 @@ const actionLabel=computed(()=>{
   return props.look.shots.length===1 && first.shot===frame?.shot && first.scene===frame.scene && first.episode===frame.episode
     ?'应用到本镜':'应用到 '+props.look.shots.length+' 镜'
 })
-const ready=computed(()=>range ? edits.value.length>0 : (!props.look || props.look.default || !!props.look.shots.length) && !!chosen.value && !stale.value && chosen.value.file_id!==(single?props.adopted:frame?.original))
+// Existing storyboard files are not themselves a human choice. Let the
+// user pin an untouched board in place, once, using the normal frame edit.
+const confirmOriginal=computed(()=>{
+  const p=project.value, content=props.reader.content
+  if(!single || !frame?.shot || !original.value || row.value.adopted || !canGenerate.value ||
+    !p.can_write || p.head_revision_id!==p.revision_id || p.production_phase ||
+    files.value.some(f=>f.path.startsWith('Production/')))return false
+  const id=original.value.file_id
+  if(content?.creative_video){
+    const shot=content.creative_video.shots.find(s=>s.key===frame.shot)
+    return shot?.storyboard_file_id===id && !shot.take_keys.length
+  }
+  if(content?.video){
+    const shot=content.video.storyboards.find(s=>s.key===frame.shot)
+    return shot?.image_file_id===id && !shot.result_file_ids.length
+  }
+  const shot=content?.ai_short_drama?.episodes.find(e=>e.key===frame.episode)
+    ?.scenes.find(s=>s.key===frame.scene)?.shots.find(s=>s.key===frame.shot)
+  return shot?.image_file_id===id && !shot.run_ref && !shot.selected_result_file_id && !shot.result_file_ids.length &&
+    !shot.versions.length && !shot.selected_versions.length && !shot.generation_record_file_ids?.length &&
+    (!shot.review || shot.review.state==='unreviewed' && !shot.review.record_file_id)
+})
+const ready=computed(()=>range ? edits.value.length>0 : (!props.look || props.look.default || !!props.look.shots.length) && !!chosen.value && !stale.value &&
+  (chosen.value.file_id!==(single?props.adopted:frame?.original) || confirmOriginal.value))
 const busy=ref(false), pending=ref(false), retry=ref(false), failed=ref(false), message=ref(''), blocked=ref(false)
 watch(()=>busy.value || uploading.value || pending.value || generating.value,v=>emit('locked',v))
 let editor:ReturnType<typeof createProjectEditor>|undefined, alive=true
