@@ -1,6 +1,9 @@
 import type { CreativeVideoContent } from './project-content.ts'
 import type { Workbench, WorkbenchChange, Proposal } from './workbench.ts'
 
+// The production shot plan uses 24 fps independently of the edit timeline.
+export const shotPlanFps = 24
+
 export type ShotGroup = { episode: string; scene: string } | { sequence: string }
 export type ExtraShot = { key: string; title: string; script_anchor: string; duration_seconds?: number }
 type Row = { key: string }

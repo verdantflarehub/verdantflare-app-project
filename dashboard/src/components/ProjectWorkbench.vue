@@ -37,7 +37,7 @@ import {
 } from '../platform/workbench'
 import { shotFrames } from '../platform/shot-work'
 import { shotLookSummary } from '../platform/shot-looks'
-import { firstShotChanges } from '../platform/shot-order'
+import { firstShotChanges, shotPlanFps } from '../platform/shot-order'
 import { accessStatus } from '../platform/client'
 import { shotNavigation } from '../platform/shot-navigation'
 import { shotSummary, stagePreview } from '../platform/drama-presentation'
@@ -561,7 +561,7 @@ const personalFrame=computed(()=>{
 const shotSeconds=computed(()=>{
   const item=current.value
   const planned=props.reader.content?.creative_video?.shots.find(t=>t.key===item.position?.shot)?.planned_frames
-  return shotFor(item)?.duration_seconds || (planned ? planned/24 :
+  return shotFor(item)?.duration_seconds || (planned ? planned / shotPlanFps :
     props.reader.content?.video?.storyboards.find(t=>t.key===item.position?.item)?.duration_seconds)
 })
 const reviewedProject=computed(()=>category.value==='creative_video' && /^shot\/[^/]+$/.test(current.value.key) &&

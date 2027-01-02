@@ -212,7 +212,7 @@ const invalid = computed(() => {
       seconds.value < option.value.seconds.minimum ||
       seconds.value > option.value.seconds.maximum)
   )
-    return '请检查视频时长。'
+    return `视频时长请输入 ${option.value.seconds.minimum} 至 ${option.value.seconds.maximum} 之间的整数秒。`
   return ''
 })
 // The host reopens a personal shot before exposing its model choices.
@@ -717,6 +717,7 @@ async function run(submit: boolean, confirmCost = false) {
         >秒数
         <input
           type="number"
+          data-testid="generation-seconds"
           :min="option.seconds.minimum"
           :max="option.seconds.maximum"
           v-model.number="seconds"

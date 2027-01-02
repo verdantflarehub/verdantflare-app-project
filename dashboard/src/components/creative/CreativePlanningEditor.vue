@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { commitID } from '../../platform/asset-import'
 import { serviceLabel } from '../../platform/production-runs'
 import { deliveryFileName, deliveryState } from '../../platform/creative-delivery'
-import { shootingList, takeTitles } from '../../platform/shot-order'
+import { shootingList, shotPlanFps, takeTitles } from '../../platform/shot-order'
 import { createCreativeSaver } from '../../platform/creative-save'
 import type { CreativeVideoContent } from '../../platform/project-content'
 import type { ProjectReader } from '../../platform/project-reader'
@@ -20,7 +20,9 @@ try { saver = createCreativeSaver(appSDK, project.project_id, window.localStorag
 catch (reason) { error.value = reason instanceof Error ? reason.message : '无法读取保存恢复记录。' }
 
 const conceptFile = ref('')
-const sequenceKey = ref(''), sequenceLabel = ref(''), plannedFrames = ref(75), storyboardFile = ref('')
+const sequenceKey = ref(''), sequenceLabel = ref(''), storyboardFile = ref('')
+// Six seconds fits both fixed-duration and range-based video models.
+const plannedFrames = ref(6 * shotPlanFps)
 const emptyDraft = () => ({ file: '', run: '' })
 const drafts = new Map<string, ReturnType<typeof emptyDraft>>()
 const draft = ref(emptyDraft())
@@ -183,7 +185,7 @@ onBeforeUnmount(() => { alive = false; stop() })
             <option v-for="(sequence, i) in work?.sequences" :key="sequence.key" :value="sequence.key">{{ sequence.label || '段落 ' + (i + 1) }} · {{ sequence.shot_keys.length }} 镜</option>
           </select></label>
           <label v-if="!sequenceKey">段落名称<input v-model="sequenceLabel" maxlength="256" :disabled="pending || busy" placeholder="可选"></label>
-          <label>计划帧数<input v-model.number="plannedFrames" type="number" min="1" step="1" :disabled="pending || busy"></label>
+          <label>计划帧数<input data-testid="planned-frames" v-model.number="plannedFrames" type="number" min="1" step="1" :disabled="pending || busy"></label>
           <label>分镜文件<select v-model="storyboardFile" :disabled="pending || busy">
             <option value="">暂不关联</option>
             <option v-for="(file, i) in files" :key="file.file_id" :value="file.file_id">{{ deliveryFileName(file, i) }}</option>

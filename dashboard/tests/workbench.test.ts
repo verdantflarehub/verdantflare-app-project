@@ -2061,6 +2061,33 @@ test('project aspect and edited seconds survive model changes, unsupported choic
   assert.equal(requests.length,5)
 })
 
+test('a fractional shot plan stays intact until the user chooses whole seconds', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', {configurable:true, value:{activeElement:null}})
+  t.after(() => previous ? Object.defineProperty(globalThis, 'document', previous) : Reflect.deleteProperty(globalThis, 'document'))
+  const project = { project_id:id(1), revision_id:id(2), manifest:{ category:'creative_video', files:[], domain_documents:[] } }
+  const requests = []
+  const ui = renderer({ capability: async (_, input) => {
+    if (input.action === 'catalog') return [{ model:'A', label:'A', mode:'image_to_video', path:'sample', referenceCount:1,
+      personalBlockers:[], aspectRatios:['16:9'], resolutions:[], qualityProfiles:[], seconds:{minimum:4, maximum:15} }]
+    requests.push([input.action, input.durationSeconds])
+    return {status:'quoted', projectId:id(1), revisionId:id(2), uncertain:false, lines:['测试费用']}
+  } })
+  const view = await ui.mount('components/WorkbenchGeneration.vue', {
+    project, object:'shot/SH001', shotSeconds:75/24, medium:'video',
+    fields:{prompt:{value:'夜渡', human:true, version:id(3)}},
+    shotFrame:{version:id(6), file_version:id(7)}, frameReady:true, disabled:false,
+  })
+  try {
+    assert.match(view.html(), /4 至 15 之间的整数秒/)
+    await view.click('generate')
+    assert.deepEqual(requests, [])
+    await view.fill('generation-seconds', 5)
+    await view.click('generate')
+    assert.deepEqual(requests, [['quote', 5]])
+  } finally { view.unmount() }
+})
+
 test('storyboard generation uses the project aspect except for editing at original dimensions',async t=>{
   const project={project_id:id(1),revision_id:id(2),manifest:{category:'creative_video',files:[
     {file_id:id(3),path:'original.png',content_ref:{version_id:id(4)}}]}}

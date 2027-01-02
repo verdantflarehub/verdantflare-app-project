@@ -466,6 +466,7 @@ test('plans, groups and shots are added without typing internal keys or replacin
   try {
     assert.doesNotMatch(view.html().replace(/<[^>]*>/g, ''), /方案键|序列键|镜头键|secret-concept|selected/)
     await view.fill('shot-group', 'start')
+    await view.fill('planned-frames', 75)
     await view.click('add-shot')
     assert.equal(writes.length, 1)
     const film = JSON.parse(writes[0].changes.upsert_files[0].text).creative_video
@@ -473,6 +474,38 @@ test('plans, groups and shots are added without typing internal keys or replacin
     assert.equal(film.shots[2].planned_frames, 75)
     assert.match(film.shots[2].key, /^SH[0-9]+$/)
     assert.deepEqual(film.concepts, reader.content.creative_video.concepts)
+  } finally { view.unmount() }
+})
+
+test('the first planned shot can be quoted without changing the default duration', async t => {
+  const { ui, writes } = planningHarness(t)
+  const reader = reorderedFilm()
+  Object.assign(reader.content.creative_video, { shots: [], sequences: [], takes: [] })
+  const view = await ui.mount('components/creative/CreativePlanningEditor.vue', { reader, view: 'story' })
+  try {
+    await view.click('add-shot')
+    const film = JSON.parse(writes[0].changes.upsert_files[0].text).creative_video
+    const [shot] = film.shots
+    assert.deepEqual(film.sequences[0].shot_keys, [shot.key])
+    const requests: number[] = []
+    const desk = renderer({ capability: async (_, input) => {
+      if (input.action === 'catalog') return [{ model: 'A', label: 'A', mode: 'image_to_video', path: 'sample',
+        referenceCount: 1, personalBlockers: [], aspectRatios: ['16:9'], resolutions: [], qualityProfiles: [],
+        durations: [4, 6, 8], seconds: { minimum: 4, maximum: 8 } }]
+      assert.equal(input.action, 'quote')
+      requests.push(input.durationSeconds)
+      return {status: 'quoted', projectId: id(1), revisionId: id(2), uncertain: false, lines: ['测试费用']}
+    } })
+    const model = await desk.mount('components/WorkbenchGeneration.vue', {
+      project: reader.project, object: 'shot/' + shot.key, shotSeconds: shot.planned_frames / 24,
+      medium: 'video', fields: { prompt: { value: '夜渡', human: true, version: id(83) } },
+      shotFrame: { version: id(84), file_version: id(85) }, frameReady: true, disabled: false,
+    })
+    try {
+      assert.doesNotMatch(model.html(), /模型不支持计划时长/)
+      await model.click('generate')
+      assert.deepEqual(requests, [6])
+    } finally { model.unmount() }
   } finally { view.unmount() }
 })
 
